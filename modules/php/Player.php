@@ -34,9 +34,9 @@ class Player extends Base{
      * @return Player
      */
     public static function me() {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             return self::get(1);
-        } else {
+        } else {*/
             $playerIds = array_keys(SevenWondersDuel::get()->loadPlayersBasicInfos());
             $playerId = SevenWondersDuel::get()->getCurrentPlayerId(true); // pass true to prevent crash in zombie turn mode
             if (is_null($playerId) || !in_array($playerId, $playerIds)) {
@@ -44,16 +44,16 @@ class Player extends Base{
                 $playerId = $playerIds[0];
             }
             return self::get($playerId);
-        }
+        /*}*/
     }
 
     /**
      * @return Player
      */
     public static function opponent($meId = null) {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             return self::get(2);
-        } else {
+        } else {*/
             if (is_null($meId)) $meId = Player::me()->id;
             $players = SevenWondersDuel::get()->loadPlayersBasicInfos();
             $playerIds = array_keys($players);
@@ -64,16 +64,16 @@ class Player extends Base{
                 }
             }
             throw new \BgaSystemException("Opponent object couldn't be constructed.");
-        }
+        /*}*/
     }
 
     private function __construct($id) {
         $this->id = $id;
-        if (strstr($_SERVER['HTTP_HOST'], 'boardgamearena.com')) {
+        /*if (!isDevEnvironment()) {*/
             $basicInfo = SevenWondersDuel::get()->getPlayerBasicInfo($this->id);
             $this->name = $basicInfo['player_name'];
             $this->color = $basicInfo['player_color'];
-        }
+        /*}*/
         self::$instances[$id] = $this;
     }
 
@@ -278,36 +278,36 @@ class Player extends Base{
      * @return array
      */
     public function getMythologyTokenIds(): array {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             return $this->mythologyTokenIds;
         }
-        else {
+        else {*/
             return array_column($this->getMythologyTokenDeckCards(), 'id');
-        }
+        /*}*/
     }
 
     /**
      * @return array
      */
     public function getOfferingTokenIds(): array {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             return $this->offeringTokenIds;
         }
-        else {
+        else {*/
             return array_column($this->getOfferingTokenDeckCards(), 'id');
-        }
+        /*}*/
     }
 
     /**
      * @return array
      */
     public function getWonderIds(): array {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             return $this->wonderIds;
         }
-        else {
+        else {*/
             return array_column($this->getWonderDeckCards(), 'id');
-        }
+        /*}*/
     }
 
     /**
@@ -394,12 +394,12 @@ class Player extends Base{
      * @return array
      */
     public function getConspiracyIds(): array {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             return $this->conspiracyIds;
         }
-        else {
+        else {*/
             return array_column($this->getConspiracyDeckCards(), 'id');
-        }
+        /*}*/
     }
 
     public function getConspiracyDeckCards(): array {
@@ -432,12 +432,12 @@ class Player extends Base{
      * @return array
      */
     public function getBuildingIds(): array {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             return $this->buildingIds;
         }
-        else {
+        else {*/
             return array_column($this->getBuildingDeckCards(), 'id');
-        }
+        /*}*/
     }
 
     /**
@@ -523,12 +523,12 @@ class Player extends Base{
      * @return array
      */
     public function getDivinityIds(): array {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             return $this->divinityIds;
         }
-        else {
+        else {*/
             return array_column($this->getDivinityDeckCards(), 'id');
-        }
+        /*}*/
     }
 
     public function getDivinityDeckCards(): array {
@@ -587,12 +587,12 @@ class Player extends Base{
      * @return array
      */
     public function getProgressTokenIds(): array {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             return $this->progressTokenIds;
         }
-        else {
+        else {*/
             return array_column($this->getProgressTokenDeckCards(), 'id');
-        }
+        /*}*/
     }
 
     /**
@@ -618,10 +618,10 @@ class Player extends Base{
     }
 
     public function hasDecree($id) : bool {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             return in_array($id, $this->decreeIds);
         }
-        else {
+        else {*/
             if (!SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::OPTION_AGORA)) {
                 // Needed during launch of Agora expansion when running games don't have the Agora database tables yet.
                 return false;
@@ -629,7 +629,7 @@ class Player extends Base{
             $chamber = Decree::get($id)->getChamber();
             $player = Senate::getControllingPlayer($chamber);
             return $this == $player;
-        }
+        /*}*/
     }
 
     public function countChambersInControl() {

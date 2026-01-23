@@ -94,9 +94,11 @@ class Conspiracy extends Item {
 
         $payment = new Payment(); // Triggering a conspiracy is free.
 
+        $delayedNotifications = parent::constructEffects($player, $payment);
+
         // We want to send this notification first, before the detailed "effects" notifications.
-        // However, the Payment object passed in this notification is by reference and this will contain
-        // the effects' modifications when the notification is send at the end of the request.
+        // So constructEffects updates the payment object and will return delayedNotifications.
+        // then we send delayedNotifications after this one.
         SevenWondersDuel::get()->notifyAllPlayers(
             'triggerConspiracy',
             clienttranslate('${player_name} triggered Conspiracy “${conspiracyName}”'),
@@ -110,9 +112,15 @@ class Conspiracy extends Item {
                 'player_name' => $player->name,
                 'conspiraciesSituation' => Conspiracies::getSituation(),
             ]
-        );
+        );        
 
-        parent::constructEffects($player, $payment);
+        foreach ($delayedNotifications as $delayedNotification) {
+            SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotification->type,
+                $delayedNotification->log,
+                $delayedNotification->args,
+            );
+        }
 
         switch($this->id) {
             case 2:
@@ -197,29 +205,29 @@ class Conspiracy extends Item {
      * @return int
      */
     public function isPrepared() {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             // Asume we are testing cost calculation
             return true;
         }
-        else {
+        else {*/
             $cards = SevenWondersDuel::get()->buildingDeck->getCardsInLocation('conspiracy' . $this->id);
             if (count($cards) > 0) {
                 $card = array_shift($cards);
                 return Building::get($card['id'])->age;
             }
             return 0;
-        }
+        /*}*/
     }
 
     public function isTriggered() {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             // Asume we are testing cost calculation
             return true;
         }
-        else {
+        else {*/
             $card = SevenWondersDuel::get()->conspiracyDeck->getCard($this->id);
             return (int)$card['type_arg'];
-        }
+        /*}*/
     }
 
     /*

@@ -28,6 +28,32 @@ class Wonder extends Item {
 
         SevenWondersDuel::get()->buildingDeck->moveCard($building->id, 'wonder' . $this->id);
 
+        $delayedNotifications = $this->constructEffects($player, $payment);        
+
+        $opponent = $player->getOpponent();
+
+        $eightWonder = null;
+        $wondersConstructed = array_merge($player->getWonders()->filterByConstructed()->array, $opponent->getWonders()->filterByConstructed()->array);
+        $wondersUnconstructed = array_merge($player->getWonders()->filterByConstructed(false)->array, $opponent->getWonders()->filterByConstructed(false)->array);
+        if (count($wondersConstructed) == 7 && count($wondersUnconstructed) > 0) {
+            $eightWonder = array_shift($wondersUnconstructed);
+
+            $payment->eightWonderId = $eightWonder->id;
+            $delayedNotifications[] = new DelayedNotification(
+                'message',
+                clienttranslate('${player_name}\'s Wonder “${wonderName}” is removed from the game because 7 Wonders have been constructed'),
+                [
+                    'i18n' => ['wonderName'],
+                    'player_name' => $player->hasWonder($eightWonder->id) ? $player->name : $opponent->name,
+                    'wonderName' => $eightWonder->name,
+                ]
+            );
+            SevenWondersDuel::get()->wonderDeck->moveCard($eightWonder->id, 'box');
+        }
+
+        // We want to send this notification first, before the detailed "effects" notifications.
+        // So constructEffects updates the payment object and will return delayedNotifications.
+        // then we send delayedNotifications after this one.
         SevenWondersDuel::get()->notifyAllPlayers(
             'constructWonder',
             clienttranslate('${player_name} constructed wonder “${wonderName}” for ${cost} ${costUnit} using building “${buildingName}”'),
@@ -46,28 +72,13 @@ class Wonder extends Item {
             ]
         );
 
-        $opponent = $player->getOpponent();
-
-        $eightWonder = null;
-        $wondersConstructed = array_merge($player->getWonders()->filterByConstructed()->array, $opponent->getWonders()->filterByConstructed()->array);
-        $wondersUnconstructed = array_merge($player->getWonders()->filterByConstructed(false)->array, $opponent->getWonders()->filterByConstructed(false)->array);
-        if (count($wondersConstructed) == 7 && count($wondersUnconstructed) > 0) {
-            $eightWonder = array_shift($wondersUnconstructed);
-
-            $payment->eightWonderId = $eightWonder->id;
+        foreach ($delayedNotifications as $delayedNotification) {
             SevenWondersDuel::get()->notifyAllPlayers(
-                'message',
-                clienttranslate('${player_name}\'s Wonder “${wonderName}” is removed from the game because 7 Wonders have been constructed'),
-                [
-                    'i18n' => ['wonderName'],
-                    'player_name' => $player->hasWonder($eightWonder->id) ? $player->name : $opponent->name,
-                    'wonderName' => $eightWonder->name,
-                ]
+                $delayedNotification->type,
+                $delayedNotification->log,
+                $delayedNotification->args,
             );
-            SevenWondersDuel::get()->wonderDeck->moveCard($eightWonder->id, 'box');
         }
-
-        $this->constructEffects($player, $payment);
 
         return $payment;
     }
@@ -77,8 +88,8 @@ class Wonder extends Item {
      * @param Player $player
      * @param PaymentPlan $payment
      */
-    protected function constructEffects(Player $player, Payment $payment) {
-        parent::constructEffects($player, $payment);
+    protected function constructEffects(Player $player, Payment $payment): array {
+        $delayedNotifications = parent::constructEffects($player, $payment);
 
         $opponent = $player->getOpponent();
 
@@ -96,7 +107,7 @@ class Wonder extends Item {
                 $payment->opponentCoinLoss = $opponentCoinLoss;
                 $opponent->increaseCoins(-$opponentCoinLoss);
 
-                SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotifications[] = new DelayedNotification(
                     'message',
                     clienttranslate('${player_name} loses ${coins} coin(s)'),
                     [
@@ -115,7 +126,7 @@ class Wonder extends Item {
             $payment->decreeCoinRewardPlayerId = $decreePlayer->id;
             $decreePlayer->increaseCoins($payment->decreeCoinReward);
 
-            SevenWondersDuel::get()->notifyAllPlayers(
+            $delayedNotifications[] = new DelayedNotification(
                 'message',
                 clienttranslate('${player_name} gets ${coins} coin(s) (as many as the current Age) because a Wonder was constructed and he controls the Decree in Chamber ${chamber}'),
                 [
@@ -127,6 +138,8 @@ class Wonder extends Item {
         }
 
         // Note: the extra turn effect is handled in NextPlayerTurnTrait so we can also indicate if the extra turn is lost due to the age ending.
+
+        return $delayedNotifications;
     }
 
     /**
@@ -134,18 +147,18 @@ class Wonder extends Item {
      * @return int
      */
     public function isConstructed() {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             // Asume we are testing cost calculation
             return true;
         }
-        else {
+        else {*/
             $cards = SevenWondersDuel::get()->buildingDeck->getCardsInLocation('wonder' . $this->id);
             if (count($cards) > 0) {
                 $card = array_shift($cards);
                 return Building::get($card['id'])->age;
             }
             return 0;
-        }
+        /*}*/
     }
 
     protected function getScoreCategory() {

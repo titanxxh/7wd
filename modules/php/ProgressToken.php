@@ -40,6 +40,15 @@ class ProgressToken extends Item
             $source = 'divinity';
         }
 
+        if ($this->id == 4 && $player->hasDivinity(2) && $this->gatheredSciencePairNotification($player)) {
+            $payment->selectProgressToken = true;
+        }
+
+        $delayedNotifications = $this->constructEffects($player, $payment);
+
+        // We want to send this notification first, before the detailed "effects" notifications.
+        // So constructEffects updates the payment object and will return delayedNotifications.
+        // then we send delayedNotifications after this one.
         SevenWondersDuel::get()->notifyAllPlayers(
             'progressTokenChosen',
             clienttranslate('${player_name} chose Progress token “${progressTokenName}”'),
@@ -55,11 +64,13 @@ class ProgressToken extends Item
             ]
         );
 
-        if ($this->id == 4 && $player->hasDivinity(2) && $this->gatheredSciencePairNotification($player)) {
-            $payment->selectProgressToken = true;
+        foreach ($delayedNotifications as $delayedNotification) {
+            SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotification->type,
+                $delayedNotification->log,
+                $delayedNotification->args,
+            );
         }
-
-        $this->constructEffects($player, $payment);
 
         return $payment;
     }

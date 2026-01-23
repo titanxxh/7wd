@@ -28,15 +28,24 @@ class Decree extends Item {
 
     public function controlChanged($gained) {
         $payment = new Payment($this);
-        $this->constructEffects($gained ? Player::getActive() : Player::getActive()->getOpponent(), $payment);
+        $delayedNotifications = $this->constructEffects($gained ? Player::getActive() : Player::getActive()->getOpponent(), $payment);
+        
+        foreach ($delayedNotifications as $delayedNotification) {
+            SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotification->type,
+                $delayedNotification->log,
+                $delayedNotification->args,
+            );
+        }
+
         return $payment;
     }
 
     public function getChamber() {
-        if (isDevEnvironment()) {
+        /*if (isDevEnvironment()) {
             return 1337;
         }
-        else {
+        else {*/
             $cardInfo = SevenWondersDuel::get()->decreeDeck->getCard($this->id);
             if ($cardInfo['location'] == "board") {
                 return (int)substr($cardInfo['location_arg'], 0, 1);
@@ -44,7 +53,7 @@ class Decree extends Item {
             else {
                 return null;
             }
-        }
+        /*}*/
     }
 
 }

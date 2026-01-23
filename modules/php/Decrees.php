@@ -52,7 +52,7 @@ class Decrees extends Collection {
      * )
      */
     public static function getChamberDecrees(int $chamber): array {
-        return self::getCollectionFromDB( "SELECT * FROM decree WHERE card_location = 'board' AND card_location_arg >= {$chamber}0 AND card_location_arg <= {$chamber}9 ORDER BY card_location_arg" );
+        return (new self)->getCollectionFromDB( "SELECT * FROM decree WHERE card_location = 'board' AND card_location_arg >= {$chamber}0 AND card_location_arg <= {$chamber}9 ORDER BY card_location_arg" );
     }
 
     /**

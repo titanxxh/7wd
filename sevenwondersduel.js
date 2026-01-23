@@ -40,7 +40,7 @@ define([
             LAYOUT_PORTRAIT: 'portrait',
 
             // Show console.log messages
-            debug: 0,
+            debug: 1,
             pantheon: 0,
             agora: 0,
             expansion: 0,
@@ -680,6 +680,9 @@ define([
 
                 dojo.subscribe('decreeControlChanged', this, "notif_decreeControlChanged");
                 this.notifqueue.setSynchronous('decreeControlChanged');
+
+                dojo.subscribe('decreeReveal', this, "notif_decreeReveal");
+                this.notifqueue.setSynchronous('decreeReveal');
 
                 dojo.subscribe('destroyConstructedWonder', this, "notif_destroyConstructedWonder");
                 this.notifqueue.setSynchronous('destroyConstructedWonder');
@@ -1644,6 +1647,18 @@ define([
                 else {
                     this.notifqueue.setSynchronousDuration(this.notification_safe_margin);
                 }
+            },
+
+            notif_decreeReveal: function (notif) {
+                if (this.debug) console.log('notif_decreeReveal', notif);
+
+                // Update senate chambers
+                Object.entries(notif.args.senateAction.chambers).forEach(([chamber, chamberData]) => {
+                    this.updateSenateChamber(chamber, chamberData);
+                });
+
+                // Wait for animation before handling the next notification (= state change).
+                this.notifqueue.setSynchronousDuration(this.twistCoinDuration + this.notification_safe_margin);
             },
 
 
@@ -3445,7 +3460,6 @@ define([
                         );
 
                         var opponentCoinContainer = this.getPlayerCoinContainer(notif.args.playerId, true);
-                        var opponentCoinContainerPosition = dojo.position(opponentCoinContainer);
                         var opponentCoinLossAnimation = bgagame.CoinAnimator.get().getAnimation(
                             opponentCoinContainer,
                             wonderNode,
@@ -3928,8 +3942,6 @@ define([
                     this.placeOnObjectPos(ageCardNode, buildingNode, 0, 0);
                     dojo.style(ageCardNode, 'z-index', 15);
                     dojo.style(ageCardNode, 'transform', 'rotate(0deg) perspective(40em)'); // Somehow affects the position of the element after the slide. Otherwise I would delete this line.
-
-                    var conspiracyNodePosition = dojo.position(conspiracyNode);
 
                     var anim = dojo.fx.chain([
                         dojo.fx.combine([
@@ -7600,14 +7612,6 @@ define([
             //  |____/|_|___/ .__/|_|\__,_|\__, | |_|   \__,_|_| |_|\___|\__|_|\___/|_| |_|___/
             //              |_|            |___/
 
-            getOffset: function (el) {
-                var rect = el.getBoundingClientRect();
-                return {
-                    left: rect.left + window.rememberScrollX,
-                    top: rect.top + window.rememberScrollY
-                };
-            },
-
             setLayout: function (layout) {
                 var swdNode = $('swd_wrap');
                 dojo.removeClass(swdNode, this.LAYOUT_SQUARE);
@@ -7669,9 +7673,6 @@ define([
             },
 
             viewportChange: function (e) {
-                // Hide zoom button as it is actually counter productive with the scaling interface.
-                dojo.style("globalaction_zoom_wrap", "display", "none");
-
                 clearTimeout(this.windowResizeTimeoutId);
                 // Set up the callback
                 this.windowResizeTimeoutId = setTimeout(dojo.hitch(this, "updateLayout"), 50);
@@ -7681,13 +7682,11 @@ define([
                 var pageZoom = dojo.style($('page-content'), "zoom");
                 if (pageZoom == undefined) pageZoom = 1;
 
-                var titlePosition = dojo.position('page-title', true);
                 var titleMarginBottom = 5;
 
-                if (this.debug) console.log('titlePosition: ', titlePosition);
                 if (this.debug) console.log('pageZoom', pageZoom);
 
-                let width = titlePosition.w;
+                let width = document.getElementById('page-title').offsetWidth;
                 var swdPosition = dojo.position('swd', true);
                 let height = (window.innerHeight / pageZoom - swdPosition.y  - titleMarginBottom);
 

@@ -2,6 +2,8 @@
 
 namespace SWD\States;
 
+use Bga\GameFramework\NotificationMessage;
+use Bga\GameFramework\UserException;
 use SevenWondersDuel;
 use SWD\Building;
 use SWD\Conspiracies;
@@ -266,7 +268,7 @@ trait PlayerTurnTrait {
         if ($offeringTokens) {
             foreach($offeringTokens->array as $offeringToken) {
                 if (!$player->hasOfferingToken($offeringToken->id)) {
-                    throw new \BgaUserException(sprintf(self::_("You don't have the -%s Offering token."), $offeringToken->discount));
+                    throw new UserException(new NotificationMessage(clienttranslate('You don\'t have the ${discount} Offering token.'), ['discount' => $offeringToken->discount, 'i18n' => 'discount']));
                 }
             }
         }

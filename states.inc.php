@@ -679,16 +679,6 @@ $machinestates = [
         ]
     ],
 
-    // Final state.
-    // Please do not modify (and do not overload action/args methods).
-    SevenWondersDuel::STATE_GAME_END_ID => [
-        "name" => SevenWondersDuel::STATE_GAME_END_NAME,
-        "description" => clienttranslate("End of game"),
-        "type" => "manager",
-        "action" => "stGameEnd",
-        "args" => "argGameEnd"
-    ]
-
 ];
 
 

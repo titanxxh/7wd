@@ -103,7 +103,15 @@ class Divinity extends Item {
 
         $payment = parent::construct($player);
 
-        $this->constructEffects($player, $payment);
+        $delayedNotifications = $this->constructEffects($player, $payment);
+
+        foreach ($delayedNotifications as $delayedNotification) {
+            SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotification->type,
+                $delayedNotification->log,
+                $delayedNotification->args,
+            );
+        }
 
         return $payment;
     }
@@ -144,6 +152,11 @@ class Divinity extends Item {
             $message = clienttranslate('${player_name} activated Divinity “${divinityName}” for ${cost} ${costUnit}');
         }
 
+        $delayedNotifications = [];
+        if ($this->id != 15) { // Skip parent::constructEffects for Neptune
+            $delayedNotifications = parent::constructEffects($player, $payment);
+        }
+
         // Text notification to all
         SevenWondersDuel::get()->notifyAllPlayers(
             'activateDivinity',
@@ -163,8 +176,12 @@ class Divinity extends Item {
             ]
         );
 
-        if ($this->id != 15) { // Skip parent::constructEffects for Neptune
-            parent::constructEffects($player, $payment);
+        foreach ($delayedNotifications as $delayedNotification) {
+            SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotification->type,
+                $delayedNotification->log,
+                $delayedNotification->args,
+            );
         }
 
         switch($this->id) {

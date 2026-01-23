@@ -2,6 +2,8 @@
 
 namespace SWD;
 
+use Bga\GameFramework\NotificationMessage;
+use Bga\GameFramework\UserException;
 use SevenWondersDuel;
 
 class Item extends Base
@@ -61,8 +63,7 @@ class Item extends Base
 
         $totalCost = $payment->totalCost();
         if ($totalCost > $player->getCoins(true)) {
-            $itemType = self::_($this->getItemType());
-            throw new \BgaUserException(sprintf(self::_("You can't afford the %s you selected."), $itemType));
+            throw new UserException(new NotificationMessage(clienttranslate('You can\'t afford the ${item} you selected.')), ['item' => $this->getItemType(), 'i18n' => ['item']]);
         }
 
         if ($totalCost > 0) {
@@ -77,7 +78,9 @@ class Item extends Base
      * @param Player $player
      * @param PaymentPlan $payment
      */
-    protected function constructEffects(Player $player, Payment $payment) {
+    protected function constructEffects(Player $player, Payment $payment): array {
+        $delayedNotifications = [];
+
         // Economy Progress Token
         if ($player->getOpponent()->hasProgressToken(3) && $payment->totalCost() > 0) {
             foreach($payment->steps as $paymentStep) {
@@ -89,7 +92,7 @@ class Item extends Base
             if ($payment->economyProgressTokenCoins > 0) {
                 $player->getOpponent()->increaseCoins($payment->economyProgressTokenCoins);
 
-                SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotifications[] = new DelayedNotification(
                     'message',
                     clienttranslate('${coins} coin(s) of the cost for ${item_name} go to ${player_name} (“${progressTokenName}” Progress token)'),
                     [
@@ -106,7 +109,7 @@ class Item extends Base
         if ($this->victoryPoints > 0) {
             $player->increaseScore($this->victoryPoints, $this->getScoreCategory());
 
-            SevenWondersDuel::get()->notifyAllPlayers(
+            $delayedNotifications[] = new DelayedNotification(
                 'message',
                 clienttranslate('${player_name} scores ${points} victory point(s)'),
                 [
@@ -119,7 +122,7 @@ class Item extends Base
             $payment->coinReward = $this->coins;
             $player->increaseCoins($payment->coinReward);
 
-            SevenWondersDuel::get()->notifyAllPlayers(
+            $delayedNotifications[] = new DelayedNotification(
                 'message',
                 clienttranslate('${player_name} takes ${coins} coin(s) from the bank'),
                 [
@@ -144,7 +147,7 @@ class Item extends Base
             }
 
             if ($message) {
-                SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotifications[] = new DelayedNotification(
                     'message',
                     $message,
                     [
@@ -166,7 +169,7 @@ class Item extends Base
                 if (SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::OPTION_AGORA)) {
                     if ($token['value'] == 2) {
                         $payment->militarySenateActions[] = SevenWondersDuel::STATE_PLACE_INFLUENCE_NAME;
-                        SevenWondersDuel::get()->notifyAllPlayers(
+                        $delayedNotifications[] = new DelayedNotification(
                             'message',
                             clienttranslate('A small military token is removed, ${player_name} must place an Influence cube'),
                             [
@@ -177,7 +180,7 @@ class Item extends Base
                     if ($token['value'] == 5) {
                         $payment->militarySenateActions[] = SevenWondersDuel::STATE_REMOVE_INFLUENCE_NAME;
                         $payment->militarySenateActions[] = SevenWondersDuel::STATE_MOVE_INFLUENCE_NAME;
-                        SevenWondersDuel::get()->notifyAllPlayers(
+                        $delayedNotifications[] = new DelayedNotification(
                             'message',
                             clienttranslate('A large military token is removed, ${player_name} must remove an Influence cube and may move an Influence cube'),
                             [
@@ -188,7 +191,7 @@ class Item extends Base
                 }
                 else {
                     if ($token['militaryOpponentPays'] > 0) {
-                        SevenWondersDuel::get()->notifyAllPlayers(
+                        $delayedNotifications[] = new DelayedNotification(
                             'message',
                             clienttranslate('A military “${value} coins” token is removed, ${player_name} discards ${coins} coin(s)'),
                             [
@@ -198,7 +201,7 @@ class Item extends Base
                             ]
                         );
                     } else {
-                        SevenWondersDuel::get()->notifyAllPlayers(
+                        $delayedNotifications[] = new DelayedNotification(
                             'message',
                             clienttranslate('A military “${value} coins” token is removed, but ${player_name} can\'t discard any coins'),
                             [
@@ -212,7 +215,7 @@ class Item extends Base
 
 
             if (count($payment->militaryPoliorceticsPositions) > 0) {
-                SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotifications[] = new DelayedNotification(
                     'message',
                     clienttranslate('${opponentName} discarded ${coins} coin(s) for ${player_name}\'s Conflict pawn movement (Progress Token “${progressTokenName}”)'),
                     [
@@ -226,7 +229,7 @@ class Item extends Base
             }
 
             if ($payment->militaryRemoveMinerva) {
-                SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotifications[] = new DelayedNotification(
                     'message',
                     clienttranslate('The Conflict pawn movement ended because the Minerva pawn blocked it, the Minerva pawn was then discarded.'),
                     []
@@ -237,6 +240,8 @@ class Item extends Base
                 $payment->militarySenateActions[] = SevenWondersDuel::STATE_PLAYER_SWITCH_NAME;
             }
         }
+
+        return $delayedNotifications;
     }
 
     /**

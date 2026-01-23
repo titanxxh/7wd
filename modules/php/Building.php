@@ -165,6 +165,12 @@ class Building extends Item {
         else {
             $message = clienttranslate('${player_name} constructed building “${buildingName}” for ${cost} ${costUnit}');
         }
+
+        $delayedNotifications = $this->constructEffects($player, $payment);
+
+        // We want to send this notification first, before the detailed "effects" notifications.
+        // So constructEffects updates the payment object and will return delayedNotifications.
+        // then we send delayedNotifications after this one.
         SevenWondersDuel::get()->notifyAllPlayers(
             'constructBuilding',
             $message,
@@ -183,7 +189,13 @@ class Building extends Item {
             ]
         );
 
-        $this->constructEffects($player, $payment);
+        foreach ($delayedNotifications as $delayedNotification) {
+            SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotification->type,
+                $delayedNotification->log,
+                $delayedNotification->args,
+            );
+        }
 
         switch ($this->type) {
             case self::TYPE_BROWN:
@@ -225,8 +237,8 @@ class Building extends Item {
      * @param Player $player
      * @param PaymentPlan $payment
      */
-    protected function constructEffects(Player $player, Payment $payment) {
-        parent::constructEffects($player, $payment);
+    protected function constructEffects(Player $player, Payment $payment): array {
+        $delayedNotifications = parent::constructEffects($player, $payment);
 
         $opponent = $player->getOpponent();
 
@@ -240,7 +252,7 @@ class Building extends Item {
             $payment->urbanismAward = 4;
             $player->increaseCoins($payment->urbanismAward);
 
-            SevenWondersDuel::get()->notifyAllPlayers(
+            $delayedNotifications[] = new DelayedNotification(
                 'message',
                 clienttranslate('${player_name} gets 4 coins (Progress token “${progressTokenName}”)'),
                 [
@@ -258,7 +270,7 @@ class Building extends Item {
                 $payment->coinReward = $buildingsCount * $this->coinsPerBuildingOfType[1];
                 $player->increaseCoins($payment->coinReward);
 
-                SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotifications[] = new DelayedNotification(
                     'message',
                     clienttranslate('${player_name} gets ${coins} coin(s), ${coinsPerBuilding} for each ${buildingType} building in their city'),
                     [
@@ -285,7 +297,7 @@ class Building extends Item {
                 $payment->coinReward = $maxBuildingsCount;
                 $player->increaseCoins($payment->coinReward);
 
-                SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotifications[] = new DelayedNotification(
                     'message',
                     clienttranslate('${player_name} gets ${coins} coin(s), 1 for each ${buildingType} building in the city which has the most of them (${mostPlayerName}\'s)'),
                     [
@@ -306,7 +318,7 @@ class Building extends Item {
                 $payment->coinReward = $constructedWondersCount * $this->coinsPerWonder;
                 $player->increaseCoins($payment->coinReward);
 
-                SevenWondersDuel::get()->notifyAllPlayers(
+                $delayedNotifications[] = new DelayedNotification(
                     'message',
                     clienttranslate('${player_name} gets ${coins} coin(s), ${coinsPerWonder} for each constructed Wonder in their city'),
                     [
@@ -327,7 +339,7 @@ class Building extends Item {
             $payment->decreeCoinRewardPlayerId = $decreePlayer->id;
             $decreePlayer->increaseCoins($payment->decreeCoinReward);
 
-            SevenWondersDuel::get()->notifyAllPlayers(
+            $delayedNotifications[] = new DelayedNotification(
                 'message',
                 clienttranslate('${player_name} gets ${coins} coin(s) (as many as the current Age) because a ${buildingType} Building was constructed and he controls the Decree in Chamber ${chamber}'),
                 [
@@ -343,7 +355,7 @@ class Building extends Item {
         if ($this->type == Building::TYPE_SENATOR && $this->subType == Building::SUBTYPE_CONSPIRATOR && $player->hasDecree(16)) {
             SevenWondersDuel::get()->setGameStateValue(SevenWondersDuel::VALUE_EXTRA_TURN_THROUGH_DECREE, 1);
 
-            SevenWondersDuel::get()->notifyAllPlayers(
+            $delayedNotifications[] = new DelayedNotification(
                 'message',
                 clienttranslate('${player_name} gets an extra turn after this one (Decree in Chamber ${chamber})'),
                 [
@@ -352,6 +364,8 @@ class Building extends Item {
                 ]
             );
         }
+
+        return $delayedNotifications;
     }
 
     public static function getBuildingTypeString($type) {

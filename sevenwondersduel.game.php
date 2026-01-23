@@ -16,6 +16,9 @@
   *
   */
 
+use Bga\GameFramework\Components\Deck;
+use Bga\GameFramework\Table;
+use Bga\GameFramework\VisibleSystemException;
 use SWD\Conspiracies;
 use SWD\Conspiracy;
 use SWD\Decree;
@@ -33,6 +36,7 @@ use SWD\ProgressTokens;
 use SWD\Senate;
 use SWD\Wonder;
 use SWD\Wonders;
+use SWD\DelayedNotification;
 
 // SWD namespace autoloader from /modules/php/ folder.
 $swdNamespaceAutoload = function ($class) {
@@ -49,12 +53,9 @@ spl_autoload_register($swdNamespaceAutoload, true, true);
 
 
 require_once('modules/php/functions.php');
-if (isDevEnvironment()) {
+/*if (Table::getBgaEnvironment() === 'studio') {
     require_once '_bga_ide_helper.php';
-}
-else {
-    require_once( APP_GAMEMODULE_PATH.'module/table/table.game.php' );
-}
+}*/
 
 
 class SevenWondersDuel extends Table
@@ -358,35 +359,23 @@ class SevenWondersDuel extends Table
         85142237, // JumpMaybe
     ];
 
-    /**
-     * @var Deck
-     */
-    public $buildingDeck;
+    public Deck $buildingDeck;
 
-    /**
-     * @var Deck
-     */
-    public $wonderDeck;
+    public Deck $wonderDeck;
 
-    /**
-     * @var Deck
-     */
-    public $progressTokenDeck;
+    public Deck $progressTokenDeck;
 
-    /**
-     * @var Deck
-     */
-    public $decreeDeck;
+    public Deck $decreeDeck;
 
-    /**
-     * @var Deck
-     */
-    public $conspiracyDeck;
+    public Deck $conspiracyDeck;
 
-    /**
-     * @var Deck
-     */
-    public $influenceCubeDeck;
+    public Deck $influenceCubeDeck;
+
+    public Deck $divinityDeck;
+
+    public Deck $mythologyTokenDeck;
+
+    public Deck $offeringTokenDeck;
 
     public static function get() {
         // We can assume self::$instance exists since SevenWondersDuel's constructor is the entry point for SWD code.
@@ -446,37 +435,28 @@ class SevenWondersDuel extends Table
                 self::OPTION_AGORA_PROGRESS_TOKENS => 112,
         ) );
 
-        $this->buildingDeck = self::getNew( "module.common.deck" );
-        $this->buildingDeck->init( "building" );
+        $this->buildingDeck = $this->deckFactory->createDeck( "building" );
 
-        $this->wonderDeck = self::getNew( "module.common.deck" );
-        $this->wonderDeck->init( "wonder" );
+        $this->wonderDeck = $this->deckFactory->createDeck( "wonder" );
 
-        $this->progressTokenDeck = self::getNew( "module.common.deck" );
-        $this->progressTokenDeck->init( "progress_token" );
+        $this->progressTokenDeck = $this->deckFactory->createDeck( "progress_token" );
 
         // Start Pantheon
         // Checking whether Pantheon is active isn't possible here. So create the deck objects anyway.
-        $this->divinityDeck = self::getNew( "module.common.deck" );
-        $this->divinityDeck->init( "divinity" );
+        $this->divinityDeck = $this->deckFactory->createDeck( "divinity" );
 
-        $this->mythologyTokenDeck = self::getNew( "module.common.deck" );
-        $this->mythologyTokenDeck->init( "mythology_token" );
+        $this->mythologyTokenDeck = $this->deckFactory->createDeck( "mythology_token" );
 
-        $this->offeringTokenDeck = self::getNew( "module.common.deck" );
-        $this->offeringTokenDeck->init( "offering_token" );
+        $this->offeringTokenDeck = $this->deckFactory->createDeck( "offering_token" );
         // End Pantheon
 
         // Start Agora
         // Checking whether Agora is active isn't possible here. So create the deck objects anyway.
-        $this->decreeDeck = self::getNew( "module.common.deck" );
-        $this->decreeDeck->init( "decree" );
+        $this->decreeDeck = $this->deckFactory->createDeck( "decree" );
 
-        $this->conspiracyDeck = self::getNew( "module.common.deck" );
-        $this->conspiracyDeck->init( "conspiracy" );
+        $this->conspiracyDeck = $this->deckFactory->createDeck( "conspiracy" );
 
-        $this->influenceCubeDeck = self::getNew( "module.common.deck" );
-        $this->influenceCubeDeck->init( "influence_cube" );
+        $this->influenceCubeDeck = $this->deckFactory->createDeck( "influence_cube" );
         // End Agora
 
 	}
@@ -542,12 +522,6 @@ class SevenWondersDuel extends Table
         return (int)$this->getGameStateValue(self::OPTION_AGORA) || (int)$this->getGameStateValue(self::OPTION_PANTHEON);
     }
 
-    protected function getGameName( )
-    {
-		// Used for translations and stuff. Please do not modify.
-        return "sevenwondersduel";
-    }
-
     /*
         setupNewGame:
 
@@ -572,7 +546,7 @@ class SevenWondersDuel extends Table
             $color = array_shift( $default_colors );
             $values[] = "('".$player_id."','$color','".$player['player_canal']."','".addslashes( $player['player_name'] )."','".addslashes( $player['player_avatar'] )."')";
         }
-        $sql .= implode( $values, ',' );
+        $sql .= implode( ',', $values);
         self::DbQuery( $sql );
         self::reattributeColorsBasedOnPreferences( $players, $gameinfos['player_colors'] );
         self::reloadPlayersBasicInfos();
@@ -678,7 +652,7 @@ class SevenWondersDuel extends Table
         _ when the game starts
         _ when a player refreshes the game page (F5)
     */
-    protected function getAllDatas()
+    protected function getAllDatas(): array
     {
         $result = array();
 
@@ -929,7 +903,7 @@ class SevenWondersDuel extends Table
         you must _never_ use getCurrentPlayerId() or getCurrentPlayerName(), otherwise it will fail with a "Not logged" error message.
     */
 
-    function zombieTurn( $state, $active_player )
+    function zombieTurn( $state, $active_player ): void
     {
         switch($state['name']) {
             case self::STATE_SELECT_WONDER_NAME:
@@ -952,7 +926,7 @@ class SevenWondersDuel extends Table
                 $this->gamestate->nextState( self::ZOMBIE_PASS );
                 break;
             default:
-                throw new feException( "Zombie mode not supported at this game state: ".$state['name'] );
+                throw new VisibleSystemException( "Zombie mode not supported at this game state: ".$state['name'] );
         }
     }
 
@@ -1110,7 +1084,7 @@ class SevenWondersDuel extends Table
     }
 
     public function getState($id) {
-        return $this->gamestate->states[$id];
+        return $this->gamestate->getStatesAsArray()[$id];
     }
 
     /**
@@ -1143,24 +1117,6 @@ class SevenWondersDuel extends Table
     public function setGlobalVarcharValue($global_id, $global_value)
     {
         self::DbQuery("UPDATE `global_varchar` SET `global_value` = '{$this->escapeStringForDB($global_value)}' WHERE global_id = '{$global_id}'");
-    }
-
-    /* Below we make some protected functions public, so the other SWD classes can use them. */
-
-    /**
-     * Get the "current_player". The current player is the one from which the action originated (the one who send the request).
-     * Be careful: It is not always the active player.
-     * In general, you shouldn't use this method, unless you are in "multiplayer" state.
-     * @return int
-     */
-    public function getCurrentPlayerId($bReturnNullIfNotLogged = false) {
-        return parent::getCurrentPlayerId($bReturnNullIfNotLogged);
-    }
-
-    // Make _() public so we can call it from Base
-    public function _($string)
-    {
-        return parent::_($string);
     }
 
 }

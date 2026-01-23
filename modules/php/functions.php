@@ -1,5 +1,7 @@
 <?php
 
+use Bga\GameFramework\Table;
+
 function arrayWithPropertyAsKeys($array, $property, $subArray = false, $unsetProperty = false) {
     $new = [];
     foreach ($array as $value) {
@@ -22,6 +24,6 @@ function ageRoman($age) {
     return str_repeat("I", $age);
 }
 
-function isDevEnvironment() {
-    return !strstr($_SERVER['HTTP_HOST'], 'boardgamearena.com');
-}
+/*function isDevEnvironment() {
+    return Table::getBgaEnvironment() === 'studio';
+}*/

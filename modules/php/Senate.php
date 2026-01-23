@@ -240,10 +240,11 @@ class Senate extends Base
             $senateAction->addDecreeReveal($chamber, $card['location_arg'], $decreeId);
 
             SevenWondersDuel::get()->notifyAllPlayers(
-                'message',
+                'decreeReveal',
                 clienttranslate('A Decree is revealed in Senate chamber ${chamber}'),
                 [
                     'chamber' => $chamber,
+                    'senateAction' => $senateAction,
                 ]
             );
         }
