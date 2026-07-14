@@ -129,5 +129,26 @@ function(seven_wonders_duel_add_openspiel)
   set(ENV{OPEN_SPIEL_ENABLE_JAX} OFF)
   set(ENV{OPEN_SPIEL_ENABLE_PYTORCH} OFF)
   set(ENV{OPEN_SPIEL_ENABLE_PYTHON_MISC} OFF)
+  if(DEFINED ENV{BUILD_TYPE} AND NOT "$ENV{BUILD_TYPE}" STREQUAL "")
+    set(BUILD_TYPE "$ENV{BUILD_TYPE}" CACHE STRING "OpenSpiel build type" FORCE)
+  elseif(BUILD_TYPE)
+    set(ENV{BUILD_TYPE} "${BUILD_TYPE}")
+  endif()
   add_subdirectory("${overlay}/open_spiel" "${CMAKE_BINARY_DIR}/open_spiel-build")
+
+  add_test(
+    NAME cmake_build_type_persistence
+    COMMAND
+      "${CMAKE_COMMAND}"
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DTEST_BINARY_DIR=${CMAKE_BINARY_DIR}/build-type-persistence-test"
+      "-DOPEN_SPIEL_SOURCE_DIR=${open_spiel_SOURCE_DIR}"
+      "-DABSEIL_SOURCE_DIR=${open_spiel_abseil_SOURCE_DIR}"
+      "-DJSON_SOURCE_DIR=${open_spiel_json_SOURCE_DIR}"
+      "-DPYBIND11_SOURCE_DIR=${open_spiel_pybind11_SOURCE_DIR}"
+      "-DPYBIND11_JSON_SOURCE_DIR=${open_spiel_pybind11_json_SOURCE_DIR}"
+      "-DPYBIND11_ABSEIL_SOURCE_DIR=${open_spiel_pybind11_abseil_SOURCE_DIR}"
+      "-DDDS_SOURCE_DIR=${open_spiel_dds_SOURCE_DIR}"
+      -P "${CMAKE_SOURCE_DIR}/cpp/tests/cmake/build_type_persistence.cmake"
+  )
 endfunction()

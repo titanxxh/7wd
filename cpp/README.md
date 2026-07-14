@@ -14,10 +14,13 @@ PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python \
   python3 -m unittest cpp/tests/python/test_registration.py
 ```
 
-GCC 12 只需把首行改为：
+GCC 12 Release 构建与注册测试：
 
 ```bash
 BUILD_TYPE=Release CC=gcc-12 CXX=g++-12 cmake -S . -B /tmp/seven-wonders-duel-gcc
+cmake --build /tmp/seven-wonders-duel-gcc --target pyspiel --parallel
+PYTHONPATH=/tmp/seven-wonders-duel-gcc/open_spiel-build/python \
+  python3 -m unittest cpp/tests/python/test_registration.py
 ```
 
 `FETCHCONTENT_BASE_DIR` 可复用下载缓存。完全离线时，可给 CMake 传入
