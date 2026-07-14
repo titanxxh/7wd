@@ -72,7 +72,7 @@ OpenSpiel 的 External-Sampling MCCFR 每轮从 `Game::NewInitialState()` 启动
 
 - `W06 Great Library`：当前玩家能看见三个候选 Progress Token，对手只能看见选择正在发生，选择公开后双方信息同步；
 - `W13 Curia Julia`：两张 Conspiracy 候选和剩余 card ID 只进入选择者历史；公开的 remnant 顶/底动作进入双方历史；
-- `W16 Divine Theater`：严格复用阶段二已裁决的可见性；公开字段进入双方历史，私有 card/token ID 和余牌顺序只进入有权观察者历史。
+- `W16 Divine Theater`：严格复用阶段二的证据分级与项目裁决；官方要求公开被揭示的全部 Divinity 和 face-up Enki token，项目把玩家确定的余牌顺序也记入双方历史，不保留只对当前玩家可见的候选 card/token ID。
 
 这些夹具的每个根世界都复用阶段二已通过的 contract 前缀，不能单独制作另一套奇迹预期。
 

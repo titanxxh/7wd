@@ -236,10 +236,10 @@ PHP replay(tape) + C++ replay(tape)
 | `W10` | The Sphinx：玻璃 2、黏土 1、石材 1；6 VP、额外回合 | VP 和当前玩家分别断言；Theology 不叠加；时代结束丢失；拆除/重建分数 |
 | `W11` | The Appian Way：纸草 1、黏土 2、石材 2；己方金币 +3、对手 Treasury 损失至多 3、3 VP、额外回合 | 对手 Treasury 为 0/1/2/3 及以上；Astarte 保护币不损失；损失回银行且己方只固定 +3；Theology 和时代结束 |
 | `W12` | Circus Maximus：玻璃 1、木材 1、石材 2；军事 +1、3 VP，弃掉对手一张灰色 Building | 仅对手灰色目标合法；错误颜色、非对手和不存在 ID 原子拒绝；无灰色牌时按已裁决 contract 处理目标步骤；正常顺序先弃牌并结算目标状态，再进入军事移动可能插入的 Military Token/Senate 状态；军事即时胜利短路 |
-| `W13` | Curia Julia：选择时抽 2 张 Conspiracy，私下留 1 张并将另一张放牌堆顶或底；建造时五种资源各 1、金币 +6、可触发一张未准备的 Conspiracy、额外回合 | 选择和建造分成两个 contract 段；手动或自动获得都触发选择效果；非候选拒绝；`top=0/1` 动作向双方公开，但候选和剩余 card ID 只对选择者可见；恢复蛇形 draft；建造时覆盖触发、主动跳过、无可用目标、prepared/triggered 目标排除和完整 Conspiracy 状态链；当前 PHP 按 `isUsefulToTrigger()` 允许跳过未准备阴谋是否符合卡牌文字必须先裁决 |
+| `W13` | Curia Julia：选择时抽 2 张 Conspiracy，私下留 1 张并将另一张放牌堆顶或底；建造时五种资源各 1、金币 +6、可选触发一张未准备的 Conspiracy、额外回合 | 选择和建造分成两个 contract 段；项目按开局选择阶段的一致语义裁决为手动选择和每轮自动取得最后奇迹都触发选择效果，Ra/Extortion 转移不触发；非候选拒绝；`top=0/1` 动作向双方公开，但候选和剩余 card ID 只对选择者可见；恢复蛇形 draft；建造时覆盖触发、主动跳过、无可用目标、prepared/triggered 目标排除和完整 Conspiracy 状态链；同一回合可先正常触发一张 prepared Conspiracy，再通过 Curia 触发一张 unprepared Conspiracy；当前 PHP 按 `isUsefulToTrigger()` 自动跳过是否错误仍须按具体 Conspiracy 效果裁决 |
 | `W14` | Knossos：选择时放置 1 Influence；建造时玻璃 2、黏土/木材/石材各 1，3 VP，再放置 1 Influence 并可移动 1 Influence | 选择和建造分别测试；chamber 仅 1 至 6；无剩余 cube 时 Place 跳过；Place 成功或因 reserve 为 0 跳过后，除政治即时胜利已短路外必须至少有一个可移动目标；严格 Place → Move，玩家可主动跳过 Move；控制权、Decree 和政治即时胜利逐步断言 |
-| `W15` | The Sanctuary：纸草 1、玻璃 1、石材 2；己方 Pantheon 激活费用 -2、额外回合 | 六个空间及先后手费用；普通 Divinity、Gate 先翻倍后减 2、Offering Token 叠加；最终费用下限须按规则锁定且绝不能产生负支付；只影响所有者和已建状态；拆除后折扣消失 |
-| `W16` | The Divine Theater：纸草 2、玻璃 1、木材 2；2 VP，选择一个 Mythology deck，揭示全部、免费激活一个 Divinity，并按所选顺序放回其余卡 | 五种 deck；1/2/3 张及余牌顺序；非候选 Divinity/reorder ID 原子拒绝；免费且不消耗 Offering Token；15 张 Mythology Divinity 的嵌套效果和即时胜利，Gate 不属于候选；Enki 选中/未选中；官方“揭示”与当前 PHP 公开 mythologyType/count/type/Enki 标记但隐藏 card/token ID 的差异须先裁决；空 deck 不能进入无合法动作状态 |
+| `W15` | The Sanctuary：纸草 1、玻璃 1、石材 2；己方 Pantheon 激活费用 -2、额外回合 | 六个空间及先后手费用；普通 Divinity、Gate 先翻倍后减 2、Offering Token 叠加；项目裁决为最终费用在 0 截断，折扣不返还金币且绝不能产生负支付；只影响所有者和已建状态；拆除后折扣消失 |
+| `W16` | The Divine Theater：纸草 2、玻璃 1、木材 2；2 VP，选择一个 Mythology deck，揭示全部、免费激活一个 Divinity，并按所选顺序放回其余卡 | 官方文字直接要求公开所有候选 Divinity，Enki token 也为 face-up；项目裁决进一步把玩家确定的余牌顺序记入双方公开历史，并只允许选择五种非空 deck；覆盖 1/2/3 张及余牌顺序；非候选 Divinity/reorder ID 原子拒绝；免费且不消耗 Offering Token；15 张 Mythology Divinity 的嵌套效果和即时胜利，Gate 不属于候选；Enki 选中/未选中；修正当前 PHP 隐藏 card/token ID 的行为；空 deck 不能进入无合法动作状态 |
 
 ### 跨奇迹规则
 
@@ -250,13 +250,13 @@ PHP replay(tape) + C++ replay(tape)
 - `W-AGE-END`：先完成奇迹插入的私密选择、Conspiracy、Divinity 和 Senate 状态，再在牌阵为空时丢弃额外回合；
 - `W-DECREE-14`：任一玩家建造奇迹时，Decree 14 控制者按当前 Age 获得 1/2/3 金币，与建造者是否相同无关；
 - `W-IMMEDIATE-VICTORY`：军事、科学或政治即时胜利成立后，尚未执行的奇迹选择状态不能继续；
-- `W-REMOVAL`：分别覆盖两种不可混淆的子情形：Anubis deconstruct 只移除奇迹下压住的 Building，奇迹仍归原玩家所有、回到未建状态并可合法重建；Sabotage destroy 将奇迹移入 box，不可重建；两者都验证 VP、持续能力、一次性效果和第七奇迹计数；
+- `W-REMOVAL`：分别覆盖两种不可混淆的子情形：Anubis 可选择自己或对手已建奇迹，只移除奇迹下压住的 Building，奇迹仍归原玩家所有、回到未建状态并可合法重建，既往即时效果不回滚且重建后再次触发；Sabotage 只能选择对手已建奇迹并将整座奇迹移入 box，不可重建；两者都验证 VP、持续能力、一次性效果和第七奇迹计数，且第八座奇迹不会因移除重新入场；
 - `W-SACRIFICE`：牺牲 Building 从牌阵移到对应 wonder location、正确揭牌，且不能同时建造或弃掉；
 - `W-DRAFT`：两轮 `A-B-B-A / B-A-A-B`、自动获得每轮最后一个奇迹，以及 Curia Julia/Knossos 插入状态后恢复的玩家顺序；
 - `W-PAYMENT-ENTRY`：普通支付、Architecture 折扣、Economy 金币转移、Decree 8 和 Isis 免费建造都进入同一奇迹效果链；
-- `W-TRANSFER`：Ra/Extortion 等取得或转移奇迹时，“选择时”效果是否执行严格按已记录裁决断言；裁决完成前该 contract 不得通过。
+- `W-TRANSFER`：Ra/Extortion 等取得或转移奇迹时不执行 Curia Julia/Knossos 的“选择时”效果；奇迹保持未建状态并进入新所有者的合法建造候选。
 
-第七奇迹在拆除后重建的计数、Curia Julia/Knossos 被转移时的选择语义，必须以官方规则或 BGA replay 裁决并固化 fixture；在裁决前对应 contract 不得标记通过。
+第七奇迹在拆除后重建的计数必须以官方规则和完整材料守恒固化 fixture；Anubis、Sabotage、Ra/Extortion 的上述语义来自官方规则书勘误与 FAQ，不得以当前 PHP 行为覆盖。
 
 ### PHP oracle 前置修复
 
@@ -269,9 +269,9 @@ PHP replay(tape) + C++ replay(tape)
 - Divine Theater 未校验 deck type/非空，也未校验选择和排序 ID 属于当前候选：`ChooseDivinityDeckTrait.php`、`ChooseDivinityFromDeckTrait.php`；
 - Divine Theater 触发 Enki 后，Enki 入口未校验 Progress Token 属于当前候选：`ChooseEnkiProgressTokenTrait.php`；
 - Curia Julia 的未准备 Conspiracy 跳过判断还必须排除已触发对象；实际 trigger action 必须拒绝 prepared/triggered 对象，skip action 也必须执行状态 action 校验：`TriggerUnpreparedConspiracyTrait.php`、`PlayerTurnTrait.php`。
-- Anubis 的 deconstruct 入口未校验目标奇迹属于对手、当前已建且确有压住的 Building：`DeconstructWonderTrait.php`。
+- Anubis 的 deconstruct 入口未校验目标奇迹属于任一当前玩家、当前已建且确有压住的 Building；官方勘误明确允许选择自己或对手的奇迹：`DeconstructWonderTrait.php`。
 
-P0 报告必须显示 `16/16 contracts` 和 `10/10 cross-contracts`，不接受百分比四舍五入。Great Library 少于 3 个 box token、Curia Julia 的 `isUsefulToTrigger()` 跳过、Divine Theater 空 deck、Divine Theater 候选可见性、Sanctuary 过度折扣、奇迹转移时的选择效果若被证明在合法游戏中不可达或需特定裁决，报告必须给出规则证据或经过差分验证的不变量证明，不能省略。
+P0 报告必须显示 `16/16 contracts` 和 `10/10 cross-contracts`，不接受百分比四舍五入。Great Library 少于 3 个 box token 与 Curia Julia 的 `isUsefulToTrigger()` 跳过若被证明在合法游戏中不可达或仍需特定裁决，报告必须给出规则证据或经过差分验证的不变量证明，不能省略。Anubis/Sabotage/Ra/Extortion 的奇迹语义和 Divine Theater 候选身份公开由官方规则书与 FAQ 直接锁定；Sanctuary 的 0 费用下限、Divine Theater 余牌顺序公开及空 deck 排除是本项目为保证无负支付、物理可观察历史和非空合法动作而采用的显式裁决，差分报告必须单独标注。
 
 ## 测试矩阵
 
@@ -342,3 +342,6 @@ P0 报告必须显示 `16/16 contracts` 和 `10/10 cross-contracts`，不接受�
 - [Repos Production：7 Wonders Duel](https://www.rprod.com/en/press/7-wonders-duel)
 - [Repos Production：Pantheon](https://www.rprod.com/en/games/7-wonders-duel/pantheon)
 - [Repos Production：Agora](https://www.rprod.com/index.php/en/games/7-wonders-duel/agora)
+- [Repos Production：7 Wonders Duel 官方 FAQ](https://www.rprod.com/index.php/en/7-wonders-duel/faq)
+- [Pantheon 英文规则书](https://cdn.svc.asmodee.net/production-rprod/storage/downloads/games/7wonders-duel-pantheon/en/7dpa-rules-en-1624535175WPszB.pdf)
+- [Agora 英文规则书](https://cdn.svc.asmodee.net/production-rprod/storage/downloads/games/7wonders-duel-agora/en/7dag-rules-en-1624535505VDrdL.pdf)
