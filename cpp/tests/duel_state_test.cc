@@ -83,7 +83,7 @@ void OpenSpielMetadataAndTensorSchemasAreExact() {
   Check(game->MaxGameLength() == 512);
   Check(game->MaxChanceNodesInHistory() == 512);
   Check(game->MaxHistoryLength() == 1024);
-  Check(game->MaxChanceOutcomes() == 0);
+  Check(game->MaxChanceOutcomes() == duel::kMaxChanceOutcomes);
   Check(game->ObservationTensorShape() ==
         std::vector<int>({duel::kObservationTensorSize}));
   Check(game->InformationStateTensorShape() ==
@@ -289,8 +289,9 @@ void CanonicalSerializationRoundTripsEveryRefereeField() {
   auto state = builder.Build();
   const std::string serialized = state->Serialize();
   const Json canonical = Json::parse(serialized);
-  Check(canonical.size() == 7);
+  Check(canonical.size() == 8);
   Check(canonical.contains("action_registry_hash"));
+  Check(canonical.contains("chance_scope_registry_hash"));
   Check(canonical.contains("data"));
   Check(canonical.contains("format"));
   Check(canonical.contains("material_schema_hash"));
@@ -716,7 +717,7 @@ std::vector<float> ObserverTensor(
 
 void TerminalProjectionAndSingleTensorObserverAreValid() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
-  auto state = game->NewInitialState();
+  auto state = testing::DuelFixtureBuilder(game).Build();
   Check(state->IsTerminal());
   Check(state->LegalActions().empty());
   Check(state->Returns() == std::vector<double>({0, 0}));
@@ -763,14 +764,31 @@ void DeserializeRejectsMalformedOrMismatchedState() {
   reject([](Json& json) { json["extra"] = 1; });
   reject([](Json& json) { json["data"]["extra"] = 1; });
   reject([](Json& json) { json.erase("format"); });
-  reject([](Json& json) { json["format"] = 2; });
+  reject([](Json& json) { json["format"] = duel::kStateFormatVersion + 1; });
   reject([](Json& json) { json["format"] = "1"; });
   reject([](Json& json) {
     json["data"]["players"][0][0] =
         std::numeric_limits<std::uint64_t>::max();
   });
+  reject([](Json& json) { json["data"]["players"][0][0] = -1; });
+  reject([](Json& json) {
+    const auto building =
+        duel::ToMaterialIndex({duel::MaterialKind::kBuilding, 1});
+    Check(building.has_value());
+    json["data"]["players"][0][0] = std::numeric_limits<std::int32_t>::max();
+    json["data"]["materials"][*building] = Json::array(
+        {static_cast<int>(duel::Zone::kDraftPool), 1501, -1, duel::kKnownToBoth,
+         static_cast<int>(duel::MaterialFlag::kFaceUp)});
+    json["data"]["current"] =
+        Json::array({static_cast<int>(duel::NodeKind::kPlayerTurn), 0});
+    json["data"]["tracks"][0] = 1;
+    json["data"]["terminal"] =
+        Json::array({static_cast<int>(duel::TerminalReason::kNone),
+                     open_spiel::kInvalidPlayer});
+  });
   reject([](Json& json) { json["state_schema_hash"] = "bad"; });
   reject([](Json& json) { json["action_registry_hash"] = "bad"; });
+  reject([](Json& json) { json["chance_scope_registry_hash"] = "bad"; });
   reject([](Json& json) { json["material_schema_hash"] = "bad"; });
   reject([](Json& json) {
     auto& materials = json["data"]["materials"];
@@ -799,6 +817,46 @@ void DeserializeRejectsMalformedOrMismatchedState() {
   reject([](Json& json) {
     json["data"]["current"] = Json::array(
         {static_cast<int>(duel::NodeKind::kAwaitingSetup), 0});
+    json["data"]["terminal"] = Json::array(
+        {static_cast<int>(duel::TerminalReason::kNone),
+         open_spiel::kInvalidPlayer});
+  });
+  reject([](Json& json) {
+    json["data"]["current"] = Json::array(
+        {static_cast<int>(duel::NodeKind::kSelectWonder), 0});
+    json["data"]["terminal"] = Json::array(
+        {static_cast<int>(duel::TerminalReason::kNone),
+         open_spiel::kInvalidPlayer});
+  });
+  reject([](Json& json) {
+    json["data"]["current"] = Json::array(
+        {static_cast<int>(duel::NodeKind::kChooseProgressToken), 0});
+    json["data"]["pending"] = Json::array({Json::array(
+        {static_cast<int>(duel::NodeKind::kPlayerTurn), 0})});
+    json["data"]["terminal"] = Json::array(
+        {static_cast<int>(duel::TerminalReason::kNone),
+         open_spiel::kInvalidPlayer});
+  });
+  reject([](Json& json) {
+    json["data"]["current"] = Json::array(
+        {static_cast<int>(duel::NodeKind::kPlayerTurn), 0});
+    json["data"]["tracks"][0] = 1;
+    json["data"]["terminal"] = Json::array(
+        {static_cast<int>(duel::TerminalReason::kNone),
+         open_spiel::kInvalidPlayer});
+  });
+  reject([](Json& json) {
+    const auto token =
+        duel::ToMaterialIndex({duel::MaterialKind::kProgress, 1});
+    Check(token.has_value());
+    json["data"]["current"] = Json::array(
+        {static_cast<int>(duel::NodeKind::kChooseProgressToken), 0});
+    json["data"]["pending"] = Json::array({Json::array(
+        {static_cast<int>(duel::NodeKind::kPlayerTurn), 1})});
+    json["data"]["materials"][*token] = Json::array(
+        {static_cast<int>(duel::Zone::kBoard), 0, -1,
+         duel::kKnownToBoth,
+         static_cast<int>(duel::MaterialFlag::kFaceUp)});
     json["data"]["terminal"] = Json::array(
         {static_cast<int>(duel::TerminalReason::kNone),
          open_spiel::kInvalidPlayer});
@@ -844,40 +902,54 @@ void DeserializeRejectsMalformedOrMismatchedState() {
     json["data"]["visible_history"][0] = Json::array(
         {Json::array(
             {static_cast<int>(duel::VisibleEventKind::kPrivateActionOccurred),
-             1, 0, duel::kNoMaterialIndex})});
+             1, 0, duel::kNoMaterialIndex, nullptr})});
   });
   reject([](Json& json) {
     json["data"]["visible_history"][0] = Json::array(
         {Json::array({static_cast<int>(duel::VisibleEventKind::kCount), 1,
                       open_spiel::kInvalidAction,
-                      duel::kNoMaterialIndex})});
+                      duel::kNoMaterialIndex, nullptr})});
   });
   reject([](Json& json) {
     json["data"]["visible_history"][0] = Json::array({Json::array(
         {static_cast<int>(duel::VisibleEventKind::kObservedAction), 0,
-         open_spiel::kInvalidAction, duel::kNoMaterialIndex})});
+         open_spiel::kInvalidAction, duel::kNoMaterialIndex, nullptr})});
   });
   reject([](Json& json) {
     json["data"]["visible_history"][0] = Json::array({Json::array(
         {static_cast<int>(duel::VisibleEventKind::kObservedAction), 0, 0,
-         0})});
+         0, nullptr})});
   });
   reject([](Json& json) {
     json["data"]["visible_history"][0] = Json::array({Json::array(
         {static_cast<int>(duel::VisibleEventKind::kPrivateActionOccurred),
          open_spiel::kChancePlayerId, open_spiel::kInvalidAction,
-         duel::kNoMaterialIndex})});
+         duel::kNoMaterialIndex, nullptr})});
   });
   reject([](Json& json) {
     json["data"]["visible_history"][0] = Json::array({Json::array(
         {static_cast<int>(duel::VisibleEventKind::kMaterialDiscovered),
          open_spiel::kChancePlayerId, open_spiel::kInvalidAction,
-         duel::kNoMaterialIndex})});
+         duel::kNoMaterialIndex,
+         Json::array({static_cast<int>(duel::Zone::kBox), 0, -1, 0})})});
   });
   reject([](Json& json) {
     json["data"]["visible_history"][0] = Json::array({Json::array(
         {static_cast<int>(duel::VisibleEventKind::kMaterialDiscovered),
-         open_spiel::kChancePlayerId, 0, 0})});
+         open_spiel::kChancePlayerId, 0, 0,
+         Json::array({static_cast<int>(duel::Zone::kBox), 0, -1, 0})})});
+  });
+  reject([](Json& json) {
+    json["data"]["visible_history"][0] = Json::array({Json::array(
+        {static_cast<int>(duel::VisibleEventKind::kMaterialDiscovered),
+         open_spiel::kChancePlayerId, open_spiel::kInvalidAction, 0,
+         nullptr})});
+  });
+  reject([](Json& json) {
+    json["data"]["visible_history"][0] = Json::array({Json::array(
+        {static_cast<int>(duel::VisibleEventKind::kObservedAction), 0, 0,
+         duel::kNoMaterialIndex,
+         Json::array({static_cast<int>(duel::Zone::kBox), 0, -1, 0})})});
   });
 
   testing::DuelFixtureBuilder overflow(game);

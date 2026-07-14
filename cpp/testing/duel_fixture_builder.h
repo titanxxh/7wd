@@ -1,6 +1,7 @@
 #ifndef SEVEN_WONDERS_DUEL_CPP_TESTING_DUEL_FIXTURE_BUILDER_H_
 #define SEVEN_WONDERS_DUEL_CPP_TESTING_DUEL_FIXTURE_BUILDER_H_
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -22,7 +23,7 @@ class DuelFixtureBuilder {
     return *this;
   }
 
-  DuelFixtureBuilder& SetCoins(Player player, std::int16_t coins) {
+  DuelFixtureBuilder& SetCoins(Player player, std::int32_t coins) {
     SPIEL_CHECK_GE(player, 0);
     SPIEL_CHECK_LT(player, 2);
     data_.players[player].coins = coins;
@@ -77,7 +78,98 @@ class DuelFixtureBuilder {
         new DuelState(game_, data_, history_, history_.size()));
   }
 
-  static void SetCoins(DuelState& state, Player player, std::int16_t coins) {
+  std::unique_ptr<DuelState> BuildWithChanceLedger() const {
+    return std::unique_ptr<DuelState>(new DuelState(
+        game_, data_, history_, history_.size(), true));
+  }
+
+  static std::unique_ptr<DuelState> NewIsolatedShuffle(
+      std::shared_ptr<const Game> game, ChanceScope scope,
+      std::vector<MaterialIndex> candidates, bool ledger = true) {
+    DuelStateData data;
+    auto state = std::unique_ptr<DuelState>(
+        new DuelState(std::move(game), data, {}, 0, ledger));
+    if (static_cast<std::size_t>(scope) >= kSetupChanceScopeCount) {
+      PrepareProgressBoxFixture(*state, candidates);
+    }
+    state->StartShuffle(scope, std::move(candidates), data.current,
+                        data.terminal, 0);
+    DuelState::ValidateData(state->data_);
+    return state;
+  }
+
+  static std::unique_ptr<DuelState> NewInitialStateWithChanceLedger(
+      std::shared_ptr<const Game> game) {
+    return std::unique_ptr<DuelState>(
+        new DuelState(std::move(game), true));
+  }
+
+  static void StartGreatLibraryShuffle(
+      DuelState& state, Player player,
+      std::vector<MaterialIndex> candidates) {
+    PrepareProgressBoxFixture(state, candidates);
+    CheckRuntimeCandidates(state, player, candidates);
+    state.StartShuffle(ChanceScope::kGreatLibraryBox, std::move(candidates),
+                       state.data_.current, state.data_.terminal, player);
+    DuelState::ValidateData(state.data_);
+  }
+
+  static void StartEnkiShuffle(DuelState& state, Player player,
+                               std::vector<MaterialIndex> candidates) {
+    for (MaterialIndex material : ProgressMaterials()) {
+      const MaterialPlacement& placement = state.data_.materials[material];
+      if (placement.zone == Zone::kSelection && placement.position > 2800 &&
+          placement.position <= 2810) {
+        return;
+      }
+    }
+    PrepareProgressBoxFixture(state, candidates);
+    CheckRuntimeCandidates(state, player, candidates);
+    state.StartShuffle(ChanceScope::kEnkiBox, std::move(candidates),
+                       state.data_.current, state.data_.terminal, player);
+    DuelState::ValidateData(state.data_);
+  }
+
+  static void ResetEnkiProgressTokens(
+      DuelState& state, std::vector<MaterialIndex> candidates) {
+    for (MaterialIndex material : ProgressMaterials()) {
+      MaterialPlacement& placement = state.data_.materials[material];
+      if (placement.zone == Zone::kSelection && placement.position > 2800 &&
+          placement.position <= 2810) {
+        placement = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      }
+    }
+    for (MaterialIndex material : candidates) {
+      SPIEL_CHECK_TRUE(IsProgress(material));
+      state.data_.materials[material] = {
+          Zone::kBox, 0, -1, kKnownToNone, 0};
+    }
+    DuelState::ValidateData(state.data_);
+  }
+
+  static void StartObscurantismShuffle(
+      DuelState& state, Player player,
+      std::vector<MaterialIndex> candidates) {
+    PrepareProgressBoxFixture(state, candidates);
+    CheckRuntimeCandidates(state, player, candidates);
+    state.StartShuffle(ChanceScope::kObscurantismSelection,
+                       std::move(candidates), state.data_.current,
+                       state.data_.terminal, player);
+    DuelState::ValidateData(state.data_);
+  }
+
+  static void StartEspionageShuffle(
+      DuelState& state, Player player,
+      std::vector<MaterialIndex> candidates) {
+    PrepareProgressBoxFixture(state, candidates);
+    CheckRuntimeCandidates(state, player, candidates);
+    state.StartShuffle(ChanceScope::kEspionageSelection,
+                       std::move(candidates), state.data_.current,
+                       state.data_.terminal, player);
+    DuelState::ValidateData(state.data_);
+  }
+
+  static void SetCoins(DuelState& state, Player player, std::int32_t coins) {
     SPIEL_CHECK_GE(player, 0);
     SPIEL_CHECK_LT(player, 2);
     DuelStateData next = state.data_;
@@ -111,6 +203,51 @@ class DuelFixtureBuilder {
   }
 
  private:
+  static std::vector<MaterialIndex> ProgressMaterials() {
+    std::vector<MaterialIndex> materials;
+    for (std::int16_t id = 1; id <= 15; ++id) {
+      const auto material = ToMaterialIndex({MaterialKind::kProgress, id});
+      SPIEL_CHECK_TRUE(material.has_value());
+      materials.push_back(*material);
+    }
+    return materials;
+  }
+
+  static bool IsProgress(MaterialIndex material) {
+    const auto ref = ToMaterialRef(material);
+    return ref.has_value() && ref->kind == MaterialKind::kProgress;
+  }
+
+  static void PrepareProgressBoxFixture(
+      DuelState& state, const std::vector<MaterialIndex>& candidates) {
+    for (MaterialIndex material : ProgressMaterials()) {
+      MaterialPlacement& placement = state.data_.materials[material];
+      if (std::find(candidates.begin(), candidates.end(), material) !=
+          candidates.end()) {
+        placement = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      } else if (placement.zone == Zone::kBox) {
+        placement = {Zone::kBoard, 0, -1, kKnownToBoth,
+                     static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+      }
+    }
+  }
+
+  static void CheckRuntimeCandidates(
+      const DuelState& state, Player player,
+      const std::vector<MaterialIndex>& candidates) {
+    SPIEL_CHECK_GE(player, 0);
+    SPIEL_CHECK_LT(player, 2);
+    SPIEL_CHECK_LE(candidates.size(), 10);
+    std::vector<MaterialIndex> sorted = candidates;
+    std::sort(sorted.begin(), sorted.end());
+    SPIEL_CHECK_TRUE(std::adjacent_find(sorted.begin(), sorted.end()) ==
+                     sorted.end());
+    for (MaterialIndex material : candidates) {
+      SPIEL_CHECK_TRUE(IsProgress(material));
+      SPIEL_CHECK_TRUE(state.data_.materials[material].zone == Zone::kBox);
+    }
+  }
+
   std::shared_ptr<const Game> game_;
   DuelStateData data_;
   std::vector<State::PlayerAction> history_;

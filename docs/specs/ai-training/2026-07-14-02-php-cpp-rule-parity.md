@@ -79,7 +79,7 @@ result(state) -> ongoing | win(player) | draw
 }
 ```
 
-`candidates` 始终按 material ID 排序，`outcome` 保存最终顺序。PHP record 模式在 `Deck::shuffle()` 完成后记录 scope、候选集合和最终 material ID 顺序。PHP replay 模式直接应用该顺序并验证候选集合完全相同。C++ adapter 则在一次同步 transition 内按同一顺序依次选择显式 chance outcome。
+`candidates` 始终按 material ID 排序，`outcome` 保存最终顺序。PHP record 模式在 `Deck::shuffle()` 完成后记录 scope、候选集合和最终 material ID 顺序。PHP replay 模式直接应用该顺序并验证候选集合完全相同。C++ adapter 在每个显式 chance node 中，先在 `CurrentChanceDescriptor()` 查找 tape 中的 material ID，再应用其对应的局部槽位；不得把 material ID 直接当作 OpenSpiel chance action。
 
 必须满足：
 

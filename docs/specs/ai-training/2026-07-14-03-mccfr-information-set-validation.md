@@ -125,10 +125,10 @@ information_state -> player-visible history + own action history
 对每类 chance node 检查：
 
 - outcome 不重复；
-- outcome 集合与剩余候选 material ID 一致；
+- outcome 局部槽位为连续的 `0..remaining-1`，且通过 `CurrentChanceDescriptor()` 与剩余候选 material ID 一一映射；
 - 每个概率大于零；
 - 概率和与 1 的误差不超过 `1e-12`；
-- 无放回抽取后，下一个 chance node 不再包含已选 outcome；
+- 无放回抽取后，下一个 chance node 的 descriptor 不再包含已选 material ID；
 - 玩家 observation 只在规则要求公开时变化。
 
 固定 seed 只控制测试中的采样选择，不进入 `DuelState`。

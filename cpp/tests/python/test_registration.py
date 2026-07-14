@@ -35,18 +35,21 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(game.num_players(), 2)
         self.assertEqual(game.num_distinct_actions(), 4506)
 
-    def test_terminal_state_round_trip_and_projections(self):
+    def test_initial_chance_state_round_trip_and_projections(self):
         game = pyspiel.load_game("seven_wonders_duel")
         state = game.new_initial_state()
 
-        self.assertTrue(state.is_terminal())
-        self.assertEqual(state.current_player(), pyspiel.PlayerId.TERMINAL)
-        self.assertEqual(state.legal_actions(), [])
+        self.assertFalse(state.is_terminal())
+        self.assertEqual(state.current_player(), pyspiel.PlayerId.CHANCE)
+        self.assertEqual(state.legal_actions(), list(range(16)))
+        self.assertEqual(
+            state.chance_outcomes(), [(slot, 1.0 / 16) for slot in range(16)]
+        )
         self.assertEqual(state.returns(), [0.0, 0.0])
         self.assertEqual(game.max_game_length(), 512)
         self.assertEqual(game.max_chance_nodes_in_history(), 512)
         self.assertEqual(game.max_history_length(), 1024)
-        self.assertEqual(game.max_chance_outcomes(), 0)
+        self.assertEqual(game.max_chance_outcomes(), 25)
 
         serialized = state.serialize()
         restored = game.deserialize_state(serialized)

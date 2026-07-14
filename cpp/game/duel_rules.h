@@ -1,0 +1,32 @@
+#ifndef SEVEN_WONDERS_DUEL_CPP_GAME_DUEL_RULES_H_
+#define SEVEN_WONDERS_DUEL_CPP_GAME_DUEL_RULES_H_
+
+#include <vector>
+
+#include "cpp/game/seven_wonders_duel.h"
+
+namespace open_spiel::seven_wonders_duel::rules {
+
+struct PaymentPlan {
+  int coin_cost = 0;
+  bool chain_free = false;
+  std::vector<generated::Resource> choice_resources;
+  friend bool operator==(const PaymentPlan&, const PaymentPlan&) = default;
+};
+
+PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
+                           MaterialIndex target);
+std::vector<MaterialIndex> AvailableDraftBuildings(const DuelStateData& data,
+                                                   int age);
+bool HasDraftBuildings(const DuelStateData& data, int age);
+int BuiltBuildingCount(const DuelStateData& data, Player player,
+                       generated::BuildingType type);
+int BuiltWonderCount(const DuelStateData& data);
+int DistinctScientificSymbols(const DuelStateData& data, Player player);
+bool ControlsAllSenateChambers(const DuelStateData& data, Player player);
+int CivilianScore(const DuelStateData& data, Player player);
+int BlueVictoryPoints(const DuelStateData& data, Player player);
+
+} // namespace open_spiel::seven_wonders_duel::rules
+
+#endif

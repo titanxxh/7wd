@@ -59,9 +59,9 @@ OpenSpiel 的核心游戏接口由 C++ 实现并暴露给 Python；其显式 cha
 C++ 状态中不得保存会自动推进规则的伪随机数生成器。所有洗牌、随机移除、随机抽取和随机放置都拆成显式 chance node：
 
 1. `CurrentPlayer()` 返回 `kChancePlayerId`；
-2. `ChanceOutcomes()` 返回仍可选择的 material ID 及其准确概率；
-3. 外部采样器选择一个 outcome；
-4. `ApplyAction()` 将该 outcome 写入完整裁判状态；
+2. `ChanceOutcomes()` 返回局部槽位 `0..remaining-1` 及其准确概率，满足 OpenSpiel 对 chance action 小于 `MaxChanceOutcomes()` 的约束；
+3. `CurrentChanceDescriptor()` 按槽位保存排序后的 material ID，外部采样器选择一个槽位；
+4. `ApplyAction()` 通过 descriptor 将槽位映射为 canonical material ID，再将该 outcome 写入完整裁判状态；
 5. 只有规则要求公开时，该 outcome 才进入对应玩家的观察历史。
 
 随机排列用“无放回逐张选择”表示，不枚举 `n!` 个完整排列。候选数为 `n` 时，每个 outcome 的概率必须是 `1/n`。
@@ -72,11 +72,11 @@ C++ 状态中不得保存会自动推进规则的伪随机数生成器。所有�
 struct ChanceDescriptor {
   uint32_t semantic_scope_id;
   uint32_t invocation_index;
-  std::vector<Action> sorted_outcome_ids;
+  std::vector<MaterialIndex> sorted_material_ids;
 };
 ```
 
-`semantic_scope_id` 来自版本化全局 registry；`invocation_index` 是本局内同一 scope 从 0 开始、包含候选数为 0 或 1 的语义调用次数。每次语义调用都追加一条 `ChanceInvocation` 到只供 C++ 差分 adapter 使用的 ledger，记录 descriptor、是否随机及已应用 outcome；adapter 持有 cursor，并可读取 `ChanceInvocationsSince(cursor)`。候选数为 0 或 1 时 ledger 仍递增，但不制造 chance node；`CurrentChanceDescriptor()` 只在真实 chance node 合法，候选必须与 `ChanceOutcomes()` 完全一致。
+`semantic_scope_id` 来自版本化全局 registry；`invocation_index` 是本局内同一 scope 从 0 开始、包含候选数为 0 或 1 的语义调用次数。每次语义调用都追加一条 `ChanceInvocation` 到只供 C++ 差分 adapter 使用的 ledger，记录 descriptor、是否随机及已应用的 canonical material outcome；adapter 持有 cursor，并可读取 `ChanceInvocationsSince(cursor)`。候选数为 0 或 1 时 ledger 仍递增，但不制造 chance node；`CurrentChanceDescriptor()` 只在真实 chance node 合法，其 `sorted_material_ids[i]` 必须与 `ChanceOutcomes()` 的局部 action `i` 一一对应。
 
 registry hash 进入 schema、差分 artifact、训练 checkpoint 和评测 manifest。`CurrentChanceDescriptor()` 和 ledger 是 C++ 项目扩展，不加入 `pyspiel` binding；阶段五的正式评测 runner 直接使用 C++ `DuelState`。它们都不能进入任一玩家的 observation 或 information state。
 
@@ -100,7 +100,7 @@ struct CanonicalAction {
 };
 ```
 
-构建时从 action schema 和 material 表生成不可变的全局 action registry，将每个语法上可能的 `CanonicalAction` 映射到唯一、上下文无关的 OpenSpiel `Action` ID。`LegalActions()` 返回其中的升序子集，`ApplyAction(action_id)` 从全局 registry 解码。
+玩家动作在构建时从 action schema 和 material 表生成不可变的全局 action registry，将每个语法上可能的 `CanonicalAction` 映射到唯一、上下文无关的 OpenSpiel `Action` ID。玩家节点的 `LegalActions()` 返回其中的升序子集，`ApplyAction(action_id)` 从全局 registry 解码；chance 节点不使用该 registry，而是使用 `0..remaining-1` 的局部槽位，并通过 `CurrentChanceDescriptor()` 映射到 material ID。
 
 必须满足以下不变量：
 
@@ -174,7 +174,7 @@ struct CanonicalAction {
 - 暗牌或法令公开后的 material ID；
 - 对手私有选择只记录“发生过一次私有选择”，不记录内容。
 
-`ObservationTensor` 表示当前可见局面。`InformationStateTensor` 还包含完整可见事件历史，使用固定上限和 padding。合法动作由全局 Action ID mask 单独提供，不把状态局部动作重新编号。两者都由版本化 schema 生成；schema hash 和 action-registry hash 必须进入训练 checkpoint。
+`ObservationTensor` 表示当前可见局面。`InformationStateTensor` 还包含完整可见事件历史，使用固定上限和 padding。玩家合法动作由全局 Action ID mask 单独提供，不把玩家状态局部动作重新编号；chance 合法动作使用 descriptor 对应的局部槽位。两者都由版本化 schema 生成；schema hash 和 action-registry hash 必须进入训练 checkpoint。
 
 `InformationStateString` 是无损的 perfect-recall 表示。任何两个只在对手私牌或未来牌序上不同的裁判状态，只要当前玩家的可见历史相同，就必须产生相同 information state。
 

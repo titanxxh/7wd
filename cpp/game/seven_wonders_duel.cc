@@ -4,16 +4,19 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "cpp/game/duel_rules.h"
 #include "open_spiel/observer.h"
 #include "open_spiel/spiel_utils.h"
 
@@ -24,6 +27,78 @@ using Json = nlohmann::json;
 
 constexpr std::array<std::size_t, generated::kMaterialKindCount>
     kMaterialOffsets{{0, 16, 107, 122, 138, 154, 170, 180}};
+
+constexpr std::array<ChanceScopeDefinition, kChanceScopeCount>
+    kChanceScopes{{
+        {ChanceScope::kSetupWonderInitialPool, "wonder", "deck",
+         "setup_initial_pool"},
+        {ChanceScope::kSetupWonderSelectedPool, "wonder", "selection",
+         "setup_selected_pool"},
+        {ChanceScope::kSetupWonderRound1, "wonder", "selection1",
+         "setup_draft_round_1"},
+        {ChanceScope::kSetupWonderRound2, "wonder", "selection2",
+         "setup_draft_round_2"},
+        {ChanceScope::kSetupSenatorDeck, "building", "senators",
+         "setup_senator_deck"},
+        {ChanceScope::kSetupAge1Base, "building", "age1",
+         "setup_age_base"},
+        {ChanceScope::kSetupAge1Senators, "building", "age1",
+         "setup_add_senators"},
+        {ChanceScope::kSetupAge2Base, "building", "age2",
+         "setup_age_base"},
+        {ChanceScope::kSetupAge2Senators, "building", "age2",
+         "setup_add_senators"},
+        {ChanceScope::kSetupAge3Base, "building", "age3",
+         "setup_age_base"},
+        {ChanceScope::kSetupGrandTemples, "building", "grandtemples",
+         "setup_grand_temples"},
+        {ChanceScope::kSetupAge3GrandTemples, "building", "age3",
+         "setup_add_grand_temples"},
+        {ChanceScope::kSetupAge3Senators, "building", "age3",
+         "setup_add_senators"},
+        {ChanceScope::kSetupProgressInitialPool, "progress_token", "deck",
+         "setup_initial_pool"},
+        {ChanceScope::kSetupProgressBoard, "progress_token", "board",
+         "setup_board"},
+        {ChanceScope::kSetupMythologyDeck1, "divinity", "mythology1",
+         "setup_mythology_deck"},
+        {ChanceScope::kSetupMythologyDeck2, "divinity", "mythology2",
+         "setup_mythology_deck"},
+        {ChanceScope::kSetupMythologyDeck3, "divinity", "mythology3",
+         "setup_mythology_deck"},
+        {ChanceScope::kSetupMythologyDeck4, "divinity", "mythology4",
+         "setup_mythology_deck"},
+        {ChanceScope::kSetupMythologyDeck5, "divinity", "mythology5",
+         "setup_mythology_deck"},
+        {ChanceScope::kSetupMythologyTokenInitialPool, "mythology_token",
+         "deck", "setup_initial_pool"},
+        {ChanceScope::kSetupMythologyTokenBoard, "mythology_token", "board",
+         "setup_board"},
+        {ChanceScope::kSetupOfferingTokenBoard, "offering_token", "board",
+         "setup_board"},
+        {ChanceScope::kSetupDecreeInitialPool, "decree", "deck",
+         "setup_initial_pool"},
+        {ChanceScope::kSetupDecreeBoard, "decree", "board", "setup_board"},
+        {ChanceScope::kSetupConspiracyDeck, "conspiracy", "deck",
+         "setup_initial_pool"},
+        {ChanceScope::kGreatLibraryBox, "progress_token", "box",
+         "great_library"},
+        {ChanceScope::kGreatLibrarySelection, "progress_token", "selection",
+         "great_library"},
+        {ChanceScope::kEnkiBox, "progress_token", "box", "enki"},
+        {ChanceScope::kObscurantismSelection, "progress_token", "selection",
+         "obscurantism"},
+        {ChanceScope::kEspionageSelection, "progress_token", "selection",
+         "espionage"},
+    }};
+
+constexpr std::int16_t EncodeDraftPosition(int age, int row, int column) {
+  return static_cast<std::int16_t>(age * 1000 + row * 100 + column);
+}
+
+bool ValidScope(ChanceScope scope) {
+  return static_cast<std::size_t>(scope) < kChanceScopeCount;
+}
 
 const GameType kGameType{
     "seven_wonders_duel",
@@ -60,6 +135,12 @@ struct ProjectedPlacement {
 void CheckPlayer(Player player) {
   SPIEL_CHECK_GE(player, 0);
   SPIEL_CHECK_LT(player, 2);
+}
+
+std::int32_t CoinBalance(std::int64_t coins) {
+  SPIEL_CHECK_GE(coins, 0);
+  SPIEL_CHECK_LE(coins, std::numeric_limits<std::int32_t>::max());
+  return static_cast<std::int32_t>(coins);
 }
 
 void RequireObjectKeys(
@@ -129,14 +210,679 @@ bool IsPlayer(Player player) {
   return player == 0 || player == 1;
 }
 
+std::vector<MaterialIndex> Materials(MaterialKind kind) {
+  const std::size_t category = static_cast<std::size_t>(kind);
+  std::vector<MaterialIndex> materials;
+  materials.reserve(generated::kMaterialCategoryCounts[category]);
+  const std::size_t begin = kMaterialOffsets[category];
+  const std::size_t end = begin + generated::kMaterialCategoryCounts[category];
+  for (std::size_t index = begin; index < end; ++index) {
+    materials.push_back(static_cast<MaterialIndex>(index));
+  }
+  return materials;
+}
+
+std::vector<MaterialIndex> BuildingsByAge(int age) {
+  std::vector<MaterialIndex> materials;
+  for (std::size_t index = 0; index < generated::kBuildings.size(); ++index) {
+    if (generated::kBuildings[index].age == age) {
+      materials.push_back(static_cast<MaterialIndex>(
+          kMaterialOffsets[static_cast<std::size_t>(MaterialKind::kBuilding)] +
+          index));
+    }
+  }
+  return materials;
+}
+
+std::vector<MaterialIndex> DivinitiesByType(int type) {
+  std::vector<MaterialIndex> materials;
+  for (std::size_t index = 0; index < generated::kDivinities.size(); ++index) {
+    if (generated::kDivinities[index].type == type) {
+      materials.push_back(static_cast<MaterialIndex>(
+          kMaterialOffsets[static_cast<std::size_t>(MaterialKind::kDivinity)] +
+          index));
+    }
+  }
+  return materials;
+}
+
+std::vector<MaterialIndex> OrderedPlacements(
+    const DuelStateData& data, MaterialKind kind, Zone zone) {
+  std::vector<MaterialIndex> materials;
+  for (MaterialIndex material : Materials(kind)) {
+    if (data.materials[material].zone == zone) materials.push_back(material);
+  }
+  std::sort(materials.begin(), materials.end(), [&](MaterialIndex left,
+                                                     MaterialIndex right) {
+    return std::tie(data.materials[left].position, left) >
+           std::tie(data.materials[right].position, right);
+  });
+  return materials;
+}
+
+std::vector<MaterialIndex> PlacedBuildings(
+    const DuelStateData& data, Zone zone,
+    const std::function<bool(const generated::BuildingData&)>& predicate) {
+  std::vector<MaterialIndex> materials;
+  const std::size_t offset =
+      kMaterialOffsets[static_cast<std::size_t>(MaterialKind::kBuilding)];
+  for (std::size_t index = 0; index < generated::kBuildings.size(); ++index) {
+    const MaterialIndex material = static_cast<MaterialIndex>(offset + index);
+    if (data.materials[material].zone == zone &&
+        predicate(generated::kBuildings[index])) {
+      materials.push_back(material);
+    }
+  }
+  std::sort(materials.begin(), materials.end(), [&](MaterialIndex left,
+                                                     MaterialIndex right) {
+    return std::tie(data.materials[left].position, left) >
+           std::tie(data.materials[right].position, right);
+  });
+  return materials;
+}
+
+void PlaceOrder(DuelStateData& data,
+                const std::vector<MaterialIndex>& materials, Zone zone,
+                int highest_position, std::uint8_t known_to = kKnownToNone,
+                MaterialFlags flags = 0) {
+  for (std::size_t index = 0; index < materials.size(); ++index) {
+    data.materials[materials[index]] = {
+        zone, static_cast<std::int16_t>(highest_position - index), -1,
+        known_to, flags};
+  }
+}
+
+const std::array<std::vector<std::vector<int>>, 3>& AgoraRows() {
+  static const std::array<std::vector<std::vector<int>>, 3> rows{{
+      {{5, 7, 9}, {4, 6, 8, 10}, {3, 5, 7, 9, 11},
+       {2, 4, 6, 8, 10, 12}, {1, 3, 5, 7, 9, 11, 13}},
+      {{1, 3, 5, 7, 9, 11, 13}, {2, 4, 6, 8, 10, 12},
+       {3, 5, 7, 9, 11}, {4, 6, 8, 10}, {5, 7, 9}},
+      {{6, 8}, {5, 7, 9}, {4, 6, 8, 10}, {3, 5, 7, 9, 11},
+       {4, 6, 8, 10}, {5, 7, 9}, {6, 8}},
+  }};
+  return rows;
+}
+
+std::vector<std::int16_t> DraftPositionsTopToBottom(int age) {
+  const auto& rows = AgoraRows().at(age - 1);
+  std::vector<std::int16_t> positions;
+  for (auto row = rows.rbegin(); row != rows.rend(); ++row) {
+    const int row_number = static_cast<int>(rows.rend() - row);
+    for (auto column = row->rbegin(); column != row->rend(); ++column) {
+      positions.push_back(EncodeDraftPosition(age, row_number, *column));
+    }
+  }
+  return positions;
+}
+
+void PlaceDraft(DuelStateData& data, int age,
+                const std::vector<MaterialIndex>& materials) {
+  const std::vector<std::int16_t> positions =
+      DraftPositionsTopToBottom(age);
+  SPIEL_CHECK_EQ(materials.size(), positions.size());
+  for (std::size_t index = 0; index < materials.size(); ++index) {
+    const int row = (positions[index] % 1000) / 100;
+    const bool face_up = age == 1 && row % 2 == 1;
+    data.materials[materials[index]] = {
+        Zone::kDraftPool, positions[index], -1,
+        face_up ? kKnownToBoth : kKnownToNone,
+        face_up ? static_cast<MaterialFlags>(MaterialFlag::kFaceUp)
+                : static_cast<MaterialFlags>(0)};
+  }
+}
+
+void CheckUniqueMaterials(const std::vector<MaterialIndex>& materials) {
+  SPIEL_CHECK_LE(materials.size(), kMaxChanceOutcomes);
+  std::set<MaterialIndex> unique;
+  for (MaterialIndex material : materials) {
+    SPIEL_CHECK_LT(material, generated::kMaterialCount);
+    SPIEL_CHECK_TRUE(unique.insert(material).second);
+  }
+}
+
+std::vector<MaterialIndex> Prefix(const std::vector<MaterialIndex>& materials,
+                                  std::size_t count) {
+  SPIEL_CHECK_LE(count, materials.size());
+  return {materials.begin(), materials.begin() + count};
+}
+
+std::vector<MaterialIndex> Suffix(const std::vector<MaterialIndex>& materials,
+                                  std::size_t start) {
+  SPIEL_CHECK_LE(start, materials.size());
+  return {materials.begin() + start, materials.end()};
+}
+
+void Append(std::vector<MaterialIndex>& destination,
+            const std::vector<MaterialIndex>& source) {
+  destination.insert(destination.end(), source.begin(), source.end());
+}
+
+Action SelectWonderAction(MaterialIndex material) {
+  const auto ref = ToMaterialRef(material);
+  SPIEL_CHECK_TRUE(ref.has_value());
+  SPIEL_CHECK_TRUE(ref->kind == MaterialKind::kWonder);
+  const auto action = generated::EncodeAction(
+      {generated::ActionKind::kSelectWonder,
+       {{ref->id, generated::kUnusedArgument, generated::kUnusedArgument,
+         generated::kUnusedArgument}},
+       1});
+  SPIEL_CHECK_TRUE(action.has_value());
+  return *action;
+}
+
+Action EncodePlayerAction(generated::ActionKind kind,
+                          std::initializer_list<std::int16_t> arguments) {
+  generated::CanonicalAction canonical{
+      kind,
+      {{generated::kUnusedArgument, generated::kUnusedArgument,
+        generated::kUnusedArgument, generated::kUnusedArgument}},
+      static_cast<std::uint8_t>(arguments.size())};
+  std::copy(arguments.begin(), arguments.end(), canonical.arguments.begin());
+  const auto action = generated::EncodeAction(canonical);
+  SPIEL_CHECK_TRUE(action.has_value());
+  return *action;
+}
+
+MaterialIndex Material(MaterialKind kind, std::int16_t id) {
+  const auto material = ToMaterialIndex({kind, id});
+  SPIEL_CHECK_TRUE(material.has_value());
+  return *material;
+}
+
+bool HasFlag(const MaterialPlacement& placement, MaterialFlag flag) {
+  return (placement.flags & static_cast<MaterialFlags>(flag)) != 0;
+}
+
+bool IsConstructedBy(const DuelStateData& data, MaterialIndex material,
+                     Player player) {
+  const MaterialPlacement& placement = data.materials[material];
+  return placement.zone == Zone::kPlayerArea && placement.owner == player &&
+         HasFlag(placement, MaterialFlag::kConstructed);
+}
+
+void AppendPublicAction(DuelStateData& data, Player actor, Action action) {
+  for (Player player = 0; player < 2; ++player) {
+    data.visible_history[player].push_back(
+        {VisibleEventKind::kObservedAction, actor, action, kNoMaterialIndex});
+  }
+}
+
+void AppendDiscovery(DuelStateData& data, Player actor,
+                     MaterialIndex material) {
+  const MaterialPlacement& placement = data.materials[material];
+  SPIEL_CHECK_EQ(placement.known_to, kKnownToBoth);
+  for (Player player = 0; player < 2; ++player) {
+    data.visible_history[player].push_back(
+        {VisibleEventKind::kMaterialDiscovered, actor, kInvalidAction,
+         material, placement.zone, placement.position, placement.owner,
+         static_cast<MaterialFlags>(placement.flags & kPublicMaterialFlags)});
+  }
+}
+
+void AppendInitialPublicDiscoveries(DuelStateData& data) {
+  for (MaterialIndex material = 0; material < data.materials.size();
+       ++material) {
+    if (data.materials[material].known_to == kKnownToBoth) {
+      AppendDiscovery(data, kChancePlayerId, material);
+    }
+  }
+}
+
+int OwnedWonderCount(const DuelStateData& data, Player player) {
+  int count = 0;
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kWonders.size()); ++id) {
+    const MaterialPlacement& placement =
+        data.materials[Material(MaterialKind::kWonder, id)];
+    if (placement.zone == Zone::kPlayerArea && placement.owner == player) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+int SelectedWonderCount(const DuelStateData& data) {
+  return OwnedWonderCount(data, 0) + OwnedWonderCount(data, 1);
+}
+
+void AssignWonder(DuelStateData& data, MaterialIndex material, Player owner,
+                  bool automatic) {
+  data.materials[material] = {
+      Zone::kPlayerArea,
+      static_cast<std::int16_t>(OwnedWonderCount(data, owner) + 1),
+      static_cast<std::int8_t>(owner), kKnownToBoth,
+      static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+  if (automatic) AppendDiscovery(data, owner, material);
+}
+
+void RevealSecondWonderRound(DuelStateData& data) {
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kWonders.size()); ++id) {
+    const MaterialIndex material = Material(MaterialKind::kWonder, id);
+    MaterialPlacement& placement = data.materials[material];
+    if (placement.zone == Zone::kSelection &&
+        placement.known_to == kKnownToNone) {
+      placement.known_to = kKnownToBoth;
+      placement.flags |= static_cast<MaterialFlags>(MaterialFlag::kFaceUp);
+      AppendDiscovery(data, kChancePlayerId, material);
+    }
+  }
+}
+
+void RevealOddRows(DuelStateData& data, int age) {
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kBuildings.size()); ++id) {
+    const MaterialIndex material = Material(MaterialKind::kBuilding, id);
+    MaterialPlacement& placement = data.materials[material];
+    if (placement.zone != Zone::kDraftPool) continue;
+    const auto position = DecodeDraftPosition(placement.position);
+    if (!position || position->age != age || position->row % 2 == 0 ||
+        placement.known_to == kKnownToBoth) {
+      continue;
+    }
+    placement.known_to = kKnownToBoth;
+    placement.flags |= static_cast<MaterialFlags>(MaterialFlag::kFaceUp);
+    AppendDiscovery(data, kChancePlayerId, material);
+  }
+}
+
+void RevealAvailableDraft(DuelStateData& data) {
+  for (MaterialIndex material :
+       rules::AvailableDraftBuildings(data, data.tracks.age)) {
+    MaterialPlacement& placement = data.materials[material];
+    if (placement.known_to == kKnownToBoth &&
+        HasFlag(placement, MaterialFlag::kFaceUp)) {
+      continue;
+    }
+    placement.known_to = kKnownToBoth;
+    placement.flags |= static_cast<MaterialFlags>(MaterialFlag::kFaceUp);
+    AppendDiscovery(data, kChancePlayerId, material);
+  }
+}
+
+void EndGame(DuelStateData& data, TerminalReason reason, Player winner) {
+  data.current = {NodeKind::kTerminal, kTerminalPlayerId};
+  data.pending.clear();
+  data.terminal = {reason, winner};
+}
+
+bool ApplyImmediateTerminal(DuelStateData& data) {
+  const int science0 = rules::DistinctScientificSymbols(data, 0);
+  const int science1 = rules::DistinctScientificSymbols(data, 1);
+  if (science0 >= 6 && science1 >= 6) {
+    EndGame(data, TerminalReason::kDraw, kInvalidPlayer);
+    return true;
+  }
+  if (science0 >= 6 || science1 >= 6) {
+    EndGame(data, TerminalReason::kScientific, science0 >= 6 ? 0 : 1);
+    return true;
+  }
+  if (data.tracks.conflict_position == 9) {
+    EndGame(data, TerminalReason::kMilitary,
+            data.tracks.game_start_player);
+    return true;
+  }
+  if (data.tracks.conflict_position == -9) {
+    EndGame(data, TerminalReason::kMilitary,
+            1 - data.tracks.game_start_player);
+    return true;
+  }
+  for (Player player = 0; player < 2; ++player) {
+    if (rules::ControlsAllSenateChambers(data, player)) {
+      EndGame(data, TerminalReason::kPolitical, player);
+      return true;
+    }
+  }
+  return false;
+}
+
+void ApplyCivilianTerminal(DuelStateData& data) {
+  const std::array<int, 2> scores{{rules::CivilianScore(data, 0),
+                                   rules::CivilianScore(data, 1)}};
+  if (scores[0] != scores[1]) {
+    EndGame(data, TerminalReason::kCivilian,
+            scores[0] > scores[1] ? 0 : 1);
+    return;
+  }
+  const std::array<int, 2> blue{{rules::BlueVictoryPoints(data, 0),
+                                 rules::BlueVictoryPoints(data, 1)}};
+  if (blue[0] != blue[1]) {
+    EndGame(data, TerminalReason::kCivilian, blue[0] > blue[1] ? 0 : 1);
+  } else {
+    EndGame(data, TerminalReason::kDraw, kInvalidPlayer);
+  }
+}
+
+void FinishTurn(DuelStateData& data, Player actor, bool extra_turn) {
+  RevealAvailableDraft(data);
+  if (ApplyImmediateTerminal(data)) return;
+  if (rules::HasDraftBuildings(data, data.tracks.age)) {
+    data.current = {NodeKind::kPlayerTurn,
+                    extra_turn ? actor : 1 - actor};
+    data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    return;
+  }
+  if (data.tracks.age == 3) {
+    ApplyCivilianTerminal(data);
+    return;
+  }
+  ++data.tracks.age;
+  RevealOddRows(data, data.tracks.age);
+  RevealAvailableDraft(data);
+  Player decider = actor;
+  if (data.tracks.conflict_position > 0) {
+    decider = 1 - data.tracks.game_start_player;
+  } else if (data.tracks.conflict_position < 0) {
+    decider = data.tracks.game_start_player;
+  }
+  data.current = {NodeKind::kSelectStartPlayer, decider};
+  data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+}
+
+int SameScientificSymbolCount(const DuelStateData& data, Player player,
+                              std::int16_t symbol) {
+  int count = 0;
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kBuildings.size()); ++id) {
+    if (generated::kBuildings[id - 1].item.scientific_symbol == symbol &&
+        IsConstructedBy(data, Material(MaterialKind::kBuilding, id), player)) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+void ApplyMilitary(DuelStateData& data, Player player, int amount) {
+  const int direction = player == data.tracks.game_start_player ? 1 : -1;
+  data.tracks.conflict_position = static_cast<std::int8_t>(std::clamp(
+      static_cast<int>(data.tracks.conflict_position) + direction * amount,
+      -9, 9));
+}
+
+void ApplyBuildingScalars(DuelStateData& data, Player player,
+                          const generated::BuildingData& building) {
+  data.players[player].coins = CoinBalance(
+      static_cast<std::int64_t>(data.players[player].coins) +
+      building.item.coins);
+  ApplyMilitary(data, player, building.item.military);
+}
+
+void ApplyWonderScalars(DuelStateData& data, Player player,
+                        const generated::WonderData& wonder) {
+  data.players[player].coins = CoinBalance(
+      static_cast<std::int64_t>(data.players[player].coins) +
+      wonder.item.coins);
+  data.players[1 - player].coins = CoinBalance(std::max<std::int64_t>(
+      0, static_cast<std::int64_t>(data.players[1 - player].coins) -
+             wonder.opponent_coin_loss));
+  ApplyMilitary(data, player, wonder.item.military);
+}
+
+MaterialIndex SolePublicWonder(const DuelStateData& data) {
+  std::vector<MaterialIndex> candidates;
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kWonders.size()); ++id) {
+    const MaterialIndex material = Material(MaterialKind::kWonder, id);
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone == Zone::kSelection &&
+        placement.known_to == kKnownToBoth) {
+      candidates.push_back(material);
+    }
+  }
+  SPIEL_CHECK_EQ(candidates.size(), 1);
+  return candidates.front();
+}
+
+void ApplyWonderSelection(DuelStateData& data, Action action,
+                          const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const MaterialIndex wonder =
+      Material(MaterialKind::kWonder, canonical.arguments[0]);
+  AppendPublicAction(data, actor, action);
+  AssignWonder(data, wonder, actor, false);
+  switch (SelectedWonderCount(data)) {
+    case 1:
+    case 2:
+      data.current = {NodeKind::kSelectWonder, 1};
+      return;
+    case 3:
+      AssignWonder(data, SolePublicWonder(data), 0, true);
+      RevealSecondWonderRound(data);
+      data.current = {NodeKind::kSelectWonder, 1};
+      return;
+    case 5:
+    case 6:
+      data.current = {NodeKind::kSelectWonder, 0};
+      return;
+    case 7:
+      AssignWonder(data, SolePublicWonder(data), 1, true);
+      data.tracks.age = 1;
+      data.tracks.age_start_player = 0;
+      RevealOddRows(data, 1);
+      RevealAvailableDraft(data);
+      data.current = {NodeKind::kPlayerTurn, 0};
+      return;
+    default:
+      SpielFatalError("Invalid wonder draft state");
+  }
+}
+
+void RemoveUnconstructedWonders(DuelStateData& data) {
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kWonders.size()); ++id) {
+    MaterialPlacement& placement =
+        data.materials[Material(MaterialKind::kWonder, id)];
+    if (placement.zone == Zone::kPlayerArea &&
+        !HasFlag(placement, MaterialFlag::kConstructed)) {
+      placement = {Zone::kBox, 0, -1, kKnownToBoth,
+                   static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+    }
+  }
+}
+
+bool HasBoardProgressToken(const DuelStateData& data) {
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kProgressTokens.size());
+       ++id) {
+    const MaterialPlacement& placement =
+        data.materials[Material(MaterialKind::kProgress, id)];
+    if (placement.zone == Zone::kBoard &&
+        placement.known_to == kKnownToBoth &&
+        HasFlag(placement, MaterialFlag::kFaceUp)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool HasSelectableWonder(const DuelStateData& data) {
+  for (MaterialIndex material : Materials(MaterialKind::kWonder)) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone == Zone::kSelection &&
+        placement.known_to == kKnownToBoth) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool HasPublicAvailableDraftBuilding(const DuelStateData& data) {
+  for (MaterialIndex material :
+       rules::AvailableDraftBuildings(data, data.tracks.age)) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.known_to == kKnownToBoth &&
+        HasFlag(placement, MaterialFlag::kFaceUp)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::int64_t MaximumFutureCoinGain(const DuelStateData& data, Player player) {
+  if (data.current.kind == NodeKind::kTerminal)
+    return 0;
+
+  std::int64_t remaining_buildings = 0;
+  std::int64_t remaining_yellow_buildings = 0;
+  std::int64_t future_gain = 0;
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kBuildings.size()); ++id) {
+    const MaterialPlacement& placement =
+        data.materials[Material(MaterialKind::kBuilding, id)];
+    if (placement.zone == Zone::kDiscard ||
+        placement.zone == Zone::kPlayerArea ||
+        placement.zone == Zone::kWonderFoundation) {
+      continue;
+    }
+    const generated::BuildingData& building = generated::kBuildings[id - 1];
+    ++remaining_buildings;
+    if (building.type == generated::BuildingType::kYellow) {
+      ++remaining_yellow_buildings;
+    }
+    future_gain += std::max<std::int64_t>(0, building.item.coins);
+  }
+
+  future_gain += remaining_buildings *
+                 (2 +
+                  rules::BuiltBuildingCount(data, player,
+                                            generated::BuildingType::kYellow) +
+                  remaining_yellow_buildings);
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kWonders.size()); ++id) {
+    const MaterialPlacement& placement =
+        data.materials[Material(MaterialKind::kWonder, id)];
+    if (!HasFlag(placement, MaterialFlag::kConstructed)) {
+      future_gain +=
+          std::max<std::int64_t>(0, generated::kWonders[id - 1].item.coins);
+    }
+  }
+  return future_gain;
+}
+
+void ApplyMainAction(DuelStateData& data, Action action,
+                     const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const std::int16_t building_id = canonical.arguments[0];
+  const MaterialIndex building_material =
+      Material(MaterialKind::kBuilding, building_id);
+  const generated::BuildingData& building =
+      generated::kBuildings[building_id - 1];
+  AppendPublicAction(data, actor, action);
+
+  if (canonical.kind == generated::ActionKind::kDiscardBuilding) {
+    data.materials[building_material] = {
+        Zone::kDiscard, building_id, -1, kKnownToBoth,
+        static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+    data.players[actor].coins = CoinBalance(
+        static_cast<std::int64_t>(data.players[actor].coins) + 2 +
+        rules::BuiltBuildingCount(data, actor,
+                                  generated::BuildingType::kYellow));
+    FinishTurn(data, actor, false);
+    return;
+  }
+
+  if (canonical.kind == generated::ActionKind::kConstructBuilding) {
+    const rules::PaymentPlan payment =
+        rules::MinimumPayment(data, actor, building_material);
+    data.players[actor].coins = CoinBalance(
+        static_cast<std::int64_t>(data.players[actor].coins) -
+        payment.coin_cost);
+    const bool science_pair =
+        building.item.scientific_symbol > 0 &&
+        SameScientificSymbolCount(data, actor,
+                                  building.item.scientific_symbol) > 0;
+    data.materials[building_material] = {
+        Zone::kPlayerArea, building_id, static_cast<std::int8_t>(actor),
+        kKnownToBoth,
+        static_cast<MaterialFlags>(MaterialFlag::kFaceUp) |
+            static_cast<MaterialFlags>(MaterialFlag::kConstructed)};
+    ApplyBuildingScalars(data, actor, building);
+    if (science_pair && HasBoardProgressToken(data)) {
+      RevealAvailableDraft(data);
+      data.pending.push_back({NodeKind::kPlayerTurn, actor});
+      data.current = {NodeKind::kChooseProgressToken, actor};
+      data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    } else {
+      FinishTurn(data, actor, false);
+    }
+    return;
+  }
+
+  SPIEL_CHECK_TRUE(canonical.kind ==
+                   generated::ActionKind::kConstructWonder);
+  const std::int16_t wonder_id = canonical.arguments[1];
+  const MaterialIndex wonder_material =
+      Material(MaterialKind::kWonder, wonder_id);
+  const generated::WonderData& wonder = generated::kWonders[wonder_id - 1];
+  const rules::PaymentPlan payment =
+      rules::MinimumPayment(data, actor, wonder_material);
+  data.players[actor].coins = CoinBalance(
+      static_cast<std::int64_t>(data.players[actor].coins) -
+      payment.coin_cost);
+  data.materials[building_material] = {
+      Zone::kWonderFoundation, wonder_id, static_cast<std::int8_t>(actor),
+      kKnownToBoth, static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+  MaterialPlacement& wonder_placement = data.materials[wonder_material];
+  wonder_placement.flags |=
+      static_cast<MaterialFlags>(MaterialFlag::kFaceUp) |
+      static_cast<MaterialFlags>(MaterialFlag::kConstructed);
+  wonder_placement.known_to = kKnownToBoth;
+  ApplyWonderScalars(data, actor, wonder);
+  if (rules::BuiltWonderCount(data) == 7) {
+    RemoveUnconstructedWonders(data);
+  }
+  FinishTurn(data, actor, wonder.extra_turn);
+}
+
+void ApplyProgressChoice(DuelStateData& data, Action action,
+                         const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const std::int16_t token_id = canonical.arguments[0];
+  const MaterialIndex token = Material(MaterialKind::kProgress, token_id);
+  AppendPublicAction(data, actor, action);
+  data.materials[token] = {
+      Zone::kPlayerArea, token_id, static_cast<std::int8_t>(actor),
+      kKnownToBoth, static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+  AppendDiscovery(data, actor, token);
+  if (!data.pending.empty()) {
+    SPIEL_CHECK_TRUE(data.pending.back().kind == NodeKind::kPlayerTurn);
+    SPIEL_CHECK_EQ(data.pending.back().actor, actor);
+    data.pending.pop_back();
+  }
+  FinishTurn(data, actor, false);
+}
+
+void ApplyStartPlayerChoice(DuelStateData& data, Action action,
+                            const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const Player selected = canonical.arguments[0];
+  AppendPublicAction(data, actor, action);
+  data.tracks.age_start_player = selected;
+  data.current = {NodeKind::kPlayerTurn, selected};
+  data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+}
+
 void ValidateNode(const NodeFrame& node) {
   SPIEL_CHECK_GE(static_cast<int>(node.kind), 0);
   SPIEL_CHECK_LT(static_cast<int>(node.kind),
                  static_cast<int>(NodeKind::kCount));
-  if (node.kind == NodeKind::kTerminal) {
-    SPIEL_CHECK_EQ(node.actor, kTerminalPlayerId);
-  } else {
-    SPIEL_CHECK_TRUE(IsPlayer(node.actor) || node.actor == kChancePlayerId);
+  switch (node.kind) {
+    case NodeKind::kTerminal:
+      SPIEL_CHECK_EQ(node.actor, kTerminalPlayerId);
+      break;
+    case NodeKind::kChance:
+      SPIEL_CHECK_EQ(node.actor, kChancePlayerId);
+      break;
+    case NodeKind::kAwaitingSetup:
+    case NodeKind::kSelectWonder:
+    case NodeKind::kChooseProgressToken:
+    case NodeKind::kSelectStartPlayer:
+    case NodeKind::kPlayerTurn:
+      SPIEL_CHECK_TRUE(IsPlayer(node.actor));
+      break;
+    case NodeKind::kCount:
+      SpielFatalError("Invalid node kind");
   }
 }
 
@@ -149,27 +895,273 @@ void ValidateEvent(const VisibleEvent& event) {
       SPIEL_CHECK_TRUE(IsPlayer(event.actor));
       SPIEL_CHECK_TRUE(generated::DecodeAction(event.action) != nullptr);
       SPIEL_CHECK_EQ(event.material, kNoMaterialIndex);
+      SPIEL_CHECK_TRUE(event.zone == Zone::kBox);
+      SPIEL_CHECK_EQ(event.position, 0);
+      SPIEL_CHECK_EQ(event.owner, -1);
+      SPIEL_CHECK_EQ(event.flags, 0);
       break;
     case VisibleEventKind::kPrivateActionOccurred:
       SPIEL_CHECK_TRUE(IsPlayer(event.actor));
       SPIEL_CHECK_EQ(event.action, kInvalidAction);
       SPIEL_CHECK_EQ(event.material, kNoMaterialIndex);
+      SPIEL_CHECK_TRUE(event.zone == Zone::kBox);
+      SPIEL_CHECK_EQ(event.position, 0);
+      SPIEL_CHECK_EQ(event.owner, -1);
+      SPIEL_CHECK_EQ(event.flags, 0);
       break;
     case VisibleEventKind::kMaterialDiscovered:
       SPIEL_CHECK_TRUE(IsPlayer(event.actor) ||
                        event.actor == kChancePlayerId);
       SPIEL_CHECK_EQ(event.action, kInvalidAction);
       SPIEL_CHECK_LT(event.material, generated::kMaterialCount);
+      SPIEL_CHECK_GE(static_cast<int>(event.zone), 0);
+      SPIEL_CHECK_LT(static_cast<int>(event.zone),
+                     static_cast<int>(Zone::kCount));
+      SPIEL_CHECK_GE(event.owner, -1);
+      SPIEL_CHECK_LE(event.owner, 1);
+      SPIEL_CHECK_EQ(event.flags & ~kPublicMaterialFlags, 0);
       break;
     case VisibleEventKind::kCount:
       SpielFatalError("Invalid visible event kind");
   }
 }
 
+MaterialKind ScopeMaterialKind(ChanceScope scope) {
+  const std::size_t index = static_cast<std::size_t>(scope);
+  if (index <= 3) return MaterialKind::kWonder;
+  if (index <= 12) return MaterialKind::kBuilding;
+  if (index <= 14) return MaterialKind::kProgress;
+  if (index <= 19) return MaterialKind::kDivinity;
+  if (index <= 21) return MaterialKind::kMythology;
+  if (index == 22) return MaterialKind::kOffering;
+  if (index <= 24) return MaterialKind::kDecree;
+  if (index == 25) return MaterialKind::kConspiracy;
+  return MaterialKind::kProgress;
+}
+
+std::vector<MaterialIndex> MaterialsInZone(const DuelStateData& data,
+                                           MaterialKind kind, Zone zone) {
+  std::vector<MaterialIndex> materials;
+  for (MaterialIndex material : Materials(kind)) {
+    if (data.materials[material].zone == zone) materials.push_back(material);
+  }
+  std::sort(materials.begin(), materials.end());
+  return materials;
+}
+
+std::vector<MaterialIndex> ExpectedSetupCandidates(
+    const DuelStateData& data, ChanceScope scope) {
+  std::vector<MaterialIndex> candidates;
+  switch (scope) {
+    case ChanceScope::kSetupWonderInitialPool:
+      candidates = Materials(MaterialKind::kWonder);
+      break;
+    case ChanceScope::kSetupWonderSelectedPool:
+      candidates = Prefix(
+          OrderedPlacements(data, MaterialKind::kWonder, Zone::kDeck), 8);
+      break;
+    case ChanceScope::kSetupWonderRound1:
+      candidates = MaterialsInZone(data, MaterialKind::kWonder, Zone::kDeck);
+      break;
+    case ChanceScope::kSetupWonderRound2:
+      for (MaterialIndex material : Materials(MaterialKind::kWonder)) {
+        const MaterialPlacement& placement = data.materials[material];
+        if (placement.zone == Zone::kSelection &&
+            placement.known_to == kKnownToNone) {
+          candidates.push_back(material);
+        }
+      }
+      break;
+    case ChanceScope::kSetupSenatorDeck:
+      candidates = BuildingsByAge(5);
+      break;
+    case ChanceScope::kSetupAge1Base:
+      candidates = BuildingsByAge(1);
+      break;
+    case ChanceScope::kSetupAge1Senators:
+      candidates = PlacedBuildings(
+          data, Zone::kDeck,
+          [](const generated::BuildingData& building) {
+            return building.age == 1;
+          });
+      Append(candidates,
+             Prefix(PlacedBuildings(
+                        data, Zone::kDeck,
+                        [](const generated::BuildingData& building) {
+                          return building.age == 5;
+                        }),
+                    5));
+      break;
+    case ChanceScope::kSetupAge2Base:
+      candidates = BuildingsByAge(2);
+      break;
+    case ChanceScope::kSetupAge2Senators:
+      candidates = PlacedBuildings(
+          data, Zone::kDeck,
+          [](const generated::BuildingData& building) {
+            return building.age == 2;
+          });
+      Append(candidates,
+             Prefix(PlacedBuildings(
+                        data, Zone::kDeck,
+                        [](const generated::BuildingData& building) {
+                          return building.age == 5;
+                        }),
+                    5));
+      break;
+    case ChanceScope::kSetupAge3Base:
+      candidates = BuildingsByAge(3);
+      break;
+    case ChanceScope::kSetupGrandTemples:
+      candidates = BuildingsByAge(6);
+      break;
+    case ChanceScope::kSetupAge3GrandTemples:
+      candidates = PlacedBuildings(
+          data, Zone::kDeck,
+          [](const generated::BuildingData& building) {
+            return building.age == 3 || building.age == 6;
+          });
+      break;
+    case ChanceScope::kSetupAge3Senators:
+      candidates = PlacedBuildings(
+          data, Zone::kDeck,
+          [](const generated::BuildingData& building) {
+            return building.age == 3 || building.age == 5 ||
+                   building.age == 6;
+          });
+      break;
+    case ChanceScope::kSetupProgressInitialPool:
+      candidates = Materials(MaterialKind::kProgress);
+      break;
+    case ChanceScope::kSetupProgressBoard:
+      candidates = MaterialsInZone(data, MaterialKind::kProgress, Zone::kDeck);
+      break;
+    case ChanceScope::kSetupMythologyDeck1:
+    case ChanceScope::kSetupMythologyDeck2:
+    case ChanceScope::kSetupMythologyDeck3:
+    case ChanceScope::kSetupMythologyDeck4:
+    case ChanceScope::kSetupMythologyDeck5:
+      candidates = DivinitiesByType(
+          static_cast<int>(scope) -
+          static_cast<int>(ChanceScope::kSetupMythologyDeck1) + 1);
+      break;
+    case ChanceScope::kSetupMythologyTokenInitialPool:
+      candidates = Materials(MaterialKind::kMythology);
+      break;
+    case ChanceScope::kSetupMythologyTokenBoard:
+      candidates = MaterialsInZone(data, MaterialKind::kMythology, Zone::kDeck);
+      break;
+    case ChanceScope::kSetupOfferingTokenBoard:
+      candidates = Materials(MaterialKind::kOffering);
+      break;
+    case ChanceScope::kSetupDecreeInitialPool:
+      candidates = Materials(MaterialKind::kDecree);
+      break;
+    case ChanceScope::kSetupDecreeBoard:
+      candidates = MaterialsInZone(data, MaterialKind::kDecree, Zone::kDeck);
+      break;
+    case ChanceScope::kSetupConspiracyDeck:
+      candidates = Materials(MaterialKind::kConspiracy);
+      break;
+    default:
+      SpielFatalError("Invalid setup chance scope");
+  }
+  std::sort(candidates.begin(), candidates.end());
+  return candidates;
+}
+
+std::vector<MaterialIndex> ProgressBoxCandidates(const DuelStateData& data) {
+  std::vector<MaterialIndex> candidates;
+  for (MaterialIndex material : Materials(MaterialKind::kProgress)) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone == Zone::kBox) {
+      SPIEL_CHECK_EQ(placement.position, 0);
+      SPIEL_CHECK_EQ(placement.owner, -1);
+      SPIEL_CHECK_EQ(placement.known_to, kKnownToNone);
+      SPIEL_CHECK_EQ(placement.flags, 0);
+      candidates.push_back(material);
+    }
+  }
+  return candidates;
+}
+
+std::vector<MaterialIndex> ExpectedRuntimePendingCandidates(
+    const DuelStateData& data, const PendingShuffle& pending) {
+  if (pending.scope == ChanceScope::kGreatLibraryBox ||
+      pending.scope == ChanceScope::kEnkiBox) {
+    return ProgressBoxCandidates(data);
+  }
+  int position_floor = 0;
+  switch (pending.scope) {
+    case ChanceScope::kGreatLibrarySelection:
+      position_floor = 2700;
+      break;
+    case ChanceScope::kObscurantismSelection:
+      position_floor = 2900;
+      break;
+    case ChanceScope::kEspionageSelection:
+      position_floor = 3000;
+      break;
+    default:
+      SpielFatalError("Invalid runtime chance scope");
+  }
+  std::vector<MaterialIndex> candidates;
+  for (MaterialIndex material : Materials(MaterialKind::kProgress)) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone == Zone::kSelection &&
+        placement.position > position_floor &&
+        placement.position <= position_floor + 10) {
+      SPIEL_CHECK_EQ(placement.owner, -1);
+      SPIEL_CHECK_EQ(placement.known_to, KnownToPlayer(pending.owner));
+      SPIEL_CHECK_EQ(placement.flags, 0);
+      candidates.push_back(material);
+    }
+  }
+  return candidates;
+}
+
+void ValidateTerminalForNode(const NodeFrame& node,
+                             const TerminalResult& terminal) {
+  SPIEL_CHECK_GE(static_cast<int>(terminal.reason), 0);
+  SPIEL_CHECK_LT(static_cast<int>(terminal.reason),
+                 static_cast<int>(TerminalReason::kCount));
+  SPIEL_CHECK_TRUE(terminal.winner == kInvalidPlayer ||
+                   IsPlayer(terminal.winner));
+  if (node.kind == NodeKind::kTerminal) {
+    SPIEL_CHECK_TRUE(terminal.reason != TerminalReason::kNone);
+    if (terminal.reason == TerminalReason::kDraw) {
+      SPIEL_CHECK_EQ(terminal.winner, kInvalidPlayer);
+    } else {
+      SPIEL_CHECK_TRUE(IsPlayer(terminal.winner));
+    }
+  } else {
+    SPIEL_CHECK_TRUE(terminal.reason == TerminalReason::kNone);
+    SPIEL_CHECK_EQ(terminal.winner, kInvalidPlayer);
+  }
+}
+
 void ValidateStateData(const DuelStateData& data) {
   ValidateNode(data.current);
-  SPIEL_CHECK_TRUE(data.current.kind == NodeKind::kTerminal);
+  SPIEL_CHECK_TRUE(data.current.kind != NodeKind::kAwaitingSetup);
   for (const NodeFrame& node : data.pending) ValidateNode(node);
+  switch (data.current.kind) {
+    case NodeKind::kSelectWonder:
+      SPIEL_CHECK_TRUE(HasSelectableWonder(data));
+      break;
+    case NodeKind::kChooseProgressToken: {
+      SPIEL_CHECK_TRUE(!data.pending.empty());
+      const NodeFrame& continuation = data.pending.back();
+      SPIEL_CHECK_TRUE(continuation.kind == NodeKind::kPlayerTurn);
+      SPIEL_CHECK_EQ(continuation.actor, data.current.actor);
+      SPIEL_CHECK_TRUE(HasBoardProgressToken(data));
+      break;
+    }
+    case NodeKind::kPlayerTurn:
+      SPIEL_CHECK_TRUE(HasPublicAvailableDraftBuilding(data));
+      break;
+    default:
+      break;
+  }
   for (const MaterialPlacement& placement : data.materials) {
     SPIEL_CHECK_GE(static_cast<int>(placement.zone), 0);
     SPIEL_CHECK_LT(static_cast<int>(placement.zone),
@@ -180,6 +1172,10 @@ void ValidateStateData(const DuelStateData& data) {
     SPIEL_CHECK_EQ(placement.flags & ~kAllMaterialFlags, 0);
   }
   for (Player player = 0; player < 2; ++player) {
+    SPIEL_CHECK_GE(data.players[player].coins, 0);
+    SPIEL_CHECK_LE(static_cast<std::int64_t>(data.players[player].coins) +
+                       MaximumFutureCoinGain(data, player),
+                   std::numeric_limits<std::int32_t>::max());
     int influence = data.senate_reserve[player];
     for (std::uint8_t count : data.senate_influence[player]) {
       influence += count;
@@ -209,22 +1205,78 @@ void ValidateStateData(const DuelStateData& data) {
     SPIEL_CHECK_LT(static_cast<int>(token),
                    static_cast<int>(MilitaryTokenState::kCount));
   }
-  SPIEL_CHECK_GE(static_cast<int>(data.terminal.reason), 0);
-  SPIEL_CHECK_LT(static_cast<int>(data.terminal.reason),
-                 static_cast<int>(TerminalReason::kCount));
-  SPIEL_CHECK_TRUE(data.terminal.winner == kInvalidPlayer ||
-                   data.terminal.winner == 0 || data.terminal.winner == 1);
-  if (data.current.kind == NodeKind::kTerminal) {
-    SPIEL_CHECK_TRUE(data.terminal.reason != TerminalReason::kNone);
-    if (data.terminal.reason == TerminalReason::kDraw) {
-      SPIEL_CHECK_EQ(data.terminal.winner, kInvalidPlayer);
+  bool setup_counter_gap = false;
+  std::size_t setup_invocations = 0;
+  for (std::size_t scope = 0; scope < kSetupChanceScopeCount; ++scope) {
+    const std::uint32_t count = data.chance_invocation_counters[scope];
+    SPIEL_CHECK_LE(count, 1);
+    if (count == 0) {
+      setup_counter_gap = true;
     } else {
-      SPIEL_CHECK_TRUE(IsPlayer(data.terminal.winner));
+      SPIEL_CHECK_TRUE(!setup_counter_gap);
+      ++setup_invocations;
     }
-  } else {
-    SPIEL_CHECK_TRUE(data.terminal.reason == TerminalReason::kNone);
-    SPIEL_CHECK_EQ(data.terminal.winner, kInvalidPlayer);
   }
+  if (data.pending_shuffle) {
+    const PendingShuffle& pending = *data.pending_shuffle;
+    SPIEL_CHECK_TRUE(ValidScope(pending.scope));
+    const std::size_t scope_index = static_cast<std::size_t>(pending.scope);
+    const std::uint32_t invocation_count =
+        data.chance_invocation_counters[scope_index];
+    SPIEL_CHECK_GT(invocation_count, 0);
+    SPIEL_CHECK_EQ(pending.invocation_index, invocation_count - 1);
+    CheckUniqueMaterials(pending.initial_candidates);
+    CheckUniqueMaterials(pending.outcome);
+    CheckUniqueMaterials(pending.remaining);
+    SPIEL_CHECK_TRUE(std::is_sorted(pending.initial_candidates.begin(),
+                                    pending.initial_candidates.end()));
+    SPIEL_CHECK_TRUE(
+        std::is_sorted(pending.remaining.begin(), pending.remaining.end()));
+    std::vector<MaterialIndex> reconstructed = pending.outcome;
+    Append(reconstructed, pending.remaining);
+    std::sort(reconstructed.begin(), reconstructed.end());
+    SPIEL_CHECK_EQ(reconstructed, pending.initial_candidates);
+    SPIEL_CHECK_GE(pending.remaining.size(), 2);
+    ValidateNode(pending.continuation);
+    ValidateTerminalForNode(pending.continuation,
+                            pending.continuation_terminal);
+    const MaterialKind expected_kind = ScopeMaterialKind(pending.scope);
+    for (MaterialIndex material : pending.initial_candidates) {
+      const auto ref = ToMaterialRef(material);
+      SPIEL_CHECK_TRUE(ref.has_value());
+      SPIEL_CHECK_TRUE(ref->kind == expected_kind);
+    }
+    if (scope_index < kSetupChanceScopeCount) {
+      constexpr std::array<std::size_t, kSetupChanceScopeCount>
+          kSetupCandidateSizes{{16, 8,  4,  4,  13, 23, 25, 23, 25,
+                                20, 5,  20, 23, 15, 5,  3,  3,  3,
+                                3,  3,  10, 5,  3,  16, 6,  16}};
+      SPIEL_CHECK_EQ(pending.initial_candidates.size(),
+                     kSetupCandidateSizes[scope_index]);
+      SPIEL_CHECK_EQ(pending.invocation_index, 0);
+      SPIEL_CHECK_EQ(setup_invocations, scope_index + 1);
+      SPIEL_CHECK_EQ(pending.owner, kInvalidPlayer);
+      SPIEL_CHECK_TRUE((pending.continuation ==
+                        NodeFrame{NodeKind::kSelectWonder, 0}));
+      SPIEL_CHECK_EQ(pending.initial_candidates,
+                     ExpectedSetupCandidates(data, pending.scope));
+    } else {
+      SPIEL_CHECK_LE(pending.initial_candidates.size(), 10);
+      SPIEL_CHECK_TRUE(IsPlayer(pending.owner));
+      SPIEL_CHECK_TRUE(pending.continuation.kind != NodeKind::kChance);
+      SPIEL_CHECK_TRUE(pending.continuation.kind != NodeKind::kAwaitingSetup);
+      if (pending.scope == ChanceScope::kGreatLibrarySelection) {
+        SPIEL_CHECK_LE(pending.initial_candidates.size(), 3);
+      }
+      SPIEL_CHECK_EQ(pending.initial_candidates,
+                     ExpectedRuntimePendingCandidates(data, pending));
+    }
+  } else if (setup_invocations > 0) {
+    SPIEL_CHECK_EQ(setup_invocations, kSetupChanceScopeCount);
+  }
+  SPIEL_CHECK_EQ(data.current.kind == NodeKind::kChance,
+                 data.pending_shuffle.has_value());
+  ValidateTerminalForNode(data.current, data.terminal);
 }
 
 std::vector<ProjectedPlacement> ProjectPlacements(const DuelStateData& data,
@@ -266,10 +1318,38 @@ Json EventJson(const VisibleEvent& event) {
          canonical->arguments[0], canonical->arguments[1],
          canonical->arguments[2], canonical->arguments[3]});
   }
+  Json placement = nullptr;
+  if (event.kind == VisibleEventKind::kMaterialDiscovered) {
+    placement = Json::array({static_cast<int>(event.zone), event.position,
+                             event.owner, event.flags});
+  }
   return Json::array({static_cast<int>(event.kind), event.actor, action,
                       event.material == kNoMaterialIndex
                           ? 0
-                          : static_cast<int>(event.material) + 1});
+                          : static_cast<int>(event.material) + 1,
+                      std::move(placement)});
+}
+
+Json MaterialListJson(const std::vector<MaterialIndex>& materials) {
+  Json json = Json::array();
+  for (MaterialIndex material : materials) json.push_back(material);
+  return json;
+}
+
+Json PendingShuffleJson(const PendingShuffle& pending) {
+  Json json;
+  json["continuation"] = NodeJson(pending.continuation);
+  json["continuation_terminal"] =
+      Json::array({static_cast<int>(pending.continuation_terminal.reason),
+                   pending.continuation_terminal.winner});
+  json["initial_candidates"] =
+      MaterialListJson(pending.initial_candidates);
+  json["invocation_index"] = pending.invocation_index;
+  json["outcome"] = MaterialListJson(pending.outcome);
+  json["owner"] = pending.owner;
+  json["remaining"] = MaterialListJson(pending.remaining);
+  json["scope"] = static_cast<int>(pending.scope);
+  return json;
 }
 
 Json PlayerViewJson(const DuelStateData& data, Player player) {
@@ -375,6 +1455,12 @@ void WriteEventTensor(const VisibleEvent& event, absl::Span<float> values) {
     }
   }
   values[9] = event.material == kNoMaterialIndex ? 0 : event.material + 1;
+  if (event.kind == VisibleEventKind::kMaterialDiscovered) {
+    values[10] = static_cast<int>(event.zone) + 1;
+    values[11] = event.position;
+    values[12] = event.owner + 2;
+    values[13] = event.flags;
+  }
 }
 
 Json SerializeData(const DuelStateData& data) {
@@ -394,17 +1480,26 @@ Json SerializeData(const DuelStateData& data) {
   for (Player player = 0; player < 2; ++player) {
     Json events = Json::array();
     for (const VisibleEvent& event : data.visible_history[player]) {
-      events.push_back(Json::array(
-          {static_cast<int>(event.kind), event.actor, event.action,
-           event.material}));
+      Json placement = nullptr;
+      if (event.kind == VisibleEventKind::kMaterialDiscovered) {
+        placement = Json::array({static_cast<int>(event.zone), event.position,
+                                 event.owner, event.flags});
+      }
+      events.push_back(Json::array({static_cast<int>(event.kind), event.actor,
+                                    event.action, event.material,
+                                    std::move(placement)}));
     }
     visible_history.push_back(std::move(events));
   }
 
   Json json;
+  json["chance_invocation_counters"] = data.chance_invocation_counters;
   json["current"] = NodeJson(data.current);
   json["materials"] = std::move(materials);
   json["pending"] = std::move(pending);
+  json["pending_shuffle"] = data.pending_shuffle
+                                ? PendingShuffleJson(*data.pending_shuffle)
+                                : Json(nullptr);
   json["players"] = Json::array(
       {Json::array({data.players[0].coins}),
        Json::array({data.players[1].coins})});
@@ -430,13 +1525,67 @@ NodeFrame ParseNode(const Json& json) {
           static_cast<Player>(ReadInteger(json.at(1), kTerminalPlayerId, 1))};
 }
 
+std::vector<MaterialIndex> ParseMaterialList(const Json& json) {
+  if (!json.is_array() || json.size() > kMaxChanceOutcomes) {
+    SpielFatalError("Invalid chance material list");
+  }
+  std::vector<MaterialIndex> materials;
+  materials.reserve(json.size());
+  for (const Json& encoded : json) {
+    materials.push_back(static_cast<MaterialIndex>(ReadInteger(
+        encoded, 0, generated::kMaterialCount - 1)));
+  }
+  CheckUniqueMaterials(materials);
+  return materials;
+}
+
+PendingShuffle ParsePendingShuffle(const Json& json) {
+  RequireObjectKeys(
+      json, {"continuation", "continuation_terminal", "initial_candidates",
+             "invocation_index", "outcome", "owner", "remaining", "scope",
+             });
+  const Json& terminal = json.at("continuation_terminal");
+  RequireArraySize(terminal, 2);
+  PendingShuffle pending;
+  pending.scope = static_cast<ChanceScope>(ReadInteger(
+      json.at("scope"), 0, kChanceScopeCount - 1));
+  pending.invocation_index = static_cast<std::uint32_t>(ReadInteger(
+      json.at("invocation_index"), 0,
+      std::numeric_limits<std::uint32_t>::max()));
+  pending.initial_candidates =
+      ParseMaterialList(json.at("initial_candidates"));
+  pending.outcome = ParseMaterialList(json.at("outcome"));
+  pending.remaining = ParseMaterialList(json.at("remaining"));
+  pending.continuation = ParseNode(json.at("continuation"));
+  pending.continuation_terminal = {
+      static_cast<TerminalReason>(ReadInteger(
+          terminal.at(0), 0, static_cast<int>(TerminalReason::kCount) - 1)),
+      static_cast<Player>(ReadInteger(terminal.at(1), kInvalidPlayer, 1))};
+  pending.owner = static_cast<Player>(
+      ReadInteger(json.at("owner"), kInvalidPlayer, 1));
+  return pending;
+}
+
 DuelStateData ParseData(const Json& json) {
   RequireObjectKeys(json,
-                    {"current", "materials", "pending", "players",
+                    {"chance_invocation_counters", "current", "materials",
+                     "pending", "pending_shuffle", "players",
                      "senate_influence", "senate_reserve", "terminal",
                      "tracks", "visible_history"});
   DuelStateData data;
   data.current = ParseNode(json.at("current"));
+  const Json& counters = json.at("chance_invocation_counters");
+  RequireArraySize(counters, kChanceScopeCount);
+  for (std::size_t scope = 0; scope < kChanceScopeCount; ++scope) {
+    data.chance_invocation_counters[scope] =
+        static_cast<std::uint32_t>(ReadInteger(
+            counters.at(scope), 0,
+            std::numeric_limits<std::uint32_t>::max()));
+  }
+  if (!json.at("pending_shuffle").is_null()) {
+    data.pending_shuffle =
+        ParsePendingShuffle(json.at("pending_shuffle"));
+  }
   if (!json.at("pending").is_array()) {
     SpielFatalError("Invalid pending node stack");
   }
@@ -449,7 +1598,7 @@ DuelStateData ParseData(const Json& json) {
   for (Player player = 0; player < 2; ++player) {
     RequireArraySize(players.at(player), 1);
     data.players[player].coins =
-        ReadInteger<std::int16_t>(players.at(player).at(0));
+        ReadInteger<std::int32_t>(players.at(player).at(0));
   }
   const Json& materials = json.at("materials");
   RequireArraySize(materials, generated::kMaterialCount);
@@ -518,18 +1667,34 @@ DuelStateData ParseData(const Json& json) {
     }
     data.visible_history[player].clear();
     for (const Json& encoded : visible_history.at(player)) {
-      RequireArraySize(encoded, 4);
-      data.visible_history[player].push_back(
-          {static_cast<VisibleEventKind>(ReadInteger(
-               encoded.at(0), 0,
-               static_cast<int>(VisibleEventKind::kCount) - 1)),
-           static_cast<Player>(
-               ReadInteger(encoded.at(1), kInvalidPlayer, 1)),
-           static_cast<Action>(ReadInteger(
-               encoded.at(2), kInvalidAction,
-               generated::kNumDistinctActions - 1)),
-           static_cast<MaterialIndex>(
-               ReadInteger(encoded.at(3), 0, kNoMaterialIndex))});
+      RequireArraySize(encoded, 5);
+      VisibleEvent event{
+          static_cast<VisibleEventKind>(ReadInteger(
+              encoded.at(0), 0,
+              static_cast<int>(VisibleEventKind::kCount) - 1)),
+          static_cast<Player>(
+              ReadInteger(encoded.at(1), kInvalidPlayer, 1)),
+          static_cast<Action>(ReadInteger(
+              encoded.at(2), kInvalidAction,
+              generated::kNumDistinctActions - 1)),
+          static_cast<MaterialIndex>(
+              ReadInteger(encoded.at(3), 0, kNoMaterialIndex))};
+      if ((event.kind == VisibleEventKind::kMaterialDiscovered) ==
+          encoded.at(4).is_null()) {
+        SpielFatalError("Invalid visible event placement snapshot");
+      }
+      if (!encoded.at(4).is_null()) {
+        const Json& placement = encoded.at(4);
+        RequireArraySize(placement, 4);
+        event.zone = static_cast<Zone>(ReadInteger(
+            placement.at(0), 0, static_cast<int>(Zone::kCount) - 1));
+        event.position = ReadInteger<std::int16_t>(placement.at(1));
+        event.owner = static_cast<std::int8_t>(
+            ReadInteger(placement.at(2), -1, 1));
+        event.flags = static_cast<MaterialFlags>(ReadInteger(
+            placement.at(3), 0, kPublicMaterialFlags));
+      }
+      data.visible_history[player].push_back(event);
     }
   }
   ValidateStateData(data);
@@ -547,6 +1712,48 @@ std::shared_ptr<const Game> Factory(const GameParameters& params) {
 REGISTER_SPIEL_GAME(kGameType, Factory);
 RegisterSingleTensorObserver kSingleTensorObserver(kGameType.short_name);
 
+}
+
+const std::array<ChanceScopeDefinition, kChanceScopeCount>&
+ChanceScopeRegistry() {
+  return kChanceScopes;
+}
+
+std::string_view ChanceScopeRegistryCanonicalBytes() {
+  static const std::string canonical = [] {
+    std::string bytes =
+        "version=" + std::to_string(kChanceScopeRegistryVersion) + "\n";
+    for (std::size_t index = 0; index < kChanceScopes.size(); ++index) {
+      const ChanceScopeDefinition& entry = kChanceScopes[index];
+      bytes += std::to_string(index);
+      bytes += "|";
+      bytes += entry.deck;
+      bytes += "|";
+      bytes += entry.location;
+      bytes += "|";
+      bytes += entry.reason;
+      bytes += "\n";
+    }
+    return bytes;
+  }();
+  return canonical;
+}
+
+std::optional<DraftPosition> DecodeDraftPosition(std::int16_t position) {
+  const int age = position / 1000;
+  const int row = (position % 1000) / 100;
+  const int column = position % 100;
+  if (age < 1 || age > 3 || row < 1 ||
+      row > static_cast<int>(AgoraRows()[age - 1].size())) {
+    return std::nullopt;
+  }
+  const auto& columns = AgoraRows()[age - 1][row - 1];
+  if (std::find(columns.begin(), columns.end(), column) == columns.end()) {
+    return std::nullopt;
+  }
+  return DraftPosition{static_cast<std::int8_t>(age),
+                       static_cast<std::int8_t>(row),
+                       static_cast<std::int8_t>(column)};
 }
 
 std::optional<MaterialIndex> ToMaterialIndex(MaterialRef material) {
@@ -572,21 +1779,52 @@ std::optional<MaterialRef> ToMaterialRef(MaterialIndex index) {
 }
 
 DuelState::DuelState(std::shared_ptr<const Game> game)
-    : State(std::move(game)) {
+    : DuelState(std::move(game), false) {}
+
+DuelState::DuelState(std::shared_ptr<const Game> game,
+                     bool enable_chance_ledger)
+    : State(std::move(game)), chance_ledger_enabled_(enable_chance_ledger) {
+  data_.players[0].coins = 7;
+  data_.players[1].coins = 7;
+  data_.tracks.game_start_player = 0;
+  data_.tracks.age_start_player = 0;
+  data_.terminal = {TerminalReason::kNone, kInvalidPlayer};
+  StartShuffle(ChanceScope::kSetupWonderInitialPool,
+               Materials(MaterialKind::kWonder),
+               {NodeKind::kSelectWonder, 0},
+               {TerminalReason::kNone, kInvalidPlayer});
   ValidateData(data_);
 }
 
 DuelState::DuelState(std::shared_ptr<const Game> game, DuelStateData data,
                      std::vector<State::PlayerAction> history,
-                     int move_number)
-    : State(std::move(game)), data_(std::move(data)) {
+                     int move_number, bool enable_chance_ledger,
+                     std::vector<ChanceInvocation> chance_ledger)
+    : State(std::move(game)),
+      data_(std::move(data)),
+      chance_ledger_enabled_(enable_chance_ledger),
+      chance_ledger_(std::move(chance_ledger)) {
   ValidateData(data_);
   SPIEL_CHECK_EQ(move_number, history.size());
   SPIEL_CHECK_LE(move_number, game_->MaxMoveNumber());
   SPIEL_CHECK_LE(history.size(), game_->MaxHistoryLength());
+  std::size_t chance_actions = 0;
   for (const State::PlayerAction& entry : history) {
-    SPIEL_CHECK_TRUE(IsPlayer(entry.player));
-    SPIEL_CHECK_TRUE(generated::DecodeAction(entry.action) != nullptr);
+    if (entry.player == kChancePlayerId) {
+      SPIEL_CHECK_GE(entry.action, 0);
+      SPIEL_CHECK_LT(entry.action, kMaxChanceOutcomes);
+      ++chance_actions;
+    } else {
+      SPIEL_CHECK_TRUE(IsPlayer(entry.player));
+      SPIEL_CHECK_TRUE(generated::DecodeAction(entry.action) != nullptr);
+    }
+  }
+  if (chance_actions > 0) {
+    std::uint64_t invocations = 0;
+    for (std::uint32_t count : data_.chance_invocation_counters) {
+      invocations += count;
+    }
+    SPIEL_CHECK_GT(invocations, 0);
   }
   history_ = std::move(history);
   move_number_ = move_number;
@@ -596,13 +1834,428 @@ void DuelState::ValidateData(const DuelStateData& data) {
   ValidateStateData(data);
 }
 
+void DuelState::StartShuffle(ChanceScope scope,
+                             std::vector<MaterialIndex> candidates,
+                             NodeFrame continuation,
+                             TerminalResult continuation_terminal,
+                             Player owner) {
+  SPIEL_CHECK_TRUE(ValidScope(scope));
+  SPIEL_CHECK_TRUE(!data_.pending_shuffle.has_value());
+  CheckUniqueMaterials(candidates);
+  std::sort(candidates.begin(), candidates.end());
+  const std::size_t scope_index = static_cast<std::size_t>(scope);
+  if (scope_index < kSetupChanceScopeCount) {
+    SPIEL_CHECK_EQ(owner, kInvalidPlayer);
+    SPIEL_CHECK_TRUE((continuation ==
+                      NodeFrame{NodeKind::kSelectWonder, 0}));
+  } else {
+    SPIEL_CHECK_TRUE(IsPlayer(owner));
+    SPIEL_CHECK_TRUE(continuation.kind != NodeKind::kChance);
+    SPIEL_CHECK_TRUE(continuation.kind != NodeKind::kAwaitingSetup);
+  }
+  ValidateTerminalForNode(continuation, continuation_terminal);
+  SPIEL_CHECK_LT(data_.chance_invocation_counters[scope_index],
+                 std::numeric_limits<std::uint32_t>::max());
+  if (scope_index < kSetupChanceScopeCount) {
+    SPIEL_CHECK_EQ(candidates, ExpectedSetupCandidates(data_, scope));
+  } else if (scope == ChanceScope::kGreatLibraryBox ||
+             scope == ChanceScope::kEnkiBox ||
+             scope == ChanceScope::kObscurantismSelection ||
+             scope == ChanceScope::kEspionageSelection) {
+    SPIEL_CHECK_EQ(candidates, ProgressBoxCandidates(data_));
+  }
+  if (scope == ChanceScope::kObscurantismSelection ||
+      scope == ChanceScope::kEspionageSelection) {
+    const int position_floor =
+        scope == ChanceScope::kObscurantismSelection ? 2900 : 3000;
+    PlaceOrder(data_, candidates, Zone::kSelection,
+               static_cast<int>(position_floor + candidates.size()),
+               KnownToPlayer(owner));
+  }
+  const std::uint32_t invocation_index =
+      data_.chance_invocation_counters[scope_index]++;
+  PendingShuffle pending{scope,
+                         invocation_index,
+                         candidates,
+                         {},
+                         candidates,
+                         continuation,
+                         continuation_terminal,
+                         owner};
+  if (pending.remaining.size() <= 1) {
+    pending.outcome = pending.remaining;
+    pending.remaining.clear();
+    FinishShuffle(std::move(pending));
+    return;
+  }
+  data_.pending_shuffle = std::move(pending);
+  data_.current = {NodeKind::kChance, kChancePlayerId};
+  data_.terminal = {TerminalReason::kNone, kInvalidPlayer};
+}
+
+void DuelState::FinishShuffle(PendingShuffle completed) {
+  if (chance_ledger_enabled_) {
+    chance_ledger_.push_back(
+        {completed.scope, completed.invocation_index,
+         completed.initial_candidates, completed.outcome,
+         completed.initial_candidates.size() > 1, true});
+  }
+  if (static_cast<std::size_t>(completed.scope) < kSetupChanceScopeCount) {
+    FinishSetupShuffle(completed);
+    return;
+  }
+  const auto place_private = [&](int base) {
+    for (std::size_t index = 0; index < completed.outcome.size(); ++index) {
+      data_.materials[completed.outcome[index]] = {
+          Zone::kSelection,
+          static_cast<std::int16_t>(base + completed.outcome.size() - index),
+          -1, KnownToPlayer(completed.owner), 0};
+    }
+  };
+  switch (completed.scope) {
+    case ChanceScope::kGreatLibraryBox: {
+      const std::size_t count = std::min<std::size_t>(3, completed.outcome.size());
+      const std::vector<MaterialIndex> selected = Prefix(completed.outcome, count);
+      for (MaterialIndex material : completed.outcome) {
+        data_.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      }
+      PlaceOrder(data_, selected, Zone::kSelection,
+                 static_cast<int>(2700 + selected.size()),
+                 KnownToPlayer(completed.owner));
+      StartShuffle(ChanceScope::kGreatLibrarySelection, selected,
+                   completed.continuation, completed.continuation_terminal,
+                   completed.owner);
+      return;
+    }
+    case ChanceScope::kGreatLibrarySelection:
+      place_private(2600);
+      break;
+    case ChanceScope::kEnkiBox:
+      place_private(2800);
+      break;
+    case ChanceScope::kObscurantismSelection:
+      place_private(2900);
+      break;
+    case ChanceScope::kEspionageSelection:
+      place_private(3000);
+      break;
+    default:
+      SpielFatalError("Invalid runtime chance scope");
+  }
+  data_.current = completed.continuation;
+  data_.terminal = completed.continuation_terminal;
+}
+
+void DuelState::FinishSetupShuffle(const PendingShuffle& completed) {
+  const NodeFrame continuation{NodeKind::kSelectWonder, 0};
+  const TerminalResult terminal{TerminalReason::kNone, kInvalidPlayer};
+  const auto next = [&](ChanceScope scope) {
+    StartShuffle(scope, ExpectedSetupCandidates(data_, scope), continuation,
+                 terminal, kInvalidPlayer);
+  };
+  switch (completed.scope) {
+    case ChanceScope::kSetupWonderInitialPool:
+      PlaceOrder(data_, completed.outcome, Zone::kDeck, 16);
+      next(ChanceScope::kSetupWonderSelectedPool);
+      return;
+    case ChanceScope::kSetupWonderSelectedPool: {
+      const auto first = Prefix(completed.outcome, 4);
+      const auto second = Suffix(completed.outcome, 4);
+      for (MaterialIndex wonder : Materials(MaterialKind::kWonder)) {
+        data_.materials[wonder] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      }
+      PlaceOrder(data_, first, Zone::kDeck, 4);
+      PlaceOrder(data_, second, Zone::kSelection, 8);
+      next(ChanceScope::kSetupWonderRound1);
+      return;
+    }
+    case ChanceScope::kSetupWonderRound1:
+      PlaceOrder(data_, completed.outcome, Zone::kSelection, 4,
+                 kKnownToBoth,
+                 static_cast<MaterialFlags>(MaterialFlag::kFaceUp));
+      next(ChanceScope::kSetupWonderRound2);
+      return;
+    case ChanceScope::kSetupWonderRound2:
+      PlaceOrder(data_, completed.outcome, Zone::kSelection, 8);
+      next(ChanceScope::kSetupSenatorDeck);
+      return;
+    case ChanceScope::kSetupSenatorDeck:
+      PlaceOrder(data_, completed.outcome, Zone::kDeck, 13);
+      next(ChanceScope::kSetupAge1Base);
+      return;
+    case ChanceScope::kSetupAge1Base: {
+      for (MaterialIndex material : Prefix(completed.outcome, 3)) {
+        data_.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      }
+      PlaceOrder(data_, Suffix(completed.outcome, 3), Zone::kDeck, 20);
+      next(ChanceScope::kSetupAge1Senators);
+      return;
+    }
+    case ChanceScope::kSetupAge1Senators:
+      PlaceDraft(data_, 1, completed.outcome);
+      next(ChanceScope::kSetupAge2Base);
+      return;
+    case ChanceScope::kSetupAge2Base: {
+      for (MaterialIndex material : Prefix(completed.outcome, 3)) {
+        data_.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      }
+      PlaceOrder(data_, Suffix(completed.outcome, 3), Zone::kDeck, 20);
+      next(ChanceScope::kSetupAge2Senators);
+      return;
+    }
+    case ChanceScope::kSetupAge2Senators:
+      PlaceDraft(data_, 2, completed.outcome);
+      next(ChanceScope::kSetupAge3Base);
+      return;
+    case ChanceScope::kSetupAge3Base: {
+      for (MaterialIndex material : Prefix(completed.outcome, 3)) {
+        data_.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      }
+      const auto remaining = Suffix(completed.outcome, 3);
+      PlaceOrder(data_, remaining, Zone::kDeck, 17);
+      next(ChanceScope::kSetupGrandTemples);
+      return;
+    }
+    case ChanceScope::kSetupGrandTemples: {
+      const auto selected = Prefix(completed.outcome, 3);
+      for (MaterialIndex material : completed.outcome) {
+        data_.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      }
+      PlaceOrder(data_, selected, Zone::kDeck, 20);
+      next(ChanceScope::kSetupAge3GrandTemples);
+      return;
+    }
+    case ChanceScope::kSetupAge3GrandTemples: {
+      PlaceOrder(data_, completed.outcome, Zone::kDeck, 20);
+      next(ChanceScope::kSetupAge3Senators);
+      return;
+    }
+    case ChanceScope::kSetupAge3Senators:
+      PlaceDraft(data_, 3, completed.outcome);
+      next(ChanceScope::kSetupProgressInitialPool);
+      return;
+    case ChanceScope::kSetupProgressInitialPool: {
+      const auto selected = Prefix(completed.outcome, 5);
+      for (MaterialIndex material : completed.outcome) {
+        data_.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      }
+      PlaceOrder(data_, selected, Zone::kDeck, 5);
+      next(ChanceScope::kSetupProgressBoard);
+      return;
+    }
+    case ChanceScope::kSetupProgressBoard:
+      PlaceOrder(data_, completed.outcome, Zone::kBoard, 4, kKnownToBoth,
+                 static_cast<MaterialFlags>(MaterialFlag::kFaceUp));
+      next(ChanceScope::kSetupMythologyDeck1);
+      return;
+    case ChanceScope::kSetupMythologyDeck1:
+    case ChanceScope::kSetupMythologyDeck2:
+    case ChanceScope::kSetupMythologyDeck3:
+    case ChanceScope::kSetupMythologyDeck4:
+    case ChanceScope::kSetupMythologyDeck5: {
+      const int type = static_cast<int>(completed.scope) -
+                           static_cast<int>(ChanceScope::kSetupMythologyDeck1) +
+                       1;
+      PlaceOrder(data_, completed.outcome, Zone::kDeck, type * 10 + 3);
+      if (type < 5) {
+        next(static_cast<ChanceScope>(
+            static_cast<int>(ChanceScope::kSetupMythologyDeck1) + type));
+      } else {
+        const auto gate = ToMaterialIndex({MaterialKind::kDivinity, 16});
+        SPIEL_CHECK_TRUE(gate.has_value());
+        data_.materials[*gate] = {Zone::kDeck, 61, -1, kKnownToNone, 0};
+        next(ChanceScope::kSetupMythologyTokenInitialPool);
+      }
+      return;
+    }
+    case ChanceScope::kSetupMythologyTokenInitialPool: {
+      const auto selected = Prefix(completed.outcome, 5);
+      for (MaterialIndex material : completed.outcome) {
+        data_.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      }
+      PlaceOrder(data_, selected, Zone::kDeck, 5);
+      next(ChanceScope::kSetupMythologyTokenBoard);
+      return;
+    }
+    case ChanceScope::kSetupMythologyTokenBoard: {
+      constexpr std::array<int, 5> positions{{17, 14, 12, 6, 4}};
+      for (std::size_t index = 0; index < completed.outcome.size(); ++index) {
+        data_.materials[completed.outcome[index]] = {
+            Zone::kBoard, static_cast<std::int16_t>(positions[index]), -1,
+            kKnownToBoth,
+            static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+      }
+      next(ChanceScope::kSetupOfferingTokenBoard);
+      return;
+    }
+    case ChanceScope::kSetupOfferingTokenBoard: {
+      constexpr std::array<int, 3> positions{{12, 9, 7}};
+      for (std::size_t index = 0; index < completed.outcome.size(); ++index) {
+        data_.materials[completed.outcome[index]] = {
+            Zone::kBoard, static_cast<std::int16_t>(positions[index]), -1,
+            kKnownToNone, 0};
+      }
+      next(ChanceScope::kSetupDecreeInitialPool);
+      return;
+    }
+    case ChanceScope::kSetupDecreeInitialPool: {
+      const auto selected = Prefix(completed.outcome, 6);
+      for (MaterialIndex material : completed.outcome) {
+        data_.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      }
+      PlaceOrder(data_, selected, Zone::kDeck, 6);
+      next(ChanceScope::kSetupDecreeBoard);
+      return;
+    }
+    case ChanceScope::kSetupDecreeBoard: {
+      constexpr std::array<int, 6> positions{{61, 51, 41, 31, 21, 11}};
+      for (std::size_t index = 0; index < completed.outcome.size(); ++index) {
+        const bool face_up = positions[index] == 11 || positions[index] == 31 ||
+                             positions[index] == 51;
+        data_.materials[completed.outcome[index]] = {
+            Zone::kBoard, static_cast<std::int16_t>(positions[index]), -1,
+            face_up ? kKnownToBoth : kKnownToNone,
+            face_up ? static_cast<MaterialFlags>(MaterialFlag::kFaceUp)
+                    : static_cast<MaterialFlags>(0)};
+      }
+      next(ChanceScope::kSetupConspiracyDeck);
+      return;
+    }
+    case ChanceScope::kSetupConspiracyDeck:
+      PlaceOrder(data_, completed.outcome, Zone::kDeck, 16);
+      AppendInitialPublicDiscoveries(data_);
+      data_.current = continuation;
+      data_.terminal = terminal;
+      return;
+    default:
+      SpielFatalError("Invalid setup chance scope");
+  }
+}
+
 Player DuelState::CurrentPlayer() const {
   return IsTerminal() ? kTerminalPlayerId : data_.current.actor;
 }
 
-std::vector<Action> DuelState::LegalActions() const { return {}; }
+std::vector<Action> DuelState::LegalActions() const {
+  if (data_.current.kind == NodeKind::kChance && data_.pending_shuffle) {
+    std::vector<Action> actions(data_.pending_shuffle->remaining.size());
+    for (std::size_t slot = 0; slot < actions.size(); ++slot) {
+      actions[slot] = static_cast<Action>(slot);
+    }
+    return actions;
+  }
+  if (data_.current.kind == NodeKind::kSelectWonder) {
+    std::vector<Action> actions;
+    for (MaterialIndex material : Materials(MaterialKind::kWonder)) {
+      const MaterialPlacement& placement = data_.materials[material];
+      if (placement.zone == Zone::kSelection &&
+          placement.known_to == kKnownToBoth) {
+        actions.push_back(SelectWonderAction(material));
+      }
+    }
+    std::sort(actions.begin(), actions.end());
+    return actions;
+  }
+  if (data_.current.kind == NodeKind::kChooseProgressToken) {
+    std::vector<Action> actions;
+    for (std::int16_t id = 1;
+         id <= static_cast<std::int16_t>(generated::kProgressTokens.size());
+         ++id) {
+      const MaterialPlacement& placement =
+          data_.materials[Material(MaterialKind::kProgress, id)];
+      if (placement.zone == Zone::kBoard &&
+          placement.known_to == kKnownToBoth &&
+          HasFlag(placement, MaterialFlag::kFaceUp)) {
+        actions.push_back(EncodePlayerAction(
+            generated::ActionKind::kChooseProgressToken, {id}));
+      }
+    }
+    std::sort(actions.begin(), actions.end());
+    return actions;
+  }
+  if (data_.current.kind == NodeKind::kSelectStartPlayer) {
+    return {EncodePlayerAction(generated::ActionKind::kSelectStartPlayer, {0}),
+            EncodePlayerAction(generated::ActionKind::kSelectStartPlayer,
+                               {1})};
+  }
+  if (data_.current.kind == NodeKind::kPlayerTurn) {
+    std::vector<Action> actions;
+    const Player player = data_.current.actor;
+    const int built_wonders = rules::BuiltWonderCount(data_);
+    for (MaterialIndex material :
+         rules::AvailableDraftBuildings(data_, data_.tracks.age)) {
+      const MaterialPlacement& placement = data_.materials[material];
+      if (placement.known_to != kKnownToBoth ||
+          !HasFlag(placement, MaterialFlag::kFaceUp)) {
+        continue;
+      }
+      const auto ref = ToMaterialRef(material);
+      SPIEL_CHECK_TRUE(ref.has_value());
+      SPIEL_CHECK_TRUE(ref->kind == MaterialKind::kBuilding);
+      actions.push_back(EncodePlayerAction(
+          generated::ActionKind::kDiscardBuilding, {ref->id}));
+      const rules::PaymentPlan building_payment =
+          rules::MinimumPayment(data_, player, material);
+      if (data_.players[player].coins >= building_payment.coin_cost) {
+        actions.push_back(EncodePlayerAction(
+            generated::ActionKind::kConstructBuilding, {ref->id}));
+      }
+      if (built_wonders >= 7) continue;
+      for (std::int16_t wonder_id = 1;
+           wonder_id <=
+           static_cast<std::int16_t>(generated::kWonders.size());
+           ++wonder_id) {
+        const MaterialIndex wonder =
+            Material(MaterialKind::kWonder, wonder_id);
+        const MaterialPlacement& wonder_placement = data_.materials[wonder];
+        if (wonder_placement.zone != Zone::kPlayerArea ||
+            wonder_placement.owner != player ||
+            HasFlag(wonder_placement, MaterialFlag::kConstructed)) {
+          continue;
+        }
+        const rules::PaymentPlan wonder_payment =
+            rules::MinimumPayment(data_, player, wonder);
+        if (data_.players[player].coins >= wonder_payment.coin_cost) {
+          actions.push_back(EncodePlayerAction(
+              generated::ActionKind::kConstructWonder,
+              {ref->id, wonder_id}));
+        }
+      }
+    }
+    std::sort(actions.begin(), actions.end());
+    actions.erase(std::unique(actions.begin(), actions.end()), actions.end());
+    return actions;
+  }
+  return {};
+}
+
+ActionsAndProbs DuelState::ChanceOutcomes() const {
+  if (data_.current.kind != NodeKind::kChance ||
+      !data_.pending_shuffle) {
+    return {};
+  }
+  const std::size_t count = data_.pending_shuffle->remaining.size();
+  const double probability = 1.0 / static_cast<double>(count);
+  ActionsAndProbs outcomes;
+  outcomes.reserve(count);
+  for (std::size_t slot = 0; slot < count; ++slot) {
+    outcomes.push_back({static_cast<Action>(slot), probability});
+  }
+  return outcomes;
+}
 
 std::string DuelState::ActionToString(Player player, Action action) const {
+  if (player == kChancePlayerId) {
+    const auto descriptor = CurrentChanceDescriptor();
+    if (!descriptor || action < 0 ||
+        action >= descriptor->sorted_material_ids.size()) {
+      SpielFatalError("Unknown 7 Wonders Duel chance action");
+    }
+    return "chance:" +
+           std::to_string(static_cast<std::size_t>(descriptor->scope)) + ":" +
+           std::to_string(descriptor->invocation_index) + ":" +
+           std::to_string(descriptor->sorted_material_ids[action]);
+  }
   CheckPlayer(player);
   const std::string_view text = generated::ActionToString(action);
   if (text.empty()) SpielFatalError("Unknown 7 Wonders Duel action");
@@ -625,6 +2278,57 @@ std::unique_ptr<State> DuelState::Clone() const {
   return std::make_unique<DuelState>(*this);
 }
 
+std::optional<ChanceDescriptor> DuelState::CurrentChanceDescriptor() const {
+  if (!data_.pending_shuffle) return std::nullopt;
+  return ChanceDescriptor{data_.pending_shuffle->scope,
+                          data_.pending_shuffle->invocation_index,
+                          data_.pending_shuffle->remaining};
+}
+
+std::vector<ChanceInvocation> DuelState::ChanceInvocationsSince(
+    std::size_t cursor) const {
+  SPIEL_CHECK_TRUE(chance_ledger_enabled_);
+  SPIEL_CHECK_LE(cursor, chance_ledger_.size());
+  return {chance_ledger_.begin() + cursor, chance_ledger_.end()};
+}
+
+std::uint32_t DuelState::InvocationCount(ChanceScope scope) const {
+  SPIEL_CHECK_TRUE(ValidScope(scope));
+  return data_.chance_invocation_counters[static_cast<std::size_t>(scope)];
+}
+
+bool DuelState::ChanceLedgerEnabled() const {
+  return chance_ledger_enabled_;
+}
+
+std::unique_ptr<DuelState> DuelState::ReplayChanceTape(
+    const std::vector<ChanceTapeEntry>& tape) const {
+  auto replay = std::make_unique<DuelState>(*this);
+  for (const ChanceTapeEntry& entry : tape) {
+    SPIEL_CHECK_TRUE(replay->data_.pending_shuffle.has_value());
+    const PendingShuffle& pending = *replay->data_.pending_shuffle;
+    SPIEL_CHECK_TRUE(entry.scope == pending.scope);
+    SPIEL_CHECK_EQ(entry.invocation_index, pending.invocation_index);
+    SPIEL_CHECK_EQ(entry.initial_candidates, pending.initial_candidates);
+    CheckUniqueMaterials(entry.outcome);
+    std::vector<MaterialIndex> sorted_outcome = entry.outcome;
+    std::sort(sorted_outcome.begin(), sorted_outcome.end());
+    SPIEL_CHECK_EQ(sorted_outcome, pending.initial_candidates);
+    for (std::size_t index = 0; index + 1 < entry.outcome.size(); ++index) {
+      const auto descriptor = replay->CurrentChanceDescriptor();
+      SPIEL_CHECK_TRUE(descriptor.has_value());
+      const auto material = std::find(descriptor->sorted_material_ids.begin(),
+                                      descriptor->sorted_material_ids.end(),
+                                      entry.outcome[index]);
+      SPIEL_CHECK_TRUE(material != descriptor->sorted_material_ids.end());
+      replay->ApplyAction(
+          static_cast<Action>(material - descriptor->sorted_material_ids.begin()));
+    }
+  }
+  SPIEL_CHECK_TRUE(!replay->data_.pending_shuffle.has_value());
+  return replay;
+}
+
 std::string DuelState::Serialize() const {
   Json history = Json::array();
   for (const State::PlayerAction& entry : history_) {
@@ -632,6 +2336,7 @@ std::string DuelState::Serialize() const {
   }
   Json root;
   root["action_registry_hash"] = generated::kActionSha256;
+  root["chance_scope_registry_hash"] = kChanceScopeRegistrySha256;
   root["data"] = SerializeData(data_);
   root["format"] = kStateFormatVersion;
   root["material_schema_hash"] = generated::kMaterialSha256;
@@ -682,8 +2387,50 @@ void DuelState::InformationStateTensor(Player player,
   }
 }
 
-void DuelState::DoApplyAction(Action) {
-  SpielFatalError("7 Wonders Duel rules are not implemented yet");
+void DuelState::DoApplyAction(Action action) {
+  if (data_.current.kind == NodeKind::kChance) {
+    SPIEL_CHECK_TRUE(data_.pending_shuffle.has_value());
+    SPIEL_CHECK_GE(action, 0);
+    SPIEL_CHECK_LT(static_cast<std::size_t>(action),
+                   data_.pending_shuffle->remaining.size());
+    PendingShuffle pending = std::move(*data_.pending_shuffle);
+    data_.pending_shuffle.reset();
+    pending.outcome.push_back(pending.remaining[action]);
+    pending.remaining.erase(pending.remaining.begin() + action);
+    if (pending.remaining.size() == 1) {
+      pending.outcome.push_back(pending.remaining.front());
+      pending.remaining.clear();
+      FinishShuffle(std::move(pending));
+    } else {
+      data_.pending_shuffle = std::move(pending);
+      data_.current = {NodeKind::kChance, kChancePlayerId};
+    }
+    return;
+  }
+  const std::vector<Action> legal = LegalActions();
+  SPIEL_CHECK_TRUE(std::binary_search(legal.begin(), legal.end(), action));
+  const generated::CanonicalAction* canonical =
+      generated::DecodeAction(action);
+  SPIEL_CHECK_TRUE(canonical != nullptr);
+  DuelStateData next = data_;
+  switch (next.current.kind) {
+    case NodeKind::kSelectWonder:
+      ApplyWonderSelection(next, action, *canonical);
+      break;
+    case NodeKind::kChooseProgressToken:
+      ApplyProgressChoice(next, action, *canonical);
+      break;
+    case NodeKind::kSelectStartPlayer:
+      ApplyStartPlayerChoice(next, action, *canonical);
+      break;
+    case NodeKind::kPlayerTurn:
+      ApplyMainAction(next, action, *canonical);
+      break;
+    default:
+      SpielFatalError("Invalid 7 Wonders Duel player node");
+  }
+  ValidateData(next);
+  data_ = std::move(next);
 }
 
 DuelGame::DuelGame(const GameParameters& params) : Game(kGameType, params) {}
@@ -701,14 +2448,16 @@ std::unique_ptr<State> DuelGame::DeserializeState(
   try {
     const Json root = Json::parse(text);
     RequireObjectKeys(
-        root, {"action_registry_hash", "data", "format",
-               "material_schema_hash", "move_number", "open_spiel_history",
-               "state_schema_hash"});
+        root, {"action_registry_hash", "chance_scope_registry_hash", "data",
+               "format", "material_schema_hash", "move_number",
+               "open_spiel_history", "state_schema_hash"});
     if (ReadInteger(root.at("format"), kStateFormatVersion,
                     kStateFormatVersion) != kStateFormatVersion ||
         ReadString(root.at("state_schema_hash")) != kStateSchemaSha256 ||
         ReadString(root.at("action_registry_hash")) !=
             generated::kActionSha256 ||
+        ReadString(root.at("chance_scope_registry_hash")) !=
+            kChanceScopeRegistrySha256 ||
         ReadString(root.at("material_schema_hash")) !=
             generated::kMaterialSha256) {
       SpielFatalError("7 Wonders Duel state schema mismatch");
@@ -722,10 +2471,15 @@ std::unique_ptr<State> DuelGame::DeserializeState(
     std::vector<State::PlayerAction> history;
     for (const Json& entry : root.at("open_spiel_history")) {
       RequireArraySize(entry, 2);
-      const Player player =
-          static_cast<Player>(ReadInteger(entry.at(0), 0, 1));
+      const Player player = static_cast<Player>(
+          ReadInteger(entry.at(0), kChancePlayerId, 1));
       const Action action = static_cast<Action>(ReadInteger(
-          entry.at(1), 0, generated::kNumDistinctActions - 1));
+          entry.at(1), 0,
+          player == kChancePlayerId ? kMaxChanceOutcomes - 1
+                                    : generated::kNumDistinctActions - 1));
+      if (player != kChancePlayerId && !IsPlayer(player)) {
+        SpielFatalError("Invalid OpenSpiel history player");
+      }
       history.push_back({player, action});
     }
     DuelStateData data = ParseData(root.at("data"));
@@ -745,6 +2499,7 @@ int DuelGame::MaxGameLength() const { return kMaxGameLength; }
 int DuelGame::MaxChanceNodesInHistory() const {
   return kMaxChanceNodesInHistory;
 }
+int DuelGame::MaxChanceOutcomes() const { return kMaxChanceOutcomes; }
 std::vector<int> DuelGame::ObservationTensorShape() const {
   return {kObservationTensorSize};
 }
