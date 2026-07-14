@@ -2,6 +2,7 @@
 #define SEVEN_WONDERS_DUEL_CPP_TESTING_DUEL_FIXTURE_BUILDER_H_
 
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -176,6 +177,13 @@ class DuelFixtureBuilder {
     next.players[player].coins = coins;
     DuelState::ValidateData(next);
     state.data_ = std::move(next);
+  }
+
+  static void SetChanceInvocationCount(DuelState& state, ChanceScope scope,
+                                       std::uint32_t count) {
+    state.data_.chance_invocation_counters[static_cast<std::size_t>(scope)] =
+        count;
+    DuelState::ValidateData(state.data_);
   }
 
   static void SetPlacement(DuelState& state, MaterialRef material,

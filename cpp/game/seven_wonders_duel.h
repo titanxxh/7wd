@@ -26,9 +26,9 @@ inline constexpr std::string_view kChanceScopeRegistrySha256 =
     "ce6e5b115bac55781672c828b8bea4f800a7907068d3253827f4ab7749ed89b0";
 inline constexpr std::size_t kMaxVisibleEvents =
     kMaxGameLength + kMaxChanceNodesInHistory + generated::kMaterialCount;
-inline constexpr int kStateFormatVersion = 4;
+inline constexpr int kStateFormatVersion = 5;
 inline constexpr std::string_view kStateSchemaSha256 =
-    "2616213f40161d69dd615c3edcfbfd6063949b08787f89c92b3f8e1f0fe4b4af";
+    "10e385809cae5491a6ea86a49ff541c8743fc93d6e3f419c9c1ebcf7756966e3";
 inline constexpr std::string_view kObservationSchemaSha256 =
     kStateSchemaSha256;
 
@@ -208,6 +208,8 @@ enum class NodeKind : std::uint8_t {
   kChooseProgressToken,
   kSelectStartPlayer,
   kPlayerTurn,
+  kChooseDiscardedBuilding,
+  kChooseProgressTokenFromBox,
   kCount,
 };
 
@@ -286,6 +288,13 @@ struct PendingShuffle {
       default;
 };
 
+struct PendingTurn {
+  Player actor = kInvalidPlayer;
+  bool extra_turn = false;
+  friend constexpr bool operator==(const PendingTurn&,
+                                   const PendingTurn&) = default;
+};
+
 struct DuelStateData {
   NodeFrame current;
   std::vector<NodeFrame> pending;
@@ -298,10 +307,11 @@ struct DuelStateData {
   std::array<std::vector<VisibleEvent>, 2> visible_history;
   std::array<std::uint32_t, kChanceScopeCount> chance_invocation_counters{};
   std::optional<PendingShuffle> pending_shuffle;
+  std::optional<PendingTurn> pending_turn;
   friend bool operator==(const DuelStateData&, const DuelStateData&) = default;
 };
 
-inline constexpr int kObservationHeaderWidth = 33;
+inline constexpr int kObservationHeaderWidth = 36;
 inline constexpr int kPlacementTensorWidth = 6;
 inline constexpr int kVisibleEventTensorWidth = 14;
 inline constexpr int kObservationTensorSize =

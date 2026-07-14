@@ -831,8 +831,7 @@ void DeserializeRejectsMalformedOrMismatchedState() {
   reject([](Json& json) {
     json["data"]["current"] = Json::array(
         {static_cast<int>(duel::NodeKind::kChooseProgressToken), 0});
-    json["data"]["pending"] = Json::array({Json::array(
-        {static_cast<int>(duel::NodeKind::kPlayerTurn), 0})});
+    json["data"]["pending_turn"] = Json::array({0, 0});
     json["data"]["terminal"] = Json::array(
         {static_cast<int>(duel::TerminalReason::kNone),
          open_spiel::kInvalidPlayer});
@@ -851,8 +850,7 @@ void DeserializeRejectsMalformedOrMismatchedState() {
     Check(token.has_value());
     json["data"]["current"] = Json::array(
         {static_cast<int>(duel::NodeKind::kChooseProgressToken), 0});
-    json["data"]["pending"] = Json::array({Json::array(
-        {static_cast<int>(duel::NodeKind::kPlayerTurn), 1})});
+    json["data"]["pending_turn"] = Json::array({1, 0});
     json["data"]["materials"][*token] = Json::array(
         {static_cast<int>(duel::Zone::kBoard), 0, -1,
          duel::kKnownToBoth,
@@ -860,6 +858,19 @@ void DeserializeRejectsMalformedOrMismatchedState() {
     json["data"]["terminal"] = Json::array(
         {static_cast<int>(duel::TerminalReason::kNone),
          open_spiel::kInvalidPlayer});
+  });
+  reject([](Json& json) { json["data"]["pending_turn"] = 0; });
+  reject([](Json& json) {
+    json["data"]["pending_turn"] = Json::array({0});
+  });
+  reject([](Json& json) {
+    json["data"]["pending_turn"] = Json::array({2, 0});
+  });
+  reject([](Json& json) {
+    json["data"]["pending_turn"] = Json::array({0, 2});
+  });
+  reject([](Json& json) {
+    json["data"]["pending_turn"] = Json::array({0, 0});
   });
   reject([](Json& json) { json["data"]["tracks"][0] = 4; });
   reject([](Json& json) {

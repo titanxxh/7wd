@@ -663,10 +663,9 @@ void ProgressChoiceAndExtraTurnsRestoreTheRightContinuation() {
   const auto& choosing = testing::DuelFixtureBuilder::Data(*progress);
   Check(choosing.current.kind == duel::NodeKind::kChooseProgressToken);
   Check(choosing.current.actor == 0);
-  Check(!choosing.pending.empty());
-  const duel::NodeFrame continuation = choosing.pending.back();
-  Check(continuation.kind == duel::NodeKind::kPlayerTurn);
-  Check(continuation.actor == 0);
+  Check(choosing.pending.empty());
+  Check(choosing.pending_turn ==
+        std::optional<duel::PendingTurn>(duel::PendingTurn{0, false}));
   Check(progress->LegalActions() ==
         std::vector<open_spiel::Action>(
             {Action(generated::ActionKind::kChooseProgressToken, {2})}));
@@ -689,6 +688,7 @@ void ProgressChoiceAndExtraTurnsRestoreTheRightContinuation() {
   Check(continued.current.kind == duel::NodeKind::kPlayerTurn);
   Check(continued.current.actor == 1);
   Check(continued.pending.empty());
+  Check(!continued.pending_turn.has_value());
   const auto& progress_token =
       Placement(*progress, duel::MaterialKind::kProgress, 2);
   Check(progress_token.zone == duel::Zone::kPlayerArea);
