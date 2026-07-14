@@ -237,7 +237,7 @@ PHP replay(tape) + C++ replay(tape)
 | `W11` | The Appian Way：纸草 1、黏土 2、石材 2；己方金币 +3、对手 Treasury 损失至多 3、3 VP、额外回合 | 对手 Treasury 为 0/1/2/3 及以上；Astarte 保护币不损失；损失回银行且己方只固定 +3；Theology 和时代结束 |
 | `W12` | Circus Maximus：玻璃 1、木材 1、石材 2；军事 +1、3 VP，弃掉对手一张灰色 Building | 仅对手灰色目标合法；错误颜色、非对手和不存在 ID 原子拒绝；无灰色牌时按已裁决 contract 处理目标步骤；正常顺序先弃牌并结算目标状态，再进入军事移动可能插入的 Military Token/Senate 状态；军事即时胜利短路 |
 | `W13` | Curia Julia：选择时抽 2 张 Conspiracy，私下留 1 张并将另一张放牌堆顶或底；建造时五种资源各 1、金币 +6、可选触发一张未准备的 Conspiracy、额外回合 | 选择和建造分成两个 contract 段；项目按开局选择阶段的一致语义裁决为手动选择和每轮自动取得最后奇迹都触发选择效果，Ra/Extortion 转移不触发；非候选拒绝；`top=0/1` 动作向双方公开，但候选和剩余 card ID 只对选择者可见；恢复蛇形 draft；建造时覆盖触发、主动跳过、无可用目标、prepared/triggered 目标排除和完整 Conspiracy 状态链；同一回合可先正常触发一张 prepared Conspiracy，再通过 Curia 触发一张 unprepared Conspiracy；当前 PHP 按 `isUsefulToTrigger()` 自动跳过是否错误仍须按具体 Conspiracy 效果裁决 |
-| `W14` | Knossos：选择时放置 1 Influence；建造时玻璃 2、黏土/木材/石材各 1，3 VP，再放置 1 Influence 并可移动 1 Influence | 选择和建造分别测试；chamber 仅 1 至 6；无剩余 cube 时 Place 跳过；Place 成功或因 reserve 为 0 跳过后，除政治即时胜利已短路外必须至少有一个可移动目标；严格 Place → Move，玩家可主动跳过 Move；控制权、Decree 和政治即时胜利逐步断言 |
+| `W14` | Knossos：选择时可放置 1 Influence；建造时玻璃 2、黏土/木材/石材各 1，3 VP，再依次可放置 1 Influence、可移动 1 Influence | 官方 FAQ 明确 Place 与 Move 都可主动放弃；选择和建造分别测试；chamber 仅 1 至 6；无剩余 cube 时自动跳过 Place；Place 成功、主动跳过或因 reserve 为 0 跳过后，除政治即时胜利已短路外仍进入 Move 步骤；严格 Place → Move，两步分别可跳过；控制权、Decree 和政治即时胜利逐步断言；PHP adapter 可让现有无参 `actionSkipMoveInfluence` 同时表示当前 Influence 步骤的 skip，以保持 41 个 controller action 的固定契约 |
 | `W15` | The Sanctuary：纸草 1、玻璃 1、石材 2；己方 Pantheon 激活费用 -2、额外回合 | 六个空间及先后手费用；普通 Divinity、Gate 先翻倍后减 2、Offering Token 叠加；项目裁决为最终费用在 0 截断，折扣不返还金币且绝不能产生负支付；只影响所有者和已建状态；拆除后折扣消失 |
 | `W16` | The Divine Theater：纸草 2、玻璃 1、木材 2；2 VP，选择一个 Mythology deck，揭示全部、免费激活一个 Divinity，并按所选顺序放回其余卡 | 官方文字直接要求公开所有候选 Divinity，Enki token 也为 face-up；项目裁决进一步把玩家确定的余牌顺序记入双方公开历史，并只允许选择五种非空 deck；覆盖 1/2/3 张及余牌顺序；非候选 Divinity/reorder ID 原子拒绝；免费且不消耗 Offering Token；15 张 Mythology Divinity 的嵌套效果和即时胜利，Gate 不属于候选；Enki 选中/未选中；修正当前 PHP 隐藏 card/token ID 的行为；空 deck 不能进入无合法动作状态 |
 
@@ -265,7 +265,7 @@ PHP replay(tape) + C++ replay(tape)
 - Zeus/Circus 未校验目标为 Brown/Grey：`modules/php/States/ChooseOpponentBuildingTrait.php`；
 - Great Library 未校验 Progress Token 属于当前 `selection`：`modules/php/States/ChooseProgressTokenFromBoxTrait.php`；
 - Curia Julia 未校验 Conspiracy 属于本次候选：`modules/php/States/ConspireTrait.php`；
-- Knossos 共用的 Senate 放置入口未限制 chamber 为 1 至 6：`modules/php/Senate.php`；
+- Knossos 共用的 Senate 放置入口未限制 chamber 为 1 至 6，且 Place 状态缺少官方允许的主动 skip 路径：`modules/php/Senate.php`、`PlaceInfluenceTrait.php`、`states.inc.php`；复用 `actionSkipMoveInfluence` 时还须修正 `SenateActionsTrait.php` 的状态文案与计数语义，只有通用 SenateActions 流程的 skip 才清零 `VALUE_SENATE_ACTIONS_LEFT`；Knossos Place skip 按已有 state stack 继续，建造链进入 Move，选择链进入 WonderSelected；
 - Divine Theater 未校验 deck type/非空，也未校验选择和排序 ID 属于当前候选：`ChooseDivinityDeckTrait.php`、`ChooseDivinityFromDeckTrait.php`；
 - Divine Theater 触发 Enki 后，Enki 入口未校验 Progress Token 属于当前候选：`ChooseEnkiProgressTokenTrait.php`；
 - Curia Julia 的未准备 Conspiracy 跳过判断还必须排除已触发对象；实际 trigger action 必须拒绝 prepared/triggered 对象，skip action 也必须执行状态 action 校验：`TriggerUnpreparedConspiracyTrait.php`、`PlayerTurnTrait.php`。
