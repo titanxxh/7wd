@@ -1,5 +1,6 @@
 #include <memory>
 
+#include "cpp/generated/action_registry.h"
 #include "open_spiel/spiel.h"
 #include "open_spiel/spiel_utils.h"
 
@@ -27,7 +28,9 @@ class SevenWondersDuelGame final : public Game {
   explicit SevenWondersDuelGame(const GameParameters& params)
       : Game(kGameType, params) {}
 
-  int NumDistinctActions() const override { return 0; }
+  int NumDistinctActions() const override {
+    return generated::kNumDistinctActions;
+  }
   std::unique_ptr<State> NewInitialState() const override {
     SpielFatalError("7 Wonders Duel rules are not implemented yet");
   }
@@ -46,4 +49,3 @@ REGISTER_SPIEL_GAME(kGameType, Factory);
 
 }
 }
-

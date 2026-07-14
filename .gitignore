@@ -3,6 +3,8 @@
 - backup
 *.json
 !package.json
+!tools/ai/action_schema.json
+!cpp/generated/schema_manifest.json
 node_modules
 sevenwondersduel.css
 __pycache__/

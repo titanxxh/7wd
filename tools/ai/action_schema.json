@@ -1,0 +1,335 @@
+{
+  "schema_version": 1,
+  "domains": {
+    "seat": {"values": [0, 1]},
+    "wonder": {"material": "wonders"},
+    "building": {"material": "buildings"},
+    "progress_token": {"material": "progress_tokens"},
+    "divinity": {"material": "divinities"},
+    "non_gate_divinity": {
+      "material": "divinities",
+      "where": {"type": [1, 2, 3, 4, 5]}
+    },
+    "conspiracy": {"material": "conspiracies"},
+    "offering_subset": {"subsets_of": "offering_token"},
+    "offering_token": {"material": "offering_tokens"},
+    "pantheon_space": {"range": [1, 6]},
+    "mythology_type": {"range": [1, 5]},
+    "draft_location": {"range": [0, 24]},
+    "military_position": {"range": [-9, 9]},
+    "military_token": {"range": [1, 4]},
+    "chamber": {"range": [1, 6]},
+    "boolean": {"values": [0, 1]},
+    "blue_green_building": {
+      "material": "buildings",
+      "where": {"type": ["Blue", "Green"]}
+    }
+  },
+  "families": [
+    {
+      "controller": "actionSelectWonder",
+      "kind": "select_wonder",
+      "count": 16,
+      "arguments": [{"name": "wonderId", "domain": "wonder"}]
+    },
+    {
+      "controller": "actionSelectStartPlayer",
+      "kind": "select_start_player",
+      "count": 2,
+      "arguments": [{"name": "playerId", "domain": "seat"}]
+    },
+    {
+      "controller": "actionConstructBuilding",
+      "kind": "construct_building",
+      "count": 91,
+      "arguments": [{"name": "buildingId", "domain": "building"}]
+    },
+    {
+      "controller": "actionDiscardBuilding",
+      "kind": "discard_building",
+      "count": 91,
+      "arguments": [{"name": "buildingId", "domain": "building"}]
+    },
+    {
+      "controller": "actionConstructWonder",
+      "kind": "construct_wonder",
+      "count": 1456,
+      "arguments": [
+        {"name": "buildingId", "domain": "building"},
+        {"name": "wonderId", "domain": "wonder"}
+      ]
+    },
+    {
+      "controller": "actionChooseProgressToken",
+      "kind": "choose_progress_token",
+      "count": 15,
+      "arguments": [{"name": "progressTokenId", "domain": "progress_token"}]
+    },
+    {
+      "controller": "actionChooseOpponentBuilding",
+      "kind": "choose_opponent_building",
+      "count": 91,
+      "arguments": [{"name": "buildingId", "domain": "building"}]
+    },
+    {
+      "controller": "actionChooseProgressTokenFromBox",
+      "kind": "choose_progress_token_from_box",
+      "count": 15,
+      "arguments": [{"name": "progressTokenId", "domain": "progress_token"}]
+    },
+    {
+      "controller": "actionChooseDiscardedBuilding",
+      "kind": "choose_discarded_building",
+      "count": 91,
+      "arguments": [{"name": "buildingId", "domain": "building"}]
+    },
+    {
+      "controller": "actionChooseAndPlaceDivinity",
+      "kind": "choose_and_place_divinity",
+      "count": 90,
+      "arguments": [
+        {"name": "divinityId", "domain": "non_gate_divinity"},
+        {"name": "space", "domain": "pantheon_space"}
+      ]
+    },
+    {
+      "controller": "actionActivateDivinity",
+      "kind": "activate_divinity",
+      "count": 128,
+      "arguments": [
+        {"name": "divinityId", "domain": "divinity"},
+        {"name": "offeringTokenIds", "domain": "offering_subset"}
+      ]
+    },
+    {
+      "controller": "actionDeconstructWonder",
+      "kind": "deconstruct_wonder",
+      "count": 16,
+      "arguments": [{"name": "wonderId", "domain": "wonder"}]
+    },
+    {
+      "controller": "actionChooseEnkiProgressToken",
+      "kind": "choose_enki_progress_token",
+      "count": 15,
+      "arguments": [{"name": "progressTokenId", "domain": "progress_token"}]
+    },
+    {
+      "controller": "actionPlaceSnakeToken",
+      "kind": "place_snake_token",
+      "count": 91,
+      "arguments": [{"name": "buildingId", "domain": "building"}]
+    },
+    {
+      "controller": "actionDiscardAgeCard",
+      "kind": "discard_age_card",
+      "count": 25,
+      "arguments": [{"name": "location", "domain": "draft_location"}]
+    },
+    {
+      "controller": "actionPlaceMinervaToken",
+      "kind": "place_minerva_token",
+      "count": 19,
+      "arguments": [{"name": "position", "domain": "military_position"}]
+    },
+    {
+      "controller": "actionDiscardMilitaryToken",
+      "kind": "discard_military_token",
+      "count": 4,
+      "arguments": [{"name": "token", "domain": "military_token"}]
+    },
+    {
+      "controller": "actionApplyMilitaryToken",
+      "kind": "apply_military_token",
+      "count": 4,
+      "arguments": [{"name": "token", "domain": "military_token"}]
+    },
+    {
+      "controller": "actionChooseDivinityFromTopCards",
+      "kind": "choose_divinity_from_top_cards",
+      "count": 15,
+      "arguments": [{"name": "divinityId", "domain": "non_gate_divinity"}]
+    },
+    {
+      "controller": "actionChooseDivinityDeck",
+      "kind": "choose_divinity_deck",
+      "count": 5,
+      "arguments": [{"name": "type", "domain": "mythology_type"}]
+    },
+    {
+      "controller": "actionChooseDivinityFromDeck",
+      "kind": "choose_divinity_from_deck",
+      "count": 45,
+      "arguments": [
+        {"name": "divinityId", "domain": "non_gate_divinity"},
+        {
+          "name": "divinityIdToTop",
+          "domain": "non_gate_divinity",
+          "optional": true,
+          "different_from": "divinityId",
+          "same_field_as": {
+            "argument": "divinityId",
+            "category": "divinities",
+            "field": "type"
+          }
+        }
+      ]
+    },
+    {
+      "controller": "actionChooseConspiratorActionPlaceInfluence",
+      "kind": "choose_conspirator_place_influence",
+      "count": 1,
+      "arguments": []
+    },
+    {
+      "controller": "actionConspire",
+      "kind": "conspire",
+      "count": 1,
+      "arguments": []
+    },
+    {
+      "controller": "actionChooseConspiracy",
+      "kind": "choose_conspiracy",
+      "count": 16,
+      "arguments": [{"name": "conspiracyId", "domain": "conspiracy"}]
+    },
+    {
+      "controller": "actionChooseConspireRemnantPosition",
+      "kind": "choose_conspire_remnant_position",
+      "count": 2,
+      "arguments": [{"name": "top", "domain": "boolean"}]
+    },
+    {
+      "controller": "actionPrepareConspiracy",
+      "kind": "prepare_conspiracy",
+      "count": 1456,
+      "arguments": [
+        {"name": "buildingId", "domain": "building"},
+        {"name": "conspiracyId", "domain": "conspiracy"}
+      ]
+    },
+    {
+      "controller": "actionTriggerConspiracy",
+      "kind": "trigger_conspiracy",
+      "count": 16,
+      "arguments": [{"name": "conspiracyId", "domain": "conspiracy"}]
+    },
+    {
+      "controller": "actionPlaceInfluence",
+      "kind": "place_influence",
+      "count": 6,
+      "arguments": [{"name": "chamber", "domain": "chamber"}]
+    },
+    {
+      "controller": "actionMoveInfluence",
+      "kind": "move_influence",
+      "count": 10,
+      "arguments": [
+        {"name": "chamberFrom", "domain": "chamber"},
+        {"name": "chamberTo", "domain": "chamber"}
+      ],
+      "constraints": [
+        {
+          "type": "absolute_difference",
+          "arguments": ["chamberFrom", "chamberTo"],
+          "value": 1
+        }
+      ]
+    },
+    {
+      "controller": "actionSkipMoveInfluence",
+      "kind": "skip_move_influence",
+      "count": 1,
+      "arguments": []
+    },
+    {
+      "controller": "actionRemoveInfluence",
+      "kind": "remove_influence",
+      "count": 6,
+      "arguments": [{"name": "chamber", "domain": "chamber"}]
+    },
+    {
+      "controller": "actionSkipTriggerUnpreparedConspiracy",
+      "kind": "skip_trigger_unprepared_conspiracy",
+      "count": 1,
+      "arguments": []
+    },
+    {
+      "controller": "actionConstructBuildingFromBox",
+      "kind": "construct_building_from_box",
+      "count": 91,
+      "arguments": [{"name": "buildingId", "domain": "building"}]
+    },
+    {
+      "controller": "actionDestroyConstructedWonder",
+      "kind": "destroy_constructed_wonder",
+      "count": 16,
+      "arguments": [{"name": "wonderId", "domain": "wonder"}]
+    },
+    {
+      "controller": "actionDiscardAvailableCard",
+      "kind": "discard_available_card",
+      "count": 91,
+      "arguments": [{"name": "buildingId", "domain": "building"}]
+    },
+    {
+      "controller": "actionSkipDiscardAvailableCard",
+      "kind": "skip_discard_available_card",
+      "count": 1,
+      "arguments": []
+    },
+    {
+      "controller": "actionLockProgressToken",
+      "kind": "lock_progress_token",
+      "count": 15,
+      "arguments": [{"name": "progressTokenId", "domain": "progress_token"}]
+    },
+    {
+      "controller": "actionMoveDecree",
+      "kind": "move_decree",
+      "count": 30,
+      "arguments": [
+        {"name": "chamberFrom", "domain": "chamber"},
+        {"name": "chamberTo", "domain": "chamber"}
+      ],
+      "constraints": [
+        {
+          "type": "not_equal",
+          "arguments": ["chamberFrom", "chamberTo"]
+        }
+      ]
+    },
+    {
+      "controller": "actionSwapBuilding",
+      "kind": "swap_building",
+      "count": 314,
+      "arguments": [
+        {"name": "opponentBuildingId", "domain": "blue_green_building"},
+        {"name": "meBuildingId", "domain": "blue_green_building"}
+      ],
+      "constraints": [
+        {
+          "type": "not_equal",
+          "arguments": ["opponentBuildingId", "meBuildingId"]
+        },
+        {
+          "type": "same_material_field",
+          "arguments": ["opponentBuildingId", "meBuildingId"],
+          "category": "buildings",
+          "field": "type"
+        }
+      ]
+    },
+    {
+      "controller": "actionTakeBuilding",
+      "kind": "take_building",
+      "count": 91,
+      "arguments": [{"name": "buildingId", "domain": "building"}]
+    },
+    {
+      "controller": "actionTakeUnconstructedWonder",
+      "kind": "take_unconstructed_wonder",
+      "count": 16,
+      "arguments": [{"name": "wonderId", "domain": "wonder"}]
+    }
+  ]
+}

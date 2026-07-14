@@ -1,0 +1,50 @@
+{
+  "action_count": 4506,
+  "action_family_count": 41,
+  "action_sha256": "2694baad8e30578ec9bdeb834893d0ea9782eeb771f4f32a2e4ca25bc6e75398",
+  "category_counts": {
+    "buildings": 91,
+    "conspiracies": 16,
+    "decrees": 16,
+    "divinities": 16,
+    "mythology_tokens": 10,
+    "offering_tokens": 3,
+    "progress_tokens": 15,
+    "wonders": 16
+  },
+  "category_sha256": {
+    "buildings": "5ceb5364fa0ab5e6bfa4213c9011d2a080432b86807a88094138239fde0d376e",
+    "conspiracies": "6a8d4bc10f0b79f19850521d4217840d322e2c2a57930a6aa1bafe2da5500043",
+    "decrees": "cd3382da54dded09b896ebb9f827b90749534288273cb194bd1ac5f6ce2f2c14",
+    "divinities": "19126f2601afad6b595ddea8b8d047e5fff92908315d18873881b5886c39f0fb",
+    "mythology_tokens": "b619acac69c581509be1fa4554ef8265d387408a3938f2df45fdf9a78fe0f215",
+    "offering_tokens": "a07f297e0704e31e22ffd711c4a8790f91815318196495ebb3d015d39211379f",
+    "progress_tokens": "9d36554577a1508078548ea8ba006fc5d5ff57f3417611e11fed427a0ea5fc57",
+    "wonders": "1802eef8041bf42a9c01ce1fde78c116e31ff67b4034c84d91ed2186fb441ca5"
+  },
+  "input_files": {
+    "local/php/BgaFramework.php": "c8e7de1de663ebbc63524bc1e0450b36c85cef7ce560053fa202259284d41305",
+    "local/php/BgaRuntime.php": "7620e3a9f0ff935b583b600d3e929077da680d8b777b207f3b9405c43ac0d7e7",
+    "material.inc.php": "45aec6de201a9e3b83265523c365a2efb7908996339acced87f251954a8d20ae",
+    "modules/php/Building.php": "fc1d4021d3a7d0f62b4b095b17a47aea0b75bea0fa14ef5b1e763247412ea716",
+    "modules/php/Collection.php": "ec4e07d9015f8618790bcaba5fbdcba03fde7b30fa1736cd467af65438955dfd",
+    "modules/php/Conspiracy.php": "c752fdc2b7a64f369a7b4a68adfc6a27d2034e4153c244e7f4a68076de93ea91",
+    "modules/php/Decree.php": "a40b44498d34387c26c492ba80057085d83c60516573cef8755469d49de2f3ae",
+    "modules/php/Divinity.php": "2618c873609f66d85f2e4888c20193d7aa2c543d5e54d3985fbfab52d314bb74",
+    "modules/php/Item.php": "dc04148f1041998757ac506fc845a8b562e182cfdf71ca11caa9d4bb17df3c0d",
+    "modules/php/Material.php": "9a1feb4f0ecae6ebb65f9af10895033b019b2e5463aa1e1c35c62d00f0dc9fa4",
+    "modules/php/MythologyToken.php": "8640297d8f8534aad90485843da1d7f725e4ff47d3dac56b03b8a6760c2f1c36",
+    "modules/php/OfferingToken.php": "f96a689027026bbce0fb08a95ec4792891a1bb87649d8b0e33fe9442cb4610aa",
+    "modules/php/ProgressToken.php": "5e748ab178734b55a7c9c67580e13dd27b13a86699fc29f6384d6fc3e4387619",
+    "modules/php/Wonder.php": "61c961605a7c0b33e9ef66f5ef7dc4a6380ce4a0f1b8283ebde4aae5a14fbccb",
+    "sevenwondersduel.action.php": "7afaaed14eb220e4965c69a8deb6183cdf6b04b1c0d2471f63d285c7fac4a70f",
+    "sevenwondersduel.game.php": "1efcf824128059f39788d0943ca115f59e4633fbd12b8479cc0e077024492393",
+    "tools/ai/action_schema.json": "fe9c4829d3a84edde474561765da7f04f999450bc962fb1c89f5ad1eb3a65f05",
+    "tools/ai/export_material.php": "0c05c47d36370414f999b8056b5481c7c5947604314a355c898f15af621598d8",
+    "tools/ai/generate.py": "c0ede0fff9ae438ec208e9ae7c36095e9297d3b6f061cb6a057f99202ef6a0a7"
+  },
+  "input_sha256": "ab401057c7060144acf60859487c831a4e79541bf1df2824202a5940a55984a0",
+  "material_count": 183,
+  "material_sha256": "dd15a1e9076ee6dac3e33b43138774c3d7d8117fa551ce3be8a7f1fe61496a1d",
+  "schema_version": 1
+}

@@ -20,3 +20,15 @@ PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python \
 `FETCHCONTENT_SOURCE_DIR_OPEN_SPIEL_PYBIND11_JSON`、
 `FETCHCONTENT_SOURCE_DIR_OPEN_SPIEL_PYBIND11_ABSEIL` 和
 `FETCHCONTENT_SOURCE_DIR_OPEN_SPIEL_DDS`，分别指向已解压的固定源码目录。
+
+## 静态材料与动作表
+
+修改 PHP material、controller 或 `tools/ai/action_schema.json` 后重新生成：
+
+```bash
+python3 tools/ai/generate.py
+python3 tools/ai/generate.py --check
+python3 -m unittest tools/ai/tests/test_generation.py
+cmake --build /tmp/seven-wonders-duel-clang --target seven_wonders_duel_generated_test
+ctest --test-dir /tmp/seven-wonders-duel-clang -R seven_wonders_duel_generated_test --output-on-failure
+```

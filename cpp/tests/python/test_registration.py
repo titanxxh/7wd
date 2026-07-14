@@ -32,6 +32,7 @@ class RegistrationTest(unittest.TestCase):
         self.assertTrue(game_type.provides_observation_string)
         self.assertTrue(game_type.provides_observation_tensor)
         self.assertEqual(game.num_players(), 2)
+        self.assertEqual(game.num_distinct_actions(), 4506)
 
 
 if __name__ == "__main__":
