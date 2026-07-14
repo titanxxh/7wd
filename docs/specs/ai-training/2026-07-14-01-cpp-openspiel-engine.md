@@ -33,7 +33,7 @@ OpenSpiel 的核心游戏接口由 C++ 实现并暴露给 Python；其显式 cha
 
 - 语言标准：C++20。
 - 构建系统：CMake 3.25 或更高版本。
-- 编译器基线：Clang 17；GCC 12 作为兼容检查。
+- 唯一支持与验收的编译器：Clang 17。
 - OpenSpiel 固定到提交 `6a1458e8a7d52b1f38265fc7ed85cfb1a3dbc85f`。
 - Python 基线：Python 3.11。
 - 神经网络框架不进入本阶段；第四阶段只使用 PyTorch。
