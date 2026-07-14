@@ -1,0 +1,254 @@
+:root {
+  --local-slate: #151b1c;
+  --local-slate-raised: #202728;
+  --local-brass: #c29a55;
+  --local-brass-light: #e6c989;
+  --local-ink: #efe8d8;
+  --local-muted: #a8afa9;
+  --local-danger: #e38b78;
+}
+
+html {
+  background: #f4f4f4 url("./back-main.webp") repeat;
+}
+
+body#ebd-body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--local-ink);
+  background: transparent;
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.local-runtime-bar {
+  position: sticky;
+  z-index: 1000;
+  top: 0;
+  display: grid;
+  grid-template-columns: auto minmax(12rem, 1fr) auto auto;
+  align-items: center;
+  gap: 0.85rem;
+  min-height: 3.4rem;
+  padding: 0.45rem clamp(0.75rem, 2vw, 1.5rem);
+  border-bottom: 1px solid rgb(194 154 85 / 0.65);
+  background: rgb(21 27 28 / 0.96);
+  box-shadow: 0 0.4rem 1.6rem rgb(0 0 0 / 0.28);
+}
+
+.local-runtime-mark {
+  display: grid;
+  width: 2.35rem;
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid var(--local-brass);
+  color: var(--local-brass-light);
+  font: 700 0.74rem/1 ui-monospace, "Cascadia Mono", monospace;
+  letter-spacing: 0.12em;
+  transform: rotate(45deg);
+}
+
+.local-runtime-mark::first-line {
+  transform: rotate(-45deg);
+}
+
+.local-runtime-title {
+  display: grid;
+  line-height: 1.05;
+}
+
+.local-runtime-title span,
+.local-runtime-readout dt,
+.local-player-board span {
+  color: var(--local-muted);
+  font: 600 0.65rem/1.2 ui-monospace, "Cascadia Mono", monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.local-runtime-title strong {
+  margin-top: 0.2rem;
+  color: var(--local-ink);
+  font-size: 1rem;
+  letter-spacing: 0.025em;
+}
+
+.local-runtime-readout {
+  display: flex;
+  gap: 1.2rem;
+  margin: 0;
+}
+
+.local-runtime-readout div {
+  min-width: 5.5rem;
+}
+
+.local-runtime-readout dd {
+  margin: 0.15rem 0 0;
+  color: var(--local-brass-light);
+  font: 650 0.8rem/1.2 ui-monospace, "Cascadia Mono", monospace;
+}
+
+.local-runtime-bar button,
+#generalactions button,
+#generalactions .bgabutton {
+  min-height: 2.25rem;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--local-brass);
+  border-radius: 0.15rem;
+  color: var(--local-ink);
+  background: var(--local-slate-raised);
+  font: 700 0.72rem/1 ui-monospace, "Cascadia Mono", monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.local-runtime-bar button:hover,
+#generalactions button:hover,
+#generalactions .bgabutton:hover {
+  color: var(--local-slate);
+  background: var(--local-brass-light);
+}
+
+.local-runtime-bar button:focus-visible,
+#generalactions button:focus-visible,
+#generalactions .bgabutton:focus-visible {
+  outline: 3px solid var(--local-brass-light);
+  outline-offset: 3px;
+}
+
+.local-page-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 2.6rem;
+  padding: 0.55rem clamp(0.75rem, 2vw, 1.5rem);
+  border-bottom: 1px solid rgb(255 255 255 / 0.08);
+  background: var(--local-slate-raised);
+}
+
+.local-page-title > div:first-child {
+  display: grid;
+  gap: 0.15rem;
+}
+
+#gameaction_status {
+  color: var(--local-muted);
+  font-size: 0.8rem;
+}
+
+#generalactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.local-table-frame {
+  min-width: 0;
+}
+
+.local-player-boards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  border-bottom: 1px solid rgb(194 154 85 / 0.4);
+  background: rgb(194 154 85 / 0.25);
+}
+
+.local-player-board {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.45rem clamp(0.75rem, 2vw, 1.5rem);
+  background: #1a2122;
+}
+
+.local-player-board img {
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid rgb(194 154 85 / 0.6);
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.local-player-board div {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.local-player-board strong {
+  color: var(--local-ink);
+  font-size: 0.88rem;
+}
+
+.local-score {
+  display: grid;
+  min-width: 2rem;
+  min-height: 2rem;
+  place-items: center;
+  border: 1px solid var(--local-brass);
+  color: var(--local-brass-light) !important;
+  font-size: 1rem !important;
+}
+
+#game_play_area {
+  position: relative;
+  min-height: 50vh;
+  padding-top: 1px;
+  color: initial;
+}
+
+.local-loading {
+  margin: 4rem auto;
+  color: var(--local-brass-light);
+  text-align: center;
+  font-style: italic;
+}
+
+.local-runtime-error {
+  position: fixed;
+  z-index: 2000;
+  right: 1rem;
+  bottom: 1rem;
+  max-width: min(44rem, calc(100vw - 2rem));
+  max-height: 45vh;
+  overflow: auto;
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--local-danger);
+  color: #fff3ee;
+  background: #351d1a;
+  box-shadow: 0 0.8rem 2rem rgb(0 0 0 / 0.45);
+  white-space: pre-wrap;
+}
+
+@media (max-width: 720px) {
+  .local-runtime-bar {
+    grid-template-columns: auto 1fr auto;
+  }
+
+  .local-runtime-readout {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: space-between;
+    padding-bottom: 0.3rem;
+  }
+
+  .local-page-title,
+  .local-player-boards {
+    align-items: stretch;
+    flex-direction: column;
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

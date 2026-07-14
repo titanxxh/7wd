@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seven Wonders Duel · Local Table</title>
+  <link rel="icon" href="/img/game_icon.png">
+  <link rel="stylesheet" href="/sevenwondersduel.css">
+  <link rel="stylesheet" href="/local/local-ui.css">
+</head>
+<body id="ebd-body">
+  <header class="local-runtime-bar" aria-label="Local runtime status">
+    <div class="local-runtime-mark" aria-hidden="true">VII</div>
+    <div class="local-runtime-title">
+      <span>Maintainer table</span>
+      <strong>Seven Wonders Duel</strong>
+    </div>
+    <dl class="local-runtime-readout">
+      <div><dt>Viewer</dt><dd id="local-active-player">Starting…</dd></div>
+      <div><dt>State</dt><dd id="local-game-state">Bootstrap</dd></div>
+    </dl>
+    <button id="local-new-game" type="button">New game</button>
+  </header>
+
+  <section id="page-title" class="local-page-title" aria-live="polite">
+    <div>
+      <strong id="pagemaintitletext">Preparing the local table</strong>
+      <span id="gameaction_status"></span>
+    </div>
+    <div id="generalactions" aria-label="Available actions"></div>
+  </section>
+
+  <div class="local-table-frame">
+    <aside id="player_boards" class="local-player-boards" aria-label="Players">
+      <section id="overall_player_board_1" class="local-player-board">
+        <img id="avatar_1" src="/img/game_icon.png" alt="Player 1 avatar">
+        <div><strong id="player_name_1">Player 1</strong><span>South seat</span></div>
+        <span id="player_score_1" class="local-score">0</span>
+      </section>
+      <section id="overall_player_board_2" class="local-player-board">
+        <img id="avatar_2" src="/img/game_icon.png" alt="Player 2 avatar">
+        <div><strong id="player_name_2">Player 2</strong><span>North seat</span></div>
+        <span id="player_score_2" class="local-score">0</span>
+      </section>
+    </aside>
+    <main id="game_play_area" aria-label="Seven Wonders Duel game table">
+      <p class="local-loading">Laying out the wonders…</p>
+    </main>
+  </div>
+
+  <pre id="local-runtime-error" class="local-runtime-error" role="alert" hidden></pre>
+  <script src="/local/bga-shim.js"></script>
+  <script type="module" src="/local/boot.js"></script>
+</body>
+</html>
