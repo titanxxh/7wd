@@ -1,3 +1,4 @@
+import json
 import unittest
 
 import pyspiel
@@ -33,6 +34,39 @@ class RegistrationTest(unittest.TestCase):
         self.assertTrue(game_type.provides_observation_tensor)
         self.assertEqual(game.num_players(), 2)
         self.assertEqual(game.num_distinct_actions(), 4506)
+
+    def test_terminal_state_round_trip_and_projections(self):
+        game = pyspiel.load_game("seven_wonders_duel")
+        state = game.new_initial_state()
+
+        self.assertTrue(state.is_terminal())
+        self.assertEqual(state.current_player(), pyspiel.PlayerId.TERMINAL)
+        self.assertEqual(state.legal_actions(), [])
+        self.assertEqual(state.returns(), [0.0, 0.0])
+        self.assertEqual(game.max_game_length(), 512)
+        self.assertEqual(game.max_chance_nodes_in_history(), 512)
+        self.assertEqual(game.max_history_length(), 1024)
+        self.assertEqual(game.max_chance_outcomes(), 0)
+
+        serialized = state.serialize()
+        restored = game.deserialize_state(serialized)
+        self.assertEqual(restored.serialize(), serialized)
+        state_schema = json.loads(serialized)["state_schema_hash"]
+        for player in range(2):
+            observation = json.loads(restored.observation_string(player))
+            information = json.loads(
+                restored.information_state_string(player)
+            )
+            self.assertEqual(observation["schema_hash"], state_schema)
+            self.assertEqual(information["schema_hash"], state_schema)
+            self.assertEqual(
+                restored.observation_tensor(player),
+                state.observation_tensor(player),
+            )
+            self.assertEqual(
+                restored.information_state_tensor(player),
+                state.information_state_tensor(player),
+            )
 
 
 if __name__ == "__main__":

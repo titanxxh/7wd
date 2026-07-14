@@ -143,6 +143,8 @@ function(seven_wonders_duel_add_openspiel)
       "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
       "-DTEST_BINARY_DIR=${CMAKE_BINARY_DIR}/build-type-persistence-test"
       "-DOPEN_SPIEL_SOURCE_DIR=${open_spiel_SOURCE_DIR}"
+      "-DC_COMPILER=${CMAKE_C_COMPILER}"
+      "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
       "-DABSEIL_SOURCE_DIR=${open_spiel_abseil_SOURCE_DIR}"
       "-DJSON_SOURCE_DIR=${open_spiel_json_SOURCE_DIR}"
       "-DPYBIND11_SOURCE_DIR=${open_spiel_pybind11_SOURCE_DIR}"

@@ -8,7 +8,8 @@ SHA-256。
 Clang 17 Release 构建与注册测试：
 
 ```bash
-BUILD_TYPE=Release CC=clang CXX=clang++ cmake -S . -B /tmp/seven-wonders-duel-clang
+BUILD_TYPE=Release CC=clang-17 CXX=clang++-17 \
+  cmake -S . -B /tmp/seven-wonders-duel-clang
 cmake --build /tmp/seven-wonders-duel-clang --target pyspiel --parallel
 PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python \
   python3 -m unittest cpp/tests/python/test_registration.py
