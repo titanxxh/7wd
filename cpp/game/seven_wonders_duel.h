@@ -28,7 +28,7 @@ inline constexpr std::size_t kMaxVisibleEvents =
     kMaxGameLength + kMaxChanceNodesInHistory + generated::kMaterialCount;
 inline constexpr int kStateFormatVersion = 7;
 inline constexpr std::string_view kStateSchemaSha256 =
-    "c77108a0e93f15542278de8531a372f6a371a180118ca9cd460a9431782c3487";
+    "3beecff4f0c2f2c3e26a18c7d64b21b1f9be51da45e82b9ce074fc91f8ced235";
 inline constexpr std::string_view kObservationSchemaSha256 =
     kStateSchemaSha256;
 
@@ -221,6 +221,8 @@ enum class NodeKind : std::uint8_t {
   kChooseDivinityDeck,
   kChooseDivinityFromDeck,
   kChooseEnkiProgressToken,
+  kPlaceSnakeToken,
+  kTakeBuilding,
   kCount,
 };
 

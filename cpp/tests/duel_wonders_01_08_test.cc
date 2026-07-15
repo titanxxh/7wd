@@ -675,7 +675,7 @@ void GreatLibraryUsesTwoChanceScopesAndAPrivateExactChoice() {
   Check(EventCount(*state, 1, duel::VisibleEventKind::kMaterialDiscovered,
                    Material(duel::MaterialKind::kProgress, 1)) == 1);
   Check(rules::CivilianScore(testing::DuelFixtureBuilder::Data(*state), 0) ==
-        8);
+        10);
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
         duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
   Check(ScoreWithWonder(game, 6) == 4);

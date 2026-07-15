@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -430,6 +431,12 @@ bool IsConstructedBy(const DuelStateData& data, MaterialIndex material,
          HasFlag(placement, MaterialFlag::kConstructed);
 }
 
+bool IsOwnedBy(const DuelStateData& data, MaterialIndex material,
+               Player player) {
+  const MaterialPlacement& placement = data.materials[material];
+  return placement.zone == Zone::kPlayerArea && placement.owner == player;
+}
+
 void AppendPublicAction(DuelStateData& data, Player actor, Action action) {
   for (Player player = 0; player < 2; ++player) {
     data.visible_history[player].push_back(
@@ -782,14 +789,43 @@ void ContinuePending(DuelStateData& data) {
   data.terminal = {TerminalReason::kNone, kInvalidPlayer};
 }
 
-int SameScientificSymbolCount(const DuelStateData& data, Player player,
-                              std::int16_t symbol) {
+int ScientificSymbolCount(const DuelStateData& data, Player player,
+                          std::int16_t symbol) {
   int count = 0;
   for (std::int16_t id = 1;
        id <= static_cast<std::int16_t>(generated::kBuildings.size()); ++id) {
     if (generated::kBuildings[id - 1].item.scientific_symbol == symbol &&
         IsConstructedBy(data, Material(MaterialKind::kBuilding, id), player)) {
       ++count;
+    }
+  }
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kProgressTokens.size());
+       ++id) {
+    if (generated::kProgressTokens[id - 1].scientific_symbol == symbol &&
+        IsOwnedBy(data, Material(MaterialKind::kProgress, id), player)) {
+      ++count;
+    }
+  }
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kDivinities.size()); ++id) {
+    if (generated::kDivinities[id - 1].item.scientific_symbol == symbol &&
+        IsOwnedBy(data, Material(MaterialKind::kDivinity, id), player)) {
+      ++count;
+    }
+  }
+  if (IsOwnedBy(data, Material(MaterialKind::kDivinity, 3), player)) {
+    for (std::int16_t id = 1;
+         id <= static_cast<std::int16_t>(generated::kBuildings.size()); ++id) {
+      const MaterialPlacement& placement =
+          data.materials[Material(MaterialKind::kBuilding, id)];
+      if (generated::kBuildings[id - 1].item.scientific_symbol == symbol &&
+          placement.zone == Zone::kPlayerArea &&
+          placement.owner == 1 - player &&
+          HasFlag(placement, MaterialFlag::kConstructed) &&
+          HasFlag(placement, MaterialFlag::kSnakeMarked)) {
+        ++count;
+      }
     }
   }
   return count;
@@ -1021,7 +1057,8 @@ std::vector<MaterialIndex> OpponentBuildingCandidates(
     const DuelStateData& data, Player player,
     generated::BuildingType required_type) {
   SPIEL_CHECK_TRUE(required_type == generated::BuildingType::kBrown ||
-                   required_type == generated::BuildingType::kGrey);
+                   required_type == generated::BuildingType::kGrey ||
+                   required_type == generated::BuildingType::kGreen);
   std::vector<MaterialIndex> candidates;
   const MaterialFlags constructed =
       static_cast<MaterialFlags>(MaterialFlag::kFaceUp) |
@@ -1041,6 +1078,23 @@ std::vector<MaterialIndex> OpponentBuildingCandidates(
     SPIEL_CHECK_EQ(placement.flags, constructed);
     candidates.push_back(material);
   }
+  return candidates;
+}
+
+std::vector<MaterialIndex> NisabaBuildingCandidates(
+    const DuelStateData& data, Player player) {
+  return OpponentBuildingCandidates(data, player,
+                                    generated::BuildingType::kGreen);
+}
+
+std::vector<MaterialIndex> BaalBuildingCandidates(
+    const DuelStateData& data, Player player) {
+  std::vector<MaterialIndex> candidates = OpponentBuildingCandidates(
+      data, player, generated::BuildingType::kBrown);
+  const std::vector<MaterialIndex> grey = OpponentBuildingCandidates(
+      data, player, generated::BuildingType::kGrey);
+  candidates.insert(candidates.end(), grey.begin(), grey.end());
+  std::sort(candidates.begin(), candidates.end());
   return candidates;
 }
 
@@ -1323,6 +1377,16 @@ std::int64_t MaximumFutureCoinGain(const DuelStateData& data, Player player) {
           0, generated::kDivinities[id - 1].item.coins);
     }
   }
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kProgressTokens.size());
+       ++id) {
+    const MaterialPlacement& placement =
+        data.materials[Material(MaterialKind::kProgress, id)];
+    if (placement.zone != Zone::kPlayerArea) {
+      future_gain += std::max<std::int64_t>(
+          0, generated::kProgressTokens[id - 1].coins);
+    }
+  }
   return future_gain;
 }
 
@@ -1334,14 +1398,36 @@ bool ResolveConstructedBuilding(DuelStateData& data, Player actor,
   const generated::BuildingData& building = generated::kBuildings[ref->id - 1];
   const bool science_pair =
       building.item.scientific_symbol > 0 &&
-      SameScientificSymbolCount(data, actor,
-                                building.item.scientific_symbol) > 0;
+      ScientificSymbolCount(data, actor, building.item.scientific_symbol) > 0;
   data.materials[building_material] = {
       Zone::kPlayerArea, ref->id, static_cast<std::int8_t>(actor),
       kKnownToBoth,
       static_cast<MaterialFlags>(MaterialFlag::kFaceUp) |
           static_cast<MaterialFlags>(MaterialFlag::kConstructed)};
   ApplyBuildingScalars(data, actor, building);
+  if (ApplyImmediateTerminal(data)) return true;
+  if (science_pair && HasBoardProgressToken(data)) {
+    data.current = {NodeKind::kChooseProgressToken, actor};
+    data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    return true;
+  }
+  return false;
+}
+
+bool AcquireProgressToken(DuelStateData& data, Player actor,
+                          MaterialIndex token) {
+  const auto ref = ToMaterialRef(token);
+  SPIEL_CHECK_TRUE(ref.has_value());
+  SPIEL_CHECK_TRUE(ref->kind == MaterialKind::kProgress);
+  const generated::ItemData& item = generated::kProgressTokens[ref->id - 1];
+  const bool science_pair =
+      item.scientific_symbol > 0 &&
+      ScientificSymbolCount(data, actor, item.scientific_symbol) > 0;
+  data.materials[token] = {
+      Zone::kPlayerArea, ref->id, static_cast<std::int8_t>(actor),
+      kKnownToBoth, static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+  ApplyItemScalars(data, actor, item);
+  AppendDiscovery(data, actor, token);
   if (ApplyImmediateTerminal(data)) return true;
   if (science_pair && HasBoardProgressToken(data)) {
     data.current = {NodeKind::kChooseProgressToken, actor};
@@ -1361,39 +1447,84 @@ std::vector<MaterialIndex> DivinityOfferings(
   return offerings;
 }
 
-void ResolvePaidDivinity(DuelStateData& data, Player actor,
-                         const generated::CanonicalAction& canonical) {
-  const MaterialIndex divinity =
-      Material(MaterialKind::kDivinity, canonical.arguments[0]);
+enum class ActivationMode { kPaid, kFree };
+
+void ResolveDivinity(DuelStateData& data, Player actor,
+                     MaterialIndex divinity,
+                     std::span<const MaterialIndex> offerings,
+                     ActivationMode mode,
+                     std::optional<ChanceScope>* runtime_shuffle) {
+  SPIEL_CHECK_TRUE(runtime_shuffle != nullptr);
   const auto divinity_ref = ToMaterialRef(divinity);
   SPIEL_CHECK_TRUE(divinity_ref.has_value());
-  const std::vector<MaterialIndex> offerings = DivinityOfferings(canonical);
-  const int cost =
-      rules::PantheonActivationCost(data, actor, divinity, offerings);
-  SpendCoins(data, actor, cost);
-  for (MaterialIndex offering : offerings) {
-    const auto offering_ref = ToMaterialRef(offering);
-    SPIEL_CHECK_TRUE(offering_ref.has_value());
-    data.materials[offering] = {
-        Zone::kDiscard, offering_ref->id, -1, kKnownToBoth,
-        static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+  SPIEL_CHECK_TRUE(divinity_ref->kind == MaterialKind::kDivinity);
+  const generated::ItemData& item =
+      generated::kDivinities[divinity_ref->id - 1].item;
+  const bool science_pair =
+      item.scientific_symbol > 0 &&
+      ScientificSymbolCount(data, actor, item.scientific_symbol) > 0;
+  if (mode == ActivationMode::kPaid) {
+    const int cost =
+        rules::PantheonActivationCost(data, actor, divinity, offerings);
+    SpendCoins(data, actor, cost);
+    for (MaterialIndex offering : offerings) {
+      const auto offering_ref = ToMaterialRef(offering);
+      SPIEL_CHECK_TRUE(offering_ref.has_value());
+      data.materials[offering] = {
+          Zone::kDiscard, offering_ref->id, -1, kKnownToBoth,
+          static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+    }
+    BeginPendingTurn(data, actor, false);
+  } else {
+    SPIEL_CHECK_TRUE(offerings.empty());
+    SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+    SPIEL_CHECK_EQ(data.pending_turn->actor, actor);
   }
   data.materials[divinity] = {
       Zone::kPlayerArea, divinity_ref->id, static_cast<std::int8_t>(actor),
       kKnownToBoth, static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
-  BeginPendingTurn(data, actor, false);
   if (divinity_ref->id == 4) data.players[actor].astarte_coins += 7;
-  ApplyItemScalars(data, actor,
-                   generated::kDivinities[divinity_ref->id - 1].item);
-  if (!ApplyImmediateTerminal(data)) FinishPendingTurn(data);
+  ApplyItemScalars(data, actor, item);
+  if (ApplyImmediateTerminal(data)) return;
+  if (science_pair && HasBoardProgressToken(data)) {
+    data.current = {NodeKind::kChooseProgressToken, actor};
+    data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    return;
+  }
+  if (divinity_ref->id == 3 && !NisabaBuildingCandidates(data, actor).empty()) {
+    data.current = {NodeKind::kPlaceSnakeToken, actor};
+    data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    return;
+  }
+  if (divinity_ref->id == 5 && !BaalBuildingCandidates(data, actor).empty()) {
+    data.current = {NodeKind::kTakeBuilding, actor};
+    data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    return;
+  }
+  if (divinity_ref->id == 8 && !DiscardedBuildingCandidates(data).empty()) {
+    data.current = {NodeKind::kChooseDiscardedBuilding, actor};
+    data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    return;
+  }
+  if (divinity_ref->id == 1 && !EnkiRewardCandidates(data).empty()) {
+    data.current = {NodeKind::kChooseEnkiProgressToken, actor};
+    data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    return;
+  }
+  ContinuePending(data);
 }
 
 bool ApplyMainAction(DuelStateData& data, Action action,
-                     const generated::CanonicalAction& canonical) {
+                     const generated::CanonicalAction& canonical,
+                     std::optional<ChanceScope>* runtime_shuffle) {
   const Player actor = data.current.actor;
   if (canonical.kind == generated::ActionKind::kActivateDivinity) {
     AppendPublicAction(data, actor, action);
-    ResolvePaidDivinity(data, actor, canonical);
+    const MaterialIndex divinity =
+        Material(MaterialKind::kDivinity, canonical.arguments[0]);
+    const std::vector<MaterialIndex> offerings = DivinityOfferings(canonical);
+    ResolveDivinity(data, actor, divinity, offerings, ActivationMode::kPaid,
+                    runtime_shuffle);
     return false;
   }
   const std::int16_t building_id = canonical.arguments[0];
@@ -1520,11 +1651,7 @@ void ApplyProgressChoice(DuelStateData& data, Action action,
   const std::int16_t token_id = canonical.arguments[0];
   const MaterialIndex token = Material(MaterialKind::kProgress, token_id);
   AppendPublicAction(data, actor, action);
-  data.materials[token] = {
-      Zone::kPlayerArea, token_id, static_cast<std::int8_t>(actor),
-      kKnownToBoth, static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
-  AppendDiscovery(data, actor, token);
-  FinishPendingTurn(data);
+  if (!AcquireProgressToken(data, actor, token)) FinishPendingTurn(data);
 }
 
 void ApplyDiscardedBuildingChoice(
@@ -1553,17 +1680,11 @@ void ApplyProgressFromBoxChoice(
         placement.known_to != KnownToPlayer(actor)) {
       continue;
     }
-    placement = material == selected
-                    ? MaterialPlacement{
-                          Zone::kPlayerArea,
-                          canonical.arguments[0],
-                          static_cast<std::int8_t>(actor),
-                          kKnownToBoth,
-                          static_cast<MaterialFlags>(MaterialFlag::kFaceUp)}
-                    : MaterialPlacement{Zone::kBox, 0, -1, kKnownToNone, 0};
+    if (material != selected) {
+      placement = {Zone::kBox, 0, -1, kKnownToNone, 0};
+    }
   }
-  AppendDiscovery(data, actor, selected);
-  FinishPendingTurn(data);
+  if (!AcquireProgressToken(data, actor, selected)) FinishPendingTurn(data);
 }
 
 void ApplyMythologyDivinityChoice(
@@ -1767,7 +1888,8 @@ void ReturnEnkiRewardsToBox(DuelStateData& data) {
 
 void ApplyDivinityFromDeckChoice(
     DuelStateData& data, Action action,
-    const generated::CanonicalAction& canonical) {
+    const generated::CanonicalAction& canonical,
+    std::optional<ChanceScope>* runtime_shuffle) {
   const Player actor = data.current.actor;
   const std::vector<MaterialIndex> candidates =
       DivineTheaterCandidates(data);
@@ -1789,28 +1911,13 @@ void ApplyDivinityFromDeckChoice(
   }
   PlaceOrder(data, returned, Zone::kDeck,
              static_cast<int>(type * 10 + returned.size()), kKnownToBoth);
-  data.materials[selected] = {
-      Zone::kPlayerArea, selected_ref->id,
-      static_cast<std::int8_t>(actor), kKnownToBoth,
-      static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
   if (selected_ref->id != 1 &&
       std::find(candidates.begin(), candidates.end(),
                 Material(MaterialKind::kDivinity, 1)) != candidates.end()) {
     ReturnEnkiRewardsToBox(data);
   }
-  ApplyItemScalars(data, actor,
-                   generated::kDivinities[selected_ref->id - 1].item);
-  if (ApplyImmediateTerminal(data)) return;
-  if (selected_ref->id == 1) {
-    if (EnkiRewardCandidates(data).empty()) {
-      ContinuePending(data);
-    } else {
-      data.current = {NodeKind::kChooseEnkiProgressToken, actor};
-      data.terminal = {TerminalReason::kNone, kInvalidPlayer};
-    }
-    return;
-  }
-  ContinuePending(data);
+  ResolveDivinity(data, actor, selected, {}, ActivationMode::kFree,
+                  runtime_shuffle);
 }
 
 void ApplyEnkiProgressChoice(
@@ -1821,18 +1928,47 @@ void ApplyEnkiProgressChoice(
       Material(MaterialKind::kProgress, canonical.arguments[0]);
   AppendPublicAction(data, actor, action);
   for (MaterialIndex material : EnkiRewardCandidates(data)) {
-    const auto ref = ToMaterialRef(material);
-    SPIEL_CHECK_TRUE(ref.has_value());
-    data.materials[material] =
-        material == selected
-            ? MaterialPlacement{
-                  Zone::kPlayerArea, ref->id,
-                  static_cast<std::int8_t>(actor), kKnownToBoth,
-                  static_cast<MaterialFlags>(MaterialFlag::kFaceUp)}
-            : MaterialPlacement{Zone::kBox, 0, -1, kKnownToNone, 0};
+    if (material != selected) {
+      data.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+    }
   }
-  AppendDiscovery(data, actor, selected);
-  if (!ApplyImmediateTerminal(data)) ContinuePending(data);
+  if (!AcquireProgressToken(data, actor, selected)) ContinuePending(data);
+}
+
+void ApplySnakeTokenChoice(
+    DuelStateData& data, Action action,
+    const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const MaterialIndex building =
+      Material(MaterialKind::kBuilding, canonical.arguments[0]);
+  const auto building_ref = ToMaterialRef(building);
+  SPIEL_CHECK_TRUE(building_ref.has_value());
+  const std::int16_t symbol =
+      generated::kBuildings[building_ref->id - 1].item.scientific_symbol;
+  const bool science_pair =
+      symbol > 0 && ScientificSymbolCount(data, actor, symbol) > 0;
+  AppendPublicAction(data, actor, action);
+  data.materials[building].flags |=
+      static_cast<MaterialFlags>(MaterialFlag::kSnakeMarked);
+  if (ApplyImmediateTerminal(data)) return;
+  if (science_pair && HasBoardProgressToken(data)) {
+    data.current = {NodeKind::kChooseProgressToken, actor};
+    data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    return;
+  }
+  ContinuePending(data);
+}
+
+void ApplyTakeBuildingChoice(
+    DuelStateData& data, Action action,
+    const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const MaterialIndex building =
+      Material(MaterialKind::kBuilding, canonical.arguments[0]);
+  MaterialPlacement& placement = data.materials[building];
+  AppendPublicAction(data, actor, action);
+  placement.owner = static_cast<std::int8_t>(actor);
+  ContinuePending(data);
 }
 
 void ApplyStartPlayerChoice(DuelStateData& data, Action action,
@@ -1873,6 +2009,8 @@ void ValidateNode(const NodeFrame& node) {
     case NodeKind::kChooseDivinityDeck:
     case NodeKind::kChooseDivinityFromDeck:
     case NodeKind::kChooseEnkiProgressToken:
+    case NodeKind::kPlaceSnakeToken:
+    case NodeKind::kTakeBuilding:
       SPIEL_CHECK_TRUE(IsPlayer(node.actor));
       break;
     case NodeKind::kCount:
@@ -2270,7 +2408,32 @@ void ValidateStateData(const DuelStateData& data) {
       SPIEL_CHECK_TRUE(data.pending_turn.has_value());
       SPIEL_CHECK_TRUE(data.pending.empty());
       SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
+      SPIEL_CHECK_TRUE(IsOwnedBy(
+          data, Material(MaterialKind::kDivinity, 1), data.current.actor));
       SPIEL_CHECK_TRUE(!EnkiRewardCandidates(data).empty());
+      break;
+    case NodeKind::kPlaceSnakeToken:
+      SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
+      SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
+      SPIEL_CHECK_TRUE(IsOwnedBy(
+          data, Material(MaterialKind::kDivinity, 3), data.current.actor));
+      SPIEL_CHECK_TRUE(std::none_of(
+          data.materials.begin(), data.materials.end(),
+          [](const MaterialPlacement& placement) {
+            return HasFlag(placement, MaterialFlag::kSnakeMarked);
+          }));
+      SPIEL_CHECK_TRUE(
+          !NisabaBuildingCandidates(data, data.current.actor).empty());
+      break;
+    case NodeKind::kTakeBuilding:
+      SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
+      SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
+      SPIEL_CHECK_TRUE(IsOwnedBy(
+          data, Material(MaterialKind::kDivinity, 5), data.current.actor));
+      SPIEL_CHECK_TRUE(
+          !BaalBuildingCandidates(data, data.current.actor).empty());
       break;
     case NodeKind::kPlayerTurn:
       SPIEL_CHECK_TRUE(!data.pending_turn.has_value());
@@ -2320,6 +2483,32 @@ void ValidateStateData(const DuelStateData& data) {
     SPIEL_CHECK_EQ(placement.known_to & ~kKnownToBoth, 0);
     SPIEL_CHECK_EQ(placement.flags & ~kAllMaterialFlags, 0);
   }
+  int snake_markers = 0;
+  for (MaterialIndex material = 0; material < generated::kMaterialCount;
+       ++material) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (!HasFlag(placement, MaterialFlag::kSnakeMarked)) continue;
+    ++snake_markers;
+    const auto ref = ToMaterialRef(material);
+    SPIEL_CHECK_TRUE(ref.has_value());
+    SPIEL_CHECK_TRUE(ref->kind == MaterialKind::kBuilding);
+    SPIEL_CHECK_TRUE(generated::kBuildings[ref->id - 1].type ==
+                     generated::BuildingType::kGreen);
+    SPIEL_CHECK_TRUE(placement.zone == Zone::kPlayerArea);
+    SPIEL_CHECK_EQ(placement.position, ref->id);
+    SPIEL_CHECK_TRUE(IsPlayer(placement.owner));
+    SPIEL_CHECK_EQ(placement.known_to, kKnownToBoth);
+    SPIEL_CHECK_EQ(
+        placement.flags,
+        static_cast<MaterialFlags>(MaterialFlag::kFaceUp) |
+            static_cast<MaterialFlags>(MaterialFlag::kConstructed) |
+            static_cast<MaterialFlags>(MaterialFlag::kSnakeMarked));
+    const MaterialPlacement& nisaba =
+        data.materials[Material(MaterialKind::kDivinity, 3)];
+    SPIEL_CHECK_TRUE(nisaba.zone == Zone::kPlayerArea);
+    SPIEL_CHECK_EQ(nisaba.owner, 1 - placement.owner);
+  }
+  SPIEL_CHECK_LE(snake_markers, 1);
   for (Player player = 0; player < 2; ++player) {
     SPIEL_CHECK_GE(data.players[player].coins, 0);
     SPIEL_CHECK_GE(data.players[player].astarte_coins, 0);
@@ -3588,6 +3777,29 @@ std::vector<Action> DuelState::LegalActions() const {
     std::sort(actions.begin(), actions.end());
     return actions;
   }
+  if (data_.current.kind == NodeKind::kPlaceSnakeToken) {
+    std::vector<Action> actions;
+    for (MaterialIndex material :
+         NisabaBuildingCandidates(data_, data_.current.actor)) {
+      const auto ref = ToMaterialRef(material);
+      SPIEL_CHECK_TRUE(ref.has_value());
+      actions.push_back(EncodePlayerAction(
+          generated::ActionKind::kPlaceSnakeToken, {ref->id}));
+    }
+    std::sort(actions.begin(), actions.end());
+    return actions;
+  }
+  if (data_.current.kind == NodeKind::kTakeBuilding) {
+    std::vector<Action> actions;
+    for (MaterialIndex material :
+         BaalBuildingCandidates(data_, data_.current.actor)) {
+      const auto ref = ToMaterialRef(material);
+      SPIEL_CHECK_TRUE(ref.has_value());
+      actions.push_back(EncodePlayerAction(generated::ActionKind::kTakeBuilding,
+                                           {ref->id}));
+    }
+    return actions;
+  }
   if (data_.current.kind == NodeKind::kSelectStartPlayer) {
     return {EncodePlayerAction(generated::ActionKind::kSelectStartPlayer, {0}),
             EncodePlayerAction(generated::ActionKind::kSelectStartPlayer,
@@ -3939,16 +4151,23 @@ void DuelState::DoApplyAction(Action action) {
       }
       break;
     case NodeKind::kChooseDivinityFromDeck:
-      ApplyDivinityFromDeckChoice(next, action, *canonical);
+      ApplyDivinityFromDeckChoice(next, action, *canonical, &runtime_shuffle);
       break;
     case NodeKind::kChooseEnkiProgressToken:
       ApplyEnkiProgressChoice(next, action, *canonical);
+      break;
+    case NodeKind::kPlaceSnakeToken:
+      ApplySnakeTokenChoice(next, action, *canonical);
+      break;
+    case NodeKind::kTakeBuilding:
+      ApplyTakeBuildingChoice(next, action, *canonical);
       break;
     case NodeKind::kSelectStartPlayer:
       ApplyStartPlayerChoice(next, action, *canonical);
       break;
     case NodeKind::kPlayerTurn:
-      if (ApplyMainAction(next, action, *canonical)) {
+      if (ApplyMainAction(next, action, *canonical, &runtime_shuffle)) {
+        SPIEL_CHECK_TRUE(!runtime_shuffle.has_value());
         runtime_shuffle = ChanceScope::kGreatLibraryBox;
       }
       break;

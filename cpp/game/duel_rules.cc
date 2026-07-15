@@ -420,6 +420,23 @@ int DistinctScientificSymbols(const DuelStateData& data, Player player) {
       symbols.insert(symbol);
     }
   }
+  if (IsOwnedBy(data, Material(MaterialKind::kDivinity, 3), player)) {
+    for (std::int16_t id = 1;
+         id <= static_cast<std::int16_t>(generated::kBuildings.size()); ++id) {
+      const MaterialPlacement& placement =
+          data.materials[Material(MaterialKind::kBuilding, id)];
+      const std::int16_t symbol =
+          generated::kBuildings[id - 1].item.scientific_symbol;
+      if (symbol > 0 && placement.zone == Zone::kPlayerArea &&
+          placement.owner == 1 - player &&
+          (placement.flags &
+           static_cast<MaterialFlags>(MaterialFlag::kConstructed)) != 0 &&
+          (placement.flags &
+           static_cast<MaterialFlags>(MaterialFlag::kSnakeMarked)) != 0) {
+        symbols.insert(symbol);
+      }
+    }
+  }
   return static_cast<int>(symbols.size());
 }
 
