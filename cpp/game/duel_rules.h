@@ -16,6 +16,8 @@ struct PaymentPlan {
 
 PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
                            MaterialIndex target);
+int PantheonActivationCost(const DuelStateData& data, Player player,
+                           int printed_cost, bool gate, int offering_discount);
 std::vector<MaterialIndex> AvailableDraftBuildings(const DuelStateData& data,
                                                    int age);
 bool HasDraftBuildings(const DuelStateData& data, int age);

@@ -523,6 +523,7 @@ void EndGame(DuelStateData& data, TerminalReason reason, Player winner) {
   data.current = {NodeKind::kTerminal, kTerminalPlayerId};
   data.pending.clear();
   data.pending_turn.reset();
+  data.pending_opponent_building_type = generated::BuildingType::kNone;
   data.terminal = {reason, winner};
 }
 
@@ -575,6 +576,9 @@ void ApplyCivilianTerminal(DuelStateData& data) {
 
 void FinishTurn(DuelStateData& data, Player actor, bool extra_turn) {
   SPIEL_CHECK_TRUE(!data.pending_turn.has_value());
+  SPIEL_CHECK_TRUE(data.pending.empty());
+  SPIEL_CHECK_TRUE(data.pending_opponent_building_type ==
+                   generated::BuildingType::kNone);
   RevealAvailableDraft(data);
   if (ApplyImmediateTerminal(data)) return;
   if (rules::HasDraftBuildings(data, data.tracks.age)) {
@@ -602,14 +606,43 @@ void FinishTurn(DuelStateData& data, Player actor, bool extra_turn) {
 
 void BeginPendingTurn(DuelStateData& data, Player actor, bool extra_turn) {
   SPIEL_CHECK_TRUE(!data.pending_turn.has_value());
+  SPIEL_CHECK_TRUE(data.pending.empty());
   data.pending_turn = PendingTurn{actor, extra_turn};
 }
 
 void FinishPendingTurn(DuelStateData& data) {
   SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+  SPIEL_CHECK_TRUE(data.pending.empty());
+  SPIEL_CHECK_TRUE(data.pending_opponent_building_type ==
+                   generated::BuildingType::kNone);
   const PendingTurn pending = *data.pending_turn;
   data.pending_turn.reset();
   FinishTurn(data, pending.actor, pending.extra_turn);
+}
+
+void ContinueWonderDraft(DuelStateData& data);
+
+void ContinuePending(DuelStateData& data) {
+  if (data.pending.empty()) {
+    FinishPendingTurn(data);
+    return;
+  }
+  const NodeFrame next = data.pending.back();
+  data.pending.pop_back();
+  if (next.kind == NodeKind::kSelectWonder && !data.pending_turn) {
+    ContinueWonderDraft(data);
+    return;
+  }
+  if (next.kind == NodeKind::kMoveInfluence) {
+    const auto& influence = data.senate_influence[next.actor];
+    if (std::all_of(influence.begin(), influence.end(),
+                    [](std::uint8_t count) { return count == 0; })) {
+      ContinuePending(data);
+      return;
+    }
+  }
+  data.current = next;
+  data.terminal = {TerminalReason::kNone, kInvalidPlayer};
 }
 
 int SameScientificSymbolCount(const DuelStateData& data, Player player,
@@ -632,23 +665,24 @@ void ApplyMilitary(DuelStateData& data, Player player, int amount) {
       -9, 9));
 }
 
+void ApplyItemScalars(DuelStateData& data, Player player,
+                      const generated::ItemData& item) {
+  data.players[player].coins = CoinBalance(
+      static_cast<std::int64_t>(data.players[player].coins) + item.coins);
+  ApplyMilitary(data, player, item.military);
+}
+
 void ApplyBuildingScalars(DuelStateData& data, Player player,
                           const generated::BuildingData& building) {
-  data.players[player].coins = CoinBalance(
-      static_cast<std::int64_t>(data.players[player].coins) +
-      building.item.coins);
-  ApplyMilitary(data, player, building.item.military);
+  ApplyItemScalars(data, player, building.item);
 }
 
 void ApplyWonderScalars(DuelStateData& data, Player player,
                         const generated::WonderData& wonder) {
-  data.players[player].coins = CoinBalance(
-      static_cast<std::int64_t>(data.players[player].coins) +
-      wonder.item.coins);
+  ApplyItemScalars(data, player, wonder.item);
   data.players[1 - player].coins = CoinBalance(std::max<std::int64_t>(
       0, static_cast<std::int64_t>(data.players[1 - player].coins) -
              wonder.opponent_coin_loss));
-  ApplyMilitary(data, player, wonder.item.military);
 }
 
 MaterialIndex SolePublicWonder(const DuelStateData& data) {
@@ -666,6 +700,77 @@ MaterialIndex SolePublicWonder(const DuelStateData& data) {
   return candidates.front();
 }
 
+bool BeginWonderSelectionEffect(DuelStateData& data, MaterialIndex material,
+                                Player actor) {
+  const auto ref = ToMaterialRef(material);
+  SPIEL_CHECK_TRUE(ref.has_value());
+  SPIEL_CHECK_TRUE(ref->kind == MaterialKind::kWonder);
+  if (ref->id == 13) {
+    const std::vector<MaterialIndex> deck =
+        OrderedPlacements(data, MaterialKind::kConspiracy, Zone::kDeck);
+    const std::vector<MaterialIndex> candidates =
+        Prefix(deck, std::min<std::size_t>(2, deck.size()));
+    if (candidates.empty()) return false;
+    PlaceOrder(data, candidates, Zone::kSelection,
+               static_cast<int>(1300 + candidates.size()),
+               KnownToPlayer(actor));
+    for (MaterialIndex candidate : candidates) {
+      AppendPrivateDiscovery(data, actor, candidate);
+    }
+    data.pending.push_back({NodeKind::kSelectWonder, actor});
+    data.current = {NodeKind::kChooseConspiracy, actor};
+    data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    return true;
+  }
+  if (ref->id == 14 && data.senate_reserve[actor] > 0) {
+    data.pending.push_back({NodeKind::kSelectWonder, actor});
+    data.current = {NodeKind::kPlaceInfluence, actor};
+    data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    return true;
+  }
+  return false;
+}
+
+void ContinueWonderDraft(DuelStateData& data) {
+  while (true) {
+    switch (SelectedWonderCount(data)) {
+      case 1:
+      case 2:
+        data.current = {NodeKind::kSelectWonder, 1};
+        return;
+      case 3: {
+        const MaterialIndex automatic = SolePublicWonder(data);
+        AssignWonder(data, automatic, 0, true);
+        if (BeginWonderSelectionEffect(data, automatic, 0)) return;
+        continue;
+      }
+      case 4:
+        RevealSecondWonderRound(data);
+        data.current = {NodeKind::kSelectWonder, 1};
+        return;
+      case 5:
+      case 6:
+        data.current = {NodeKind::kSelectWonder, 0};
+        return;
+      case 7: {
+        const MaterialIndex automatic = SolePublicWonder(data);
+        AssignWonder(data, automatic, 1, true);
+        if (BeginWonderSelectionEffect(data, automatic, 1)) return;
+        continue;
+      }
+      case 8:
+        data.tracks.age = 1;
+        data.tracks.age_start_player = 0;
+        RevealOddRows(data, 1);
+        RevealAvailableDraft(data);
+        data.current = {NodeKind::kPlayerTurn, 0};
+        return;
+      default:
+        SpielFatalError("Invalid wonder draft state");
+    }
+  }
+}
+
 void ApplyWonderSelection(DuelStateData& data, Action action,
                           const generated::CanonicalAction& canonical) {
   const Player actor = data.current.actor;
@@ -673,31 +778,8 @@ void ApplyWonderSelection(DuelStateData& data, Action action,
       Material(MaterialKind::kWonder, canonical.arguments[0]);
   AppendPublicAction(data, actor, action);
   AssignWonder(data, wonder, actor, false);
-  switch (SelectedWonderCount(data)) {
-    case 1:
-    case 2:
-      data.current = {NodeKind::kSelectWonder, 1};
-      return;
-    case 3:
-      AssignWonder(data, SolePublicWonder(data), 0, true);
-      RevealSecondWonderRound(data);
-      data.current = {NodeKind::kSelectWonder, 1};
-      return;
-    case 5:
-    case 6:
-      data.current = {NodeKind::kSelectWonder, 0};
-      return;
-    case 7:
-      AssignWonder(data, SolePublicWonder(data), 1, true);
-      data.tracks.age = 1;
-      data.tracks.age_start_player = 0;
-      RevealOddRows(data, 1);
-      RevealAvailableDraft(data);
-      data.current = {NodeKind::kPlayerTurn, 0};
-      return;
-    default:
-      SpielFatalError("Invalid wonder draft state");
-  }
+  if (BeginWonderSelectionEffect(data, wonder, actor)) return;
+  ContinueWonderDraft(data);
 }
 
 void RemoveUnconstructedWonders(DuelStateData& data) {
@@ -798,6 +880,204 @@ std::vector<MaterialIndex> GreatLibrarySelectionCandidates(
   return candidates;
 }
 
+std::vector<MaterialIndex> OpponentBuildingCandidates(
+    const DuelStateData& data, Player player,
+    generated::BuildingType required_type) {
+  SPIEL_CHECK_TRUE(required_type == generated::BuildingType::kBrown ||
+                   required_type == generated::BuildingType::kGrey);
+  std::vector<MaterialIndex> candidates;
+  const MaterialFlags constructed =
+      static_cast<MaterialFlags>(MaterialFlag::kFaceUp) |
+      static_cast<MaterialFlags>(MaterialFlag::kConstructed);
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kBuildings.size()); ++id) {
+    if (generated::kBuildings[id - 1].type != required_type) continue;
+    const MaterialIndex material = Material(MaterialKind::kBuilding, id);
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone != Zone::kPlayerArea ||
+        placement.owner != 1 - player ||
+        !HasFlag(placement, MaterialFlag::kConstructed)) {
+      continue;
+    }
+    SPIEL_CHECK_EQ(placement.position, id);
+    SPIEL_CHECK_EQ(placement.known_to, kKnownToBoth);
+    SPIEL_CHECK_EQ(placement.flags, constructed);
+    candidates.push_back(material);
+  }
+  return candidates;
+}
+
+std::vector<MaterialIndex> CuriaSelectionCandidates(
+    const DuelStateData& data, Player player) {
+  std::vector<MaterialIndex> candidates;
+  std::array<bool, 3> positions{};
+  for (MaterialIndex material : Materials(MaterialKind::kConspiracy)) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone != Zone::kSelection || placement.position <= 1300 ||
+        placement.position > 1302) {
+      continue;
+    }
+    SPIEL_CHECK_EQ(placement.owner, -1);
+    SPIEL_CHECK_EQ(placement.known_to, KnownToPlayer(player));
+    SPIEL_CHECK_EQ(placement.flags, 0);
+    const int position = placement.position - 1300;
+    SPIEL_CHECK_TRUE(!positions[position]);
+    positions[position] = true;
+    candidates.push_back(material);
+  }
+  SPIEL_CHECK_LE(candidates.size(), 2);
+  for (std::size_t position = 1; position <= candidates.size(); ++position) {
+    SPIEL_CHECK_TRUE(positions[position]);
+  }
+  return candidates;
+}
+
+std::vector<MaterialIndex> UnpreparedConspiracyCandidates(
+    const DuelStateData& data, Player player) {
+  std::vector<MaterialIndex> candidates;
+  for (MaterialIndex material : Materials(MaterialKind::kConspiracy)) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone != Zone::kPlayerArea || placement.owner != player ||
+        HasFlag(placement, MaterialFlag::kPrepared) ||
+        HasFlag(placement, MaterialFlag::kTriggered)) {
+      continue;
+    }
+    SPIEL_CHECK_EQ(placement.known_to, KnownToPlayer(player));
+    SPIEL_CHECK_EQ(placement.flags, 0);
+    candidates.push_back(material);
+  }
+  return candidates;
+}
+
+std::vector<MaterialIndex> DivinityDeckCandidates(const DuelStateData& data,
+                                                  int type) {
+  SPIEL_CHECK_GE(type, 1);
+  SPIEL_CHECK_LE(type, 5);
+  std::vector<MaterialIndex> candidates;
+  std::array<bool, 4> positions{};
+  for (MaterialIndex material : Materials(MaterialKind::kDivinity)) {
+    const auto ref = ToMaterialRef(material);
+    SPIEL_CHECK_TRUE(ref.has_value());
+    if (generated::kDivinities[ref->id - 1].type != type) continue;
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone != Zone::kDeck) continue;
+    SPIEL_CHECK_GT(placement.position, type * 10);
+    SPIEL_CHECK_LE(placement.position, type * 10 + 3);
+    SPIEL_CHECK_EQ(placement.owner, -1);
+    SPIEL_CHECK_TRUE(placement.known_to == kKnownToNone ||
+                     placement.known_to == kKnownToBoth);
+    SPIEL_CHECK_EQ(placement.flags, 0);
+    const int position = placement.position - type * 10;
+    SPIEL_CHECK_TRUE(!positions[position]);
+    positions[position] = true;
+    candidates.push_back(material);
+  }
+  std::sort(candidates.begin(), candidates.end(), [&](MaterialIndex left,
+                                                       MaterialIndex right) {
+    return std::tie(data.materials[left].position, left) >
+           std::tie(data.materials[right].position, right);
+  });
+  SPIEL_CHECK_LE(candidates.size(), 3);
+  for (std::size_t position = 1; position <= candidates.size(); ++position) {
+    SPIEL_CHECK_TRUE(positions[position]);
+  }
+  return candidates;
+}
+
+std::vector<MaterialIndex> DivineTheaterCandidates(
+    const DuelStateData& data) {
+  std::vector<MaterialIndex> candidates;
+  std::array<bool, 4> positions{};
+  int type = 0;
+  for (MaterialIndex material : Materials(MaterialKind::kDivinity)) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone != Zone::kSelection || placement.position <= 1600 ||
+        placement.position > 1603) {
+      continue;
+    }
+    const auto ref = ToMaterialRef(material);
+    SPIEL_CHECK_TRUE(ref.has_value());
+    const int candidate_type = generated::kDivinities[ref->id - 1].type;
+    SPIEL_CHECK_GE(candidate_type, 1);
+    SPIEL_CHECK_LE(candidate_type, 5);
+    if (type == 0) type = candidate_type;
+    SPIEL_CHECK_EQ(candidate_type, type);
+    SPIEL_CHECK_EQ(placement.owner, -1);
+    SPIEL_CHECK_EQ(placement.known_to, kKnownToBoth);
+    SPIEL_CHECK_EQ(
+        placement.flags,
+        static_cast<MaterialFlags>(MaterialFlag::kFaceUp));
+    const int position = placement.position - 1600;
+    SPIEL_CHECK_TRUE(!positions[position]);
+    positions[position] = true;
+    candidates.push_back(material);
+  }
+  SPIEL_CHECK_LE(candidates.size(), 3);
+  for (std::size_t position = 1; position <= candidates.size(); ++position) {
+    SPIEL_CHECK_TRUE(positions[position]);
+  }
+  std::sort(candidates.begin(), candidates.end(), [&](MaterialIndex left,
+                                                       MaterialIndex right) {
+    return std::tie(data.materials[left].position, left) >
+           std::tie(data.materials[right].position, right);
+  });
+  return candidates;
+}
+
+std::vector<MaterialIndex> EnkiRewardCandidates(const DuelStateData& data) {
+  std::vector<MaterialIndex> candidates;
+  std::array<bool, 3> positions{};
+  for (MaterialIndex material : Materials(MaterialKind::kProgress)) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone != Zone::kSelection || placement.position <= 2800 ||
+        placement.position > 2802) {
+      continue;
+    }
+    SPIEL_CHECK_EQ(placement.owner, -1);
+    SPIEL_CHECK_EQ(placement.known_to, kKnownToBoth);
+    SPIEL_CHECK_EQ(
+        placement.flags,
+        static_cast<MaterialFlags>(MaterialFlag::kFaceUp));
+    const int position = placement.position - 2800;
+    SPIEL_CHECK_TRUE(!positions[position]);
+    positions[position] = true;
+    candidates.push_back(material);
+  }
+  SPIEL_CHECK_LE(candidates.size(), 2);
+  for (std::size_t position = 1; position <= candidates.size(); ++position) {
+    SPIEL_CHECK_TRUE(positions[position]);
+  }
+  return candidates;
+}
+
+bool HasOwnedInfluence(const DuelStateData& data, Player player) {
+  const auto& influence = data.senate_influence[player];
+  return std::any_of(influence.begin(), influence.end(),
+                     [](std::uint8_t count) { return count > 0; });
+}
+
+void RevealControlledDecree(DuelStateData& data, Player actor, int chamber) {
+  SPIEL_CHECK_GE(chamber, 1);
+  SPIEL_CHECK_LE(chamber, 6);
+  const std::size_t index = static_cast<std::size_t>(chamber - 1);
+  if (data.senate_influence[0][index] == data.senate_influence[1][index]) {
+    return;
+  }
+  for (MaterialIndex material : Materials(MaterialKind::kDecree)) {
+    MaterialPlacement& placement = data.materials[material];
+    if (placement.zone != Zone::kBoard ||
+        placement.position != chamber * 10 + 1 ||
+        placement.known_to == kKnownToBoth) {
+      continue;
+    }
+    SPIEL_CHECK_EQ(placement.owner, -1);
+    SPIEL_CHECK_EQ(placement.flags, 0);
+    placement.known_to = kKnownToBoth;
+    placement.flags = static_cast<MaterialFlags>(MaterialFlag::kFaceUp);
+    AppendDiscovery(data, actor, material);
+  }
+}
+
 std::int64_t MaximumFutureCoinGain(const DuelStateData& data, Player player) {
   if (data.current.kind == NodeKind::kTerminal)
     return 0;
@@ -840,6 +1120,15 @@ std::int64_t MaximumFutureCoinGain(const DuelStateData& data, Player player) {
     if (!HasFlag(placement, MaterialFlag::kConstructed)) {
       future_gain +=
           std::max<std::int64_t>(0, generated::kWonders[id - 1].item.coins);
+    }
+  }
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kDivinities.size()); ++id) {
+    const MaterialPlacement& placement =
+        data.materials[Material(MaterialKind::kDivinity, id)];
+    if (placement.zone != Zone::kPlayerArea) {
+      future_gain += std::max<std::int64_t>(
+          0, generated::kDivinities[id - 1].item.coins);
     }
   }
   return future_gain;
@@ -929,6 +1218,20 @@ bool ApplyMainAction(DuelStateData& data, Action action,
   }
   RevealAvailableDraft(data);
   if (ApplyImmediateTerminal(data)) return false;
+  if (wonder.discard_opponent_building !=
+      generated::BuildingType::kNone) {
+    const std::vector<MaterialIndex> candidates =
+        OpponentBuildingCandidates(data, actor,
+                                   wonder.discard_opponent_building);
+    if (!candidates.empty()) {
+      BeginPendingTurn(data, actor, wonder.extra_turn);
+      data.pending_opponent_building_type =
+          wonder.discard_opponent_building;
+      data.current = {NodeKind::kChooseOpponentBuilding, actor};
+      data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+      return false;
+    }
+  }
   if (wonder_id == 5 && !DiscardedBuildingCandidates(data).empty()) {
     BeginPendingTurn(data, actor, wonder.extra_turn);
     data.current = {NodeKind::kChooseDiscardedBuilding, actor};
@@ -940,6 +1243,44 @@ bool ApplyMainAction(DuelStateData& data, Action action,
     data.current = {NodeKind::kChooseProgressTokenFromBox, actor};
     data.terminal = {TerminalReason::kNone, kInvalidPlayer};
     return true;
+  }
+  if (wonder_id == 13) {
+    BeginPendingTurn(data, actor, wonder.extra_turn);
+    if (UnpreparedConspiracyCandidates(data, actor).empty()) {
+      FinishPendingTurn(data);
+    } else {
+      data.current = {NodeKind::kTriggerUnpreparedConspiracy, actor};
+      data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    }
+    return false;
+  }
+  if (wonder_id == 14) {
+    BeginPendingTurn(data, actor, wonder.extra_turn);
+    if (data.senate_reserve[actor] > 0) {
+      data.pending.push_back({NodeKind::kMoveInfluence, actor});
+      data.current = {NodeKind::kPlaceInfluence, actor};
+      data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    } else if (HasOwnedInfluence(data, actor)) {
+      data.current = {NodeKind::kMoveInfluence, actor};
+      data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    } else {
+      FinishPendingTurn(data);
+    }
+    return false;
+  }
+  if (wonder_id == 16) {
+    BeginPendingTurn(data, actor, wonder.extra_turn);
+    bool has_deck = false;
+    for (int type = 1; type <= 5; ++type) {
+      has_deck = has_deck || !DivinityDeckCandidates(data, type).empty();
+    }
+    if (has_deck) {
+      data.current = {NodeKind::kChooseDivinityDeck, actor};
+      data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    } else {
+      FinishPendingTurn(data);
+    }
+    return false;
   }
   FinishTurn(data, actor, wonder.extra_turn);
   return false;
@@ -997,6 +1338,240 @@ void ApplyProgressFromBoxChoice(
   FinishPendingTurn(data);
 }
 
+void ApplyOpponentBuildingChoice(
+    DuelStateData& data, Action action,
+    const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const std::int16_t id = canonical.arguments[0];
+  const MaterialIndex material = Material(MaterialKind::kBuilding, id);
+  AppendPublicAction(data, actor, action);
+  data.materials[material] = {
+      Zone::kDiscard, id, -1, kKnownToBoth,
+      static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+  data.pending_opponent_building_type = generated::BuildingType::kNone;
+  ContinuePending(data);
+}
+
+void ApplyCuriaChoice(DuelStateData& data, Action action,
+                      const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const MaterialIndex selected =
+      Material(MaterialKind::kConspiracy, canonical.arguments[0]);
+  const std::vector<MaterialIndex> candidates =
+      CuriaSelectionCandidates(data, actor);
+  AppendPrivateAction(data, actor, action);
+  int owned = 0;
+  for (MaterialIndex material : Materials(MaterialKind::kConspiracy)) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone == Zone::kPlayerArea && placement.owner == actor) {
+      ++owned;
+    }
+  }
+  data.materials[selected] = {
+      Zone::kPlayerArea, static_cast<std::int16_t>(owned + 1),
+      static_cast<std::int8_t>(actor), KnownToPlayer(actor), 0};
+  std::vector<MaterialIndex> remnants;
+  for (MaterialIndex candidate : candidates) {
+    if (candidate != selected) remnants.push_back(candidate);
+  }
+  for (MaterialIndex remnant : remnants) {
+    data.materials[remnant].position = 1301;
+  }
+  if (remnants.empty()) {
+    ContinuePending(data);
+  } else {
+    data.current = {NodeKind::kChooseConspireRemnantPosition, actor};
+    data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+  }
+}
+
+void ApplyCuriaRemnantPosition(
+    DuelStateData& data, Action action,
+    const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const std::vector<MaterialIndex> remnants =
+      CuriaSelectionCandidates(data, actor);
+  SPIEL_CHECK_EQ(remnants.size(), 1);
+  const MaterialIndex remnant = remnants.front();
+  AppendPublicAction(data, actor, action);
+  std::vector<MaterialIndex> deck =
+      OrderedPlacements(data, MaterialKind::kConspiracy, Zone::kDeck);
+  if (canonical.arguments[0] == 1) {
+    deck.insert(deck.begin(), remnant);
+  } else {
+    deck.push_back(remnant);
+  }
+  for (std::size_t index = 0; index < deck.size(); ++index) {
+    MaterialPlacement& placement = data.materials[deck[index]];
+    placement.zone = Zone::kDeck;
+    placement.position =
+        static_cast<std::int16_t>(deck.size() - index);
+    placement.owner = -1;
+    placement.flags = 0;
+    if (deck[index] == remnant) {
+      placement.known_to = KnownToPlayer(actor);
+    }
+  }
+  ContinuePending(data);
+}
+
+void ApplyUnpreparedConspiracyChoice(
+    DuelStateData& data, Action action,
+    const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  AppendPublicAction(data, actor, action);
+  if (canonical.kind ==
+      generated::ActionKind::kSkipTriggerUnpreparedConspiracy) {
+    ContinuePending(data);
+    return;
+  }
+  const std::int16_t id = canonical.arguments[0];
+  const MaterialIndex material = Material(MaterialKind::kConspiracy, id);
+  MaterialPlacement& placement = data.materials[material];
+  placement.known_to = kKnownToBoth;
+  placement.flags = static_cast<MaterialFlags>(MaterialFlag::kFaceUp) |
+                    static_cast<MaterialFlags>(MaterialFlag::kTriggered);
+  AppendDiscovery(data, actor, material);
+  ApplyItemScalars(data, actor, generated::kConspiracies[id - 1]);
+  if (!ApplyImmediateTerminal(data)) ContinuePending(data);
+}
+
+void ApplyPlaceInfluence(DuelStateData& data, Action action,
+                         const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  AppendPublicAction(data, actor, action);
+  if (canonical.kind == generated::ActionKind::kPlaceInfluence) {
+    const int chamber = canonical.arguments[0];
+    const std::size_t index = static_cast<std::size_t>(chamber - 1);
+    SPIEL_CHECK_GT(data.senate_reserve[actor], 0);
+    --data.senate_reserve[actor];
+    ++data.senate_influence[actor][index];
+    RevealControlledDecree(data, actor, chamber);
+    if (ApplyImmediateTerminal(data)) return;
+  }
+  ContinuePending(data);
+}
+
+void ApplyMoveInfluence(DuelStateData& data, Action action,
+                        const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  AppendPublicAction(data, actor, action);
+  if (canonical.kind == generated::ActionKind::kMoveInfluence) {
+    const int source = canonical.arguments[0];
+    const int destination = canonical.arguments[1];
+    const std::size_t source_index = static_cast<std::size_t>(source - 1);
+    const std::size_t destination_index =
+        static_cast<std::size_t>(destination - 1);
+    SPIEL_CHECK_GT(data.senate_influence[actor][source_index], 0);
+    --data.senate_influence[actor][source_index];
+    RevealControlledDecree(data, actor, source);
+    ++data.senate_influence[actor][destination_index];
+    RevealControlledDecree(data, actor, destination);
+    if (ApplyImmediateTerminal(data)) return;
+  }
+  ContinuePending(data);
+}
+
+bool ApplyDivinityDeckChoice(
+    DuelStateData& data, Action action,
+    const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const int type = canonical.arguments[0];
+  const std::vector<MaterialIndex> candidates =
+      DivinityDeckCandidates(data, type);
+  SPIEL_CHECK_TRUE(!candidates.empty());
+  AppendPublicAction(data, actor, action);
+  PlaceOrder(data, candidates, Zone::kSelection,
+             static_cast<int>(1600 + candidates.size()), kKnownToBoth,
+             static_cast<MaterialFlags>(MaterialFlag::kFaceUp));
+  bool reveals_enki = false;
+  for (MaterialIndex material : candidates) {
+    AppendDiscovery(data, actor, material);
+    const auto ref = ToMaterialRef(material);
+    SPIEL_CHECK_TRUE(ref.has_value());
+    reveals_enki = reveals_enki || ref->id == 1;
+  }
+  data.current = {NodeKind::kChooseDivinityFromDeck, actor};
+  data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+  return reveals_enki;
+}
+
+void ReturnEnkiRewardsToBox(DuelStateData& data) {
+  for (MaterialIndex material : EnkiRewardCandidates(data)) {
+    data.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+  }
+}
+
+void ApplyDivinityFromDeckChoice(
+    DuelStateData& data, Action action,
+    const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const std::vector<MaterialIndex> candidates =
+      DivineTheaterCandidates(data);
+  const MaterialIndex selected =
+      Material(MaterialKind::kDivinity, canonical.arguments[0]);
+  const auto selected_ref = ToMaterialRef(selected);
+  SPIEL_CHECK_TRUE(selected_ref.has_value());
+  const int type = generated::kDivinities[selected_ref->id - 1].type;
+  AppendPublicAction(data, actor, action);
+
+  std::vector<MaterialIndex> returned;
+  for (MaterialIndex material : candidates) {
+    if (material != selected) returned.push_back(material);
+  }
+  if (returned.size() == 2) {
+    const MaterialIndex top =
+        Material(MaterialKind::kDivinity, canonical.arguments[1]);
+    if (returned.front() != top) std::swap(returned[0], returned[1]);
+  }
+  PlaceOrder(data, returned, Zone::kDeck,
+             static_cast<int>(type * 10 + returned.size()), kKnownToBoth);
+  data.materials[selected] = {
+      Zone::kPlayerArea, selected_ref->id,
+      static_cast<std::int8_t>(actor), kKnownToBoth,
+      static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+  if (selected_ref->id != 1 &&
+      std::find(candidates.begin(), candidates.end(),
+                Material(MaterialKind::kDivinity, 1)) != candidates.end()) {
+    ReturnEnkiRewardsToBox(data);
+  }
+  ApplyItemScalars(data, actor,
+                   generated::kDivinities[selected_ref->id - 1].item);
+  if (ApplyImmediateTerminal(data)) return;
+  if (selected_ref->id == 1) {
+    if (EnkiRewardCandidates(data).empty()) {
+      ContinuePending(data);
+    } else {
+      data.current = {NodeKind::kChooseEnkiProgressToken, actor};
+      data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    }
+    return;
+  }
+  ContinuePending(data);
+}
+
+void ApplyEnkiProgressChoice(
+    DuelStateData& data, Action action,
+    const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const MaterialIndex selected =
+      Material(MaterialKind::kProgress, canonical.arguments[0]);
+  AppendPublicAction(data, actor, action);
+  for (MaterialIndex material : EnkiRewardCandidates(data)) {
+    const auto ref = ToMaterialRef(material);
+    SPIEL_CHECK_TRUE(ref.has_value());
+    data.materials[material] =
+        material == selected
+            ? MaterialPlacement{
+                  Zone::kPlayerArea, ref->id,
+                  static_cast<std::int8_t>(actor), kKnownToBoth,
+                  static_cast<MaterialFlags>(MaterialFlag::kFaceUp)}
+            : MaterialPlacement{Zone::kBox, 0, -1, kKnownToNone, 0};
+  }
+  AppendDiscovery(data, actor, selected);
+  if (!ApplyImmediateTerminal(data)) ContinuePending(data);
+}
+
 void ApplyStartPlayerChoice(DuelStateData& data, Action action,
                             const generated::CanonicalAction& canonical) {
   const Player actor = data.current.actor;
@@ -1025,6 +1600,15 @@ void ValidateNode(const NodeFrame& node) {
     case NodeKind::kPlayerTurn:
     case NodeKind::kChooseDiscardedBuilding:
     case NodeKind::kChooseProgressTokenFromBox:
+    case NodeKind::kChooseOpponentBuilding:
+    case NodeKind::kChooseConspiracy:
+    case NodeKind::kChooseConspireRemnantPosition:
+    case NodeKind::kTriggerUnpreparedConspiracy:
+    case NodeKind::kPlaceInfluence:
+    case NodeKind::kMoveInfluence:
+    case NodeKind::kChooseDivinityDeck:
+    case NodeKind::kChooseDivinityFromDeck:
+    case NodeKind::kChooseEnkiProgressToken:
       SPIEL_CHECK_TRUE(IsPlayer(node.actor));
       break;
     case NodeKind::kCount:
@@ -1289,57 +1873,165 @@ void ValidateTerminalForNode(const NodeFrame& node,
 void ValidateStateData(const DuelStateData& data) {
   ValidateNode(data.current);
   SPIEL_CHECK_TRUE(data.current.kind != NodeKind::kAwaitingSetup);
+  for (int type = 1; type <= 5; ++type) {
+    DivinityDeckCandidates(data, type);
+  }
+  SPIEL_CHECK_LE(data.pending.size(), kMaxPendingNodes);
   for (const NodeFrame& node : data.pending) ValidateNode(node);
+  SPIEL_CHECK_GE(static_cast<int>(data.pending_opponent_building_type), 0);
+  SPIEL_CHECK_LE(static_cast<int>(data.pending_opponent_building_type),
+                 static_cast<int>(generated::BuildingType::kSenator));
+  if (data.current.kind != NodeKind::kChooseOpponentBuilding) {
+    SPIEL_CHECK_TRUE(data.pending_opponent_building_type ==
+                     generated::BuildingType::kNone);
+  }
   if (data.pending_turn) {
     SPIEL_CHECK_TRUE(IsPlayer(data.pending_turn->actor));
   }
   switch (data.current.kind) {
     case NodeKind::kSelectWonder:
       SPIEL_CHECK_TRUE(!data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
       SPIEL_CHECK_TRUE(HasSelectableWonder(data));
       break;
     case NodeKind::kChooseProgressToken: {
       SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
       SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
       SPIEL_CHECK_TRUE(HasBoardProgressToken(data));
       break;
     }
     case NodeKind::kChooseDiscardedBuilding:
       SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
       SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
       SPIEL_CHECK_TRUE(!DiscardedBuildingCandidates(data).empty());
       break;
     case NodeKind::kChooseProgressTokenFromBox:
       SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
       SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
       SPIEL_CHECK_TRUE(
           !GreatLibrarySelectionCandidates(data, data.current.actor).empty());
       break;
+    case NodeKind::kChooseOpponentBuilding:
+      SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
+      SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
+      SPIEL_CHECK_TRUE(
+          data.pending_opponent_building_type ==
+              generated::BuildingType::kBrown ||
+          data.pending_opponent_building_type ==
+              generated::BuildingType::kGrey);
+      SPIEL_CHECK_TRUE(!OpponentBuildingCandidates(
+                            data, data.current.actor,
+                            data.pending_opponent_building_type)
+                            .empty());
+      break;
+    case NodeKind::kChooseConspiracy:
+      SPIEL_CHECK_TRUE(!data.pending_turn.has_value());
+      SPIEL_CHECK_EQ(data.pending.size(), 1);
+      SPIEL_CHECK_TRUE((data.pending.back() ==
+                        NodeFrame{NodeKind::kSelectWonder,
+                                  data.current.actor}));
+      SPIEL_CHECK_TRUE(
+          !CuriaSelectionCandidates(data, data.current.actor).empty());
+      break;
+    case NodeKind::kChooseConspireRemnantPosition:
+      SPIEL_CHECK_TRUE(!data.pending_turn.has_value());
+      SPIEL_CHECK_EQ(data.pending.size(), 1);
+      SPIEL_CHECK_TRUE((data.pending.back() ==
+                        NodeFrame{NodeKind::kSelectWonder,
+                                  data.current.actor}));
+      SPIEL_CHECK_EQ(CuriaSelectionCandidates(data, data.current.actor).size(),
+                     1);
+      break;
+    case NodeKind::kTriggerUnpreparedConspiracy:
+      SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
+      SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
+      SPIEL_CHECK_TRUE(!UnpreparedConspiracyCandidates(
+                            data, data.current.actor)
+                            .empty());
+      break;
+    case NodeKind::kPlaceInfluence:
+      SPIEL_CHECK_GT(data.senate_reserve[data.current.actor], 0);
+      if (data.pending_turn) {
+        SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
+        SPIEL_CHECK_EQ(data.pending.size(), 1);
+        SPIEL_CHECK_TRUE((data.pending.back() ==
+                          NodeFrame{NodeKind::kMoveInfluence,
+                                    data.current.actor}));
+      } else {
+        SPIEL_CHECK_EQ(data.pending.size(), 1);
+        SPIEL_CHECK_TRUE((data.pending.back() ==
+                          NodeFrame{NodeKind::kSelectWonder,
+                                    data.current.actor}));
+      }
+      break;
+    case NodeKind::kMoveInfluence:
+      SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
+      SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
+      SPIEL_CHECK_TRUE(HasOwnedInfluence(data, data.current.actor));
+      break;
+    case NodeKind::kChooseDivinityDeck: {
+      SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
+      SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
+      bool has_deck = false;
+      for (int type = 1; type <= 5; ++type) {
+        has_deck = has_deck || !DivinityDeckCandidates(data, type).empty();
+      }
+      SPIEL_CHECK_TRUE(has_deck);
+      break;
+    }
+    case NodeKind::kChooseDivinityFromDeck:
+      SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
+      SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
+      SPIEL_CHECK_TRUE(!DivineTheaterCandidates(data).empty());
+      break;
+    case NodeKind::kChooseEnkiProgressToken:
+      SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
+      SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
+      SPIEL_CHECK_TRUE(!EnkiRewardCandidates(data).empty());
+      break;
     case NodeKind::kPlayerTurn:
       SPIEL_CHECK_TRUE(!data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
       SPIEL_CHECK_TRUE(HasPublicAvailableDraftBuilding(data));
       break;
     case NodeKind::kSelectStartPlayer:
     case NodeKind::kTerminal:
       SPIEL_CHECK_TRUE(!data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
       break;
     case NodeKind::kChance:
       SPIEL_CHECK_TRUE(data.pending_shuffle.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
       SPIEL_CHECK_EQ(
           data.pending_turn.has_value(),
           data.pending_shuffle->continuation.kind ==
-              NodeKind::kChooseProgressTokenFromBox);
+                  NodeKind::kChooseProgressTokenFromBox ||
+              data.pending_shuffle->continuation.kind ==
+                  NodeKind::kChooseDivinityFromDeck);
       if (data.pending_turn) {
         SPIEL_CHECK_EQ(data.pending_turn->actor,
                        data.pending_shuffle->owner);
-        SPIEL_CHECK_TRUE(
-            data.pending_shuffle->scope == ChanceScope::kGreatLibraryBox ||
-            data.pending_shuffle->scope ==
-                ChanceScope::kGreatLibrarySelection);
-        SPIEL_CHECK_TRUE(
-            (data.pending_shuffle->continuation ==
-             NodeFrame{NodeKind::kChooseProgressTokenFromBox,
-                       data.pending_turn->actor}));
+        if (data.pending_shuffle->continuation.kind ==
+            NodeKind::kChooseProgressTokenFromBox) {
+          SPIEL_CHECK_TRUE(
+              data.pending_shuffle->scope == ChanceScope::kGreatLibraryBox ||
+              data.pending_shuffle->scope ==
+                  ChanceScope::kGreatLibrarySelection);
+        } else {
+          SPIEL_CHECK_TRUE(data.pending_shuffle->scope ==
+                           ChanceScope::kEnkiBox);
+        }
+        SPIEL_CHECK_EQ(data.pending_shuffle->continuation.actor,
+                       data.pending_turn->actor);
       }
       break;
     default:
@@ -1552,6 +2244,10 @@ Json PlayerViewJson(const DuelStateData& data, Player player) {
   for (MilitaryTokenState token : data.tracks.military_tokens) {
     military_tokens.push_back(static_cast<int>(token));
   }
+  Json pending = Json::array();
+  for (const NodeFrame& node : data.pending) {
+    pending.push_back(NodeJson(node));
+  }
 
   Json view;
   view["current"] = NodeJson(data.current);
@@ -1564,6 +2260,9 @@ Json PlayerViewJson(const DuelStateData& data, Player player) {
   view["schema_hash"] = kObservationSchemaSha256;
   view["senate"] = std::move(senate);
   view["senate_reserve"] = data.senate_reserve;
+  view["pending"] = std::move(pending);
+  view["pending_opponent_building_type"] =
+      static_cast<int>(data.pending_opponent_building_type);
   view["pending_turn"] =
       data.pending_turn ? Json::array({data.pending_turn->actor,
                                        data.pending_turn->extra_turn ? 1 : 0})
@@ -1613,6 +2312,18 @@ void WriteObservationTensor(const DuelStateData& data, Player player,
   values[offset++] = data.pending_turn.has_value() ? 1 : 0;
   values[offset++] = data.pending_turn ? data.pending_turn->actor + 4 : 0;
   values[offset++] = data.pending_turn && data.pending_turn->extra_turn ? 1 : 0;
+  values[offset++] =
+      static_cast<int>(data.pending_opponent_building_type) + 1;
+  values[offset++] = data.pending.size();
+  for (std::size_t index = 0; index < kMaxPendingNodes; ++index) {
+    if (index < data.pending.size()) {
+      values[offset++] = static_cast<int>(data.pending[index].kind) + 1;
+      values[offset++] = data.pending[index].actor + 5;
+    } else {
+      values[offset++] = 0;
+      values[offset++] = 0;
+    }
+  }
   SPIEL_CHECK_EQ(offset, kObservationHeaderWidth);
 
   for (const ProjectedPlacement& placement :
@@ -1687,6 +2398,8 @@ Json SerializeData(const DuelStateData& data) {
   json["current"] = NodeJson(data.current);
   json["materials"] = std::move(materials);
   json["pending"] = std::move(pending);
+  json["pending_opponent_building_type"] =
+      static_cast<int>(data.pending_opponent_building_type);
   json["pending_shuffle"] = data.pending_shuffle
                                 ? PendingShuffleJson(*data.pending_shuffle)
                                 : Json(nullptr);
@@ -1763,7 +2476,8 @@ PendingShuffle ParsePendingShuffle(const Json& json) {
 DuelStateData ParseData(const Json& json) {
   RequireObjectKeys(json,
                     {"chance_invocation_counters", "current", "materials",
-                     "pending", "pending_shuffle", "pending_turn", "players",
+                     "pending", "pending_opponent_building_type",
+                     "pending_shuffle", "pending_turn", "players",
                      "senate_influence", "senate_reserve", "terminal",
                      "tracks", "visible_history"});
   DuelStateData data;
@@ -1787,13 +2501,18 @@ DuelStateData ParseData(const Json& json) {
         PendingTurn{static_cast<Player>(ReadInteger(pending_turn.at(0), 0, 1)),
                     ReadInteger(pending_turn.at(1), 0, 1) == 1};
   }
-  if (!json.at("pending").is_array()) {
+  if (!json.at("pending").is_array() ||
+      json.at("pending").size() > kMaxPendingNodes) {
     SpielFatalError("Invalid pending node stack");
   }
   data.pending.clear();
   for (const Json& node : json.at("pending")) {
     data.pending.push_back(ParseNode(node));
   }
+  data.pending_opponent_building_type =
+      static_cast<generated::BuildingType>(ReadInteger(
+          json.at("pending_opponent_building_type"), 0,
+          static_cast<int>(generated::BuildingType::kSenator)));
   const Json& players = json.at("players");
   RequireArraySize(players, 2);
   for (Player player = 0; player < 2; ++player) {
@@ -2142,9 +2861,32 @@ void DuelState::FinishShuffle(PendingShuffle completed) {
         return;
       }
       break;
-    case ChanceScope::kEnkiBox:
-      place_private(2800);
+    case ChanceScope::kEnkiBox: {
+      const std::size_t count =
+          std::min<std::size_t>(2, completed.outcome.size());
+      const std::vector<MaterialIndex> selected =
+          Prefix(completed.outcome, count);
+      for (MaterialIndex material : completed.outcome) {
+        data_.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      }
+      const bool public_selection =
+          completed.continuation.kind == NodeKind::kChooseDivinityFromDeck;
+      PlaceOrder(data_, selected, Zone::kSelection,
+                 static_cast<int>(2800 + selected.size()),
+                 public_selection ? kKnownToBoth
+                                  : KnownToPlayer(completed.owner),
+                 public_selection
+                     ? static_cast<MaterialFlags>(MaterialFlag::kFaceUp)
+                     : 0);
+      for (MaterialIndex material : selected) {
+        if (public_selection) {
+          AppendDiscovery(data_, completed.owner, material);
+        } else {
+          AppendPrivateDiscovery(data_, completed.owner, material);
+        }
+      }
       break;
+    }
     case ChanceScope::kObscurantismSelection:
       place_private(2900);
       break;
@@ -2409,6 +3151,127 @@ std::vector<Action> DuelState::LegalActions() const {
     std::sort(actions.begin(), actions.end());
     return actions;
   }
+  if (data_.current.kind == NodeKind::kChooseOpponentBuilding) {
+    std::vector<Action> actions;
+    for (MaterialIndex material : OpponentBuildingCandidates(
+             data_, data_.current.actor,
+             data_.pending_opponent_building_type)) {
+      const auto ref = ToMaterialRef(material);
+      SPIEL_CHECK_TRUE(ref.has_value());
+      actions.push_back(EncodePlayerAction(
+          generated::ActionKind::kChooseOpponentBuilding, {ref->id}));
+    }
+    std::sort(actions.begin(), actions.end());
+    return actions;
+  }
+  if (data_.current.kind == NodeKind::kChooseConspiracy) {
+    std::vector<Action> actions;
+    for (MaterialIndex material :
+         CuriaSelectionCandidates(data_, data_.current.actor)) {
+      const auto ref = ToMaterialRef(material);
+      SPIEL_CHECK_TRUE(ref.has_value());
+      actions.push_back(EncodePlayerAction(
+          generated::ActionKind::kChooseConspiracy, {ref->id}));
+    }
+    std::sort(actions.begin(), actions.end());
+    return actions;
+  }
+  if (data_.current.kind == NodeKind::kChooseConspireRemnantPosition) {
+    return {EncodePlayerAction(
+                generated::ActionKind::kChooseConspireRemnantPosition, {0}),
+            EncodePlayerAction(
+                generated::ActionKind::kChooseConspireRemnantPosition, {1})};
+  }
+  if (data_.current.kind == NodeKind::kTriggerUnpreparedConspiracy) {
+    std::vector<Action> actions{EncodePlayerAction(
+        generated::ActionKind::kSkipTriggerUnpreparedConspiracy, {})};
+    for (MaterialIndex material :
+         UnpreparedConspiracyCandidates(data_, data_.current.actor)) {
+      const auto ref = ToMaterialRef(material);
+      SPIEL_CHECK_TRUE(ref.has_value());
+      actions.push_back(EncodePlayerAction(
+          generated::ActionKind::kTriggerConspiracy, {ref->id}));
+    }
+    std::sort(actions.begin(), actions.end());
+    return actions;
+  }
+  if (data_.current.kind == NodeKind::kPlaceInfluence) {
+    std::vector<Action> actions{EncodePlayerAction(
+        generated::ActionKind::kSkipMoveInfluence, {})};
+    if (data_.senate_reserve[data_.current.actor] > 0) {
+      for (int chamber = 1; chamber <= 6; ++chamber) {
+        actions.push_back(EncodePlayerAction(
+            generated::ActionKind::kPlaceInfluence,
+            {static_cast<std::int16_t>(chamber)}));
+      }
+    }
+    std::sort(actions.begin(), actions.end());
+    return actions;
+  }
+  if (data_.current.kind == NodeKind::kMoveInfluence) {
+    std::vector<Action> actions{EncodePlayerAction(
+        generated::ActionKind::kSkipMoveInfluence, {})};
+    const Player actor = data_.current.actor;
+    for (int source = 1; source <= 6; ++source) {
+      if (data_.senate_influence[actor][source - 1] == 0) continue;
+      for (int destination : {source - 1, source + 1}) {
+        if (destination < 1 || destination > 6) continue;
+        actions.push_back(EncodePlayerAction(
+            generated::ActionKind::kMoveInfluence,
+            {static_cast<std::int16_t>(source),
+             static_cast<std::int16_t>(destination)}));
+      }
+    }
+    std::sort(actions.begin(), actions.end());
+    return actions;
+  }
+  if (data_.current.kind == NodeKind::kChooseDivinityDeck) {
+    std::vector<Action> actions;
+    for (int type = 1; type <= 5; ++type) {
+      if (!DivinityDeckCandidates(data_, type).empty()) {
+        actions.push_back(EncodePlayerAction(
+            generated::ActionKind::kChooseDivinityDeck,
+            {static_cast<std::int16_t>(type)}));
+      }
+    }
+    return actions;
+  }
+  if (data_.current.kind == NodeKind::kChooseDivinityFromDeck) {
+    std::vector<Action> actions;
+    const std::vector<MaterialIndex> candidates =
+        DivineTheaterCandidates(data_);
+    for (MaterialIndex selected : candidates) {
+      const auto selected_ref = ToMaterialRef(selected);
+      SPIEL_CHECK_TRUE(selected_ref.has_value());
+      if (candidates.size() < 3) {
+        actions.push_back(EncodePlayerAction(
+            generated::ActionKind::kChooseDivinityFromDeck,
+            {selected_ref->id}));
+        continue;
+      }
+      for (MaterialIndex top : candidates) {
+        if (top == selected) continue;
+        const auto top_ref = ToMaterialRef(top);
+        SPIEL_CHECK_TRUE(top_ref.has_value());
+        actions.push_back(EncodePlayerAction(
+            generated::ActionKind::kChooseDivinityFromDeck,
+            {selected_ref->id, top_ref->id}));
+      }
+    }
+    std::sort(actions.begin(), actions.end());
+    return actions;
+  }
+  if (data_.current.kind == NodeKind::kChooseEnkiProgressToken) {
+    std::vector<Action> actions;
+    for (MaterialIndex material : EnkiRewardCandidates(data_)) {
+      const auto ref = ToMaterialRef(material);
+      SPIEL_CHECK_TRUE(ref.has_value());
+      actions.push_back(EncodePlayerAction(
+          generated::ActionKind::kChooseEnkiProgressToken, {ref->id}));
+    }
+    std::sort(actions.begin(), actions.end());
+    return actions;
+  }
   if (data_.current.kind == NodeKind::kSelectStartPlayer) {
     return {EncodePlayerAction(generated::ActionKind::kSelectStartPlayer, {0}),
             EncodePlayerAction(generated::ActionKind::kSelectStartPlayer,
@@ -2631,7 +3494,8 @@ void DuelState::DoApplyAction(Action action) {
                    data_.pending_shuffle->remaining.size());
     const ChanceScope scope = data_.pending_shuffle->scope;
     if (scope == ChanceScope::kGreatLibraryBox ||
-        scope == ChanceScope::kGreatLibrarySelection) {
+        scope == ChanceScope::kGreatLibrarySelection ||
+        scope == ChanceScope::kEnkiBox) {
       DuelState staged(*this);
       PendingShuffle pending = std::move(*staged.data_.pending_shuffle);
       staged.data_.pending_shuffle.reset();
@@ -2670,7 +3534,7 @@ void DuelState::DoApplyAction(Action action) {
       generated::DecodeAction(action);
   SPIEL_CHECK_TRUE(canonical != nullptr);
   DuelStateData next = data_;
-  bool start_great_library_shuffle = false;
+  std::optional<ChanceScope> runtime_shuffle;
   switch (next.current.kind) {
     case NodeKind::kSelectWonder:
       ApplyWonderSelection(next, action, *canonical);
@@ -2684,24 +3548,54 @@ void DuelState::DoApplyAction(Action action) {
     case NodeKind::kChooseProgressTokenFromBox:
       ApplyProgressFromBoxChoice(next, action, *canonical);
       break;
+    case NodeKind::kChooseOpponentBuilding:
+      ApplyOpponentBuildingChoice(next, action, *canonical);
+      break;
+    case NodeKind::kChooseConspiracy:
+      ApplyCuriaChoice(next, action, *canonical);
+      break;
+    case NodeKind::kChooseConspireRemnantPosition:
+      ApplyCuriaRemnantPosition(next, action, *canonical);
+      break;
+    case NodeKind::kTriggerUnpreparedConspiracy:
+      ApplyUnpreparedConspiracyChoice(next, action, *canonical);
+      break;
+    case NodeKind::kPlaceInfluence:
+      ApplyPlaceInfluence(next, action, *canonical);
+      break;
+    case NodeKind::kMoveInfluence:
+      ApplyMoveInfluence(next, action, *canonical);
+      break;
+    case NodeKind::kChooseDivinityDeck:
+      if (ApplyDivinityDeckChoice(next, action, *canonical)) {
+        runtime_shuffle = ChanceScope::kEnkiBox;
+      }
+      break;
+    case NodeKind::kChooseDivinityFromDeck:
+      ApplyDivinityFromDeckChoice(next, action, *canonical);
+      break;
+    case NodeKind::kChooseEnkiProgressToken:
+      ApplyEnkiProgressChoice(next, action, *canonical);
+      break;
     case NodeKind::kSelectStartPlayer:
       ApplyStartPlayerChoice(next, action, *canonical);
       break;
     case NodeKind::kPlayerTurn:
-      start_great_library_shuffle =
-          ApplyMainAction(next, action, *canonical);
+      if (ApplyMainAction(next, action, *canonical)) {
+        runtime_shuffle = ChanceScope::kGreatLibraryBox;
+      }
       break;
     default:
       SpielFatalError("Invalid 7 Wonders Duel player node");
   }
-  if (start_great_library_shuffle) {
+  if (runtime_shuffle) {
     SPIEL_CHECK_TRUE(next.pending_turn.has_value());
     DuelState staged(*this);
     staged.data_ = std::move(next);
     const Player owner = staged.data_.pending_turn->actor;
     const NodeFrame continuation = staged.data_.current;
     const TerminalResult continuation_terminal = staged.data_.terminal;
-    staged.StartShuffle(ChanceScope::kGreatLibraryBox,
+    staged.StartShuffle(*runtime_shuffle,
                         ProgressBoxCandidates(staged.data_), continuation,
                         continuation_terminal, owner);
     ValidateData(staged.data_);

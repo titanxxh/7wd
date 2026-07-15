@@ -144,6 +144,13 @@ int StaticVictoryPoints(const DuelStateData& data, Player player) {
       score += generated::kProgressTokens[id - 1].victory_points;
     }
   }
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kDivinities.size()); ++id) {
+    const MaterialIndex material = Material(MaterialKind::kDivinity, id);
+    if (IsOwnedBy(data, material, player)) {
+      score += generated::kDivinities[id - 1].item.victory_points;
+    }
+  }
   return score;
 }
 
@@ -259,6 +266,20 @@ PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
   return PaymentPlan{best_cost, false, std::move(best)};
 }
 
+int PantheonActivationCost(const DuelStateData& data, Player player,
+                           int printed_cost, bool gate, int offering_discount) {
+  CheckPlayer(player);
+  SPIEL_CHECK_GE(printed_cost, 0);
+  SPIEL_CHECK_GE(offering_discount, 0);
+  std::int64_t cost = gate ? 2LL * printed_cost : printed_cost;
+  if (IsConstructedBy(data, Material(MaterialKind::kWonder, 15), player)) {
+    cost -= 2;
+  }
+  cost = std::max<std::int64_t>(0, cost - offering_discount);
+  SPIEL_CHECK_LE(cost, std::numeric_limits<int>::max());
+  return static_cast<int>(cost);
+}
+
 std::vector<MaterialIndex> AvailableDraftBuildings(const DuelStateData& data,
                                                    int age) {
   std::vector<MaterialIndex> available;
@@ -340,6 +361,15 @@ int DistinctScientificSymbols(const DuelStateData& data, Player player) {
     const MaterialIndex material = Material(MaterialKind::kProgress, id);
     const std::int16_t symbol =
         generated::kProgressTokens[id - 1].scientific_symbol;
+    if (symbol > 0 && IsOwnedBy(data, material, player)) {
+      symbols.insert(symbol);
+    }
+  }
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kDivinities.size()); ++id) {
+    const MaterialIndex material = Material(MaterialKind::kDivinity, id);
+    const std::int16_t symbol =
+        generated::kDivinities[id - 1].item.scientific_symbol;
     if (symbol > 0 && IsOwnedBy(data, material, player)) {
       symbols.insert(symbol);
     }

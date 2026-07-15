@@ -26,9 +26,9 @@ inline constexpr std::string_view kChanceScopeRegistrySha256 =
     "ce6e5b115bac55781672c828b8bea4f800a7907068d3253827f4ab7749ed89b0";
 inline constexpr std::size_t kMaxVisibleEvents =
     kMaxGameLength + kMaxChanceNodesInHistory + generated::kMaterialCount;
-inline constexpr int kStateFormatVersion = 5;
+inline constexpr int kStateFormatVersion = 6;
 inline constexpr std::string_view kStateSchemaSha256 =
-    "10e385809cae5491a6ea86a49ff541c8743fc93d6e3f419c9c1ebcf7756966e3";
+    "f62ed97a4474c90e3773ad9477558590ea1301e737f512f491455acec1be004d";
 inline constexpr std::string_view kObservationSchemaSha256 =
     kStateSchemaSha256;
 
@@ -210,6 +210,15 @@ enum class NodeKind : std::uint8_t {
   kPlayerTurn,
   kChooseDiscardedBuilding,
   kChooseProgressTokenFromBox,
+  kChooseOpponentBuilding,
+  kChooseConspiracy,
+  kChooseConspireRemnantPosition,
+  kTriggerUnpreparedConspiracy,
+  kPlaceInfluence,
+  kMoveInfluence,
+  kChooseDivinityDeck,
+  kChooseDivinityFromDeck,
+  kChooseEnkiProgressToken,
   kCount,
 };
 
@@ -308,10 +317,14 @@ struct DuelStateData {
   std::array<std::uint32_t, kChanceScopeCount> chance_invocation_counters{};
   std::optional<PendingShuffle> pending_shuffle;
   std::optional<PendingTurn> pending_turn;
+  generated::BuildingType pending_opponent_building_type =
+      generated::BuildingType::kNone;
   friend bool operator==(const DuelStateData&, const DuelStateData&) = default;
 };
 
-inline constexpr int kObservationHeaderWidth = 36;
+inline constexpr std::size_t kMaxPendingNodes = 16;
+inline constexpr int kObservationHeaderWidth =
+    38 + static_cast<int>(kMaxPendingNodes) * 2;
 inline constexpr int kPlacementTensorWidth = 6;
 inline constexpr int kVisibleEventTensorWidth = 14;
 inline constexpr int kObservationTensorSize =

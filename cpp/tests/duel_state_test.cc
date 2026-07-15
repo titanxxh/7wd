@@ -258,6 +258,7 @@ void CanonicalSerializationRoundTripsEveryRefereeField() {
       {duel::MaterialKind::kProgress, 3});
   testing::DuelFixtureBuilder builder(game);
   builder
+      .SetCurrent({duel::NodeKind::kPlaceInfluence, 1})
       .SetCoins(0, 23)
       .SetCoins(1, 5)
       .SetPlacement(
@@ -269,12 +270,12 @@ void CanonicalSerializationRoundTripsEveryRefereeField() {
           {duel::MaterialKind::kConspiracy, 13},
           {duel::Zone::kSelection, 1, 1, duel::KnownToPlayer(1),
            Flags({duel::MaterialFlag::kPrepared})})
-      .SetPending({{duel::NodeKind::kAwaitingSetup, 0},
-                   {duel::NodeKind::kAwaitingSetup, 1}})
+      .SetPending({{duel::NodeKind::kSelectWonder, 1}})
       .SetSenate(0, {2, 1, 3, 0, 2, 1}, 3)
       .SetSenate(1, {0, 4, 1, 2, 0, 3}, 2)
       .SetTracks(tracks)
-      .SetTerminal({duel::TerminalReason::kScientific, 0})
+      .SetTerminal(
+          {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
       .AppendVisibleEvent(
           0, {duel::VisibleEventKind::kObservedAction, 0, 0,
               duel::kNoMaterialIndex})
@@ -320,12 +321,13 @@ void CanonicalSerializationRoundTripsEveryRefereeField() {
 
   testing::DuelFixtureBuilder reordered(game);
   reordered
-      .SetTerminal({duel::TerminalReason::kScientific, 0})
+      .SetTerminal(
+          {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
+      .SetCurrent({duel::NodeKind::kPlaceInfluence, 1})
       .SetTracks(tracks)
       .SetSenate(1, {0, 4, 1, 2, 0, 3}, 2)
       .SetSenate(0, {2, 1, 3, 0, 2, 1}, 3)
-      .SetPending({{duel::NodeKind::kAwaitingSetup, 0},
-                   {duel::NodeKind::kAwaitingSetup, 1}})
+      .SetPending({{duel::NodeKind::kSelectWonder, 1}})
       .SetPlacement(
           {duel::MaterialKind::kConspiracy, 13},
           {duel::Zone::kSelection, 1, 1, duel::KnownToPlayer(1),
@@ -871,6 +873,51 @@ void DeserializeRejectsMalformedOrMismatchedState() {
   });
   reject([](Json& json) {
     json["data"]["pending_turn"] = Json::array({0, 0});
+  });
+  reject([](Json& json) {
+    json["data"].erase("pending_opponent_building_type");
+  });
+  reject([](Json& json) {
+    json["data"]["pending_opponent_building_type"] = -1;
+  });
+  reject([](Json& json) {
+    json["data"]["pending_opponent_building_type"] =
+        static_cast<int>(duel::generated::BuildingType::kSenator) + 1;
+  });
+  reject([](Json& json) {
+    json["data"]["pending_opponent_building_type"] =
+        static_cast<int>(duel::generated::BuildingType::kBrown);
+  });
+  reject([](Json& json) {
+    json["data"]["pending"] = Json::array();
+    for (std::size_t index = 0; index <= duel::kMaxPendingNodes; ++index) {
+      json["data"]["pending"].push_back(Json::array(
+          {static_cast<int>(duel::NodeKind::kPlayerTurn), 0}));
+    }
+  });
+  reject([](Json& json) {
+    const auto first =
+        duel::ToMaterialIndex({duel::MaterialKind::kDivinity, 7});
+    const auto second =
+        duel::ToMaterialIndex({duel::MaterialKind::kDivinity, 8});
+    Check(first.has_value());
+    Check(second.has_value());
+    json["data"]["materials"][*first] = Json::array(
+        {static_cast<int>(duel::Zone::kDeck), 32, -1, duel::kKnownToNone, 0});
+    json["data"]["materials"][*second] = Json::array(
+        {static_cast<int>(duel::Zone::kDeck), 32, -1, duel::kKnownToNone, 0});
+  });
+  reject([](Json& json) {
+    const auto first =
+        duel::ToMaterialIndex({duel::MaterialKind::kDivinity, 7});
+    const auto second =
+        duel::ToMaterialIndex({duel::MaterialKind::kDivinity, 8});
+    Check(first.has_value());
+    Check(second.has_value());
+    json["data"]["materials"][*first] = Json::array(
+        {static_cast<int>(duel::Zone::kDeck), 32, -1, duel::kKnownToNone, 0});
+    json["data"]["materials"][*second] = Json::array(
+        {static_cast<int>(duel::Zone::kDeck), 33, -1, duel::kKnownToNone, 0});
   });
   reject([](Json& json) { json["data"]["tracks"][0] = 4; });
   reject([](Json& json) {
