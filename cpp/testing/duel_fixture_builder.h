@@ -54,6 +54,11 @@ class DuelFixtureBuilder {
     return *this;
   }
 
+  DuelFixtureBuilder& SetPendingMilitary(PendingMilitary pending_military) {
+    data_.pending_military = pending_military;
+    return *this;
+  }
+
   DuelFixtureBuilder& SetSenate(
       Player player, std::array<std::uint8_t, 6> influence,
       std::uint8_t reserve) {

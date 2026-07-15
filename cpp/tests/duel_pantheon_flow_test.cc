@@ -17,6 +17,9 @@ namespace generated = open_spiel::seven_wonders_duel::generated;
 namespace rules = open_spiel::seven_wonders_duel::rules;
 namespace testing = open_spiel::seven_wonders_duel::testing;
 
+constexpr std::array<int, 10> kExpectedMythologyTypes{1, 1, 2, 2, 3,
+                                                       3, 4, 4, 5, 5};
+
 void Check(bool condition,
            std::source_location location = std::source_location::current()) {
   if (!condition) {
@@ -426,7 +429,9 @@ void EveryMythologyTypeSupportsOneAndTwoPrivateCandidates() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   const std::array<int, 5> first_divinities{1, 4, 7, 10, 13};
   for (open_spiel::Player actor = 0; actor < 2; ++actor) {
-    for (int type = 1; type <= 5; ++type) {
+    for (int token_id = 1; token_id <= 10; ++token_id) {
+      const int type = kExpectedMythologyTypes[token_id - 1];
+      Check(generated::kMythologyTokens[token_id - 1].type == type);
       for (int count = 1; count <= 2; ++count) {
         duel::GlobalTracks tracks;
         tracks.age = 1;
@@ -447,7 +452,7 @@ void EveryMythologyTypeSupportsOneAndTwoPrivateCandidates() {
                            duel::kKnownToNone, 0})
             .SetPlacement(
                 {duel::MaterialKind::kMythology,
-                 static_cast<std::int16_t>(type * 2 - 1)},
+                 static_cast<std::int16_t>(token_id)},
                 {duel::Zone::kBoard, 17, -1, duel::kKnownToBoth, FaceUp()});
         const int deck_size = count == 2 ? 3 : 1;
         for (int index = 0; index < count; ++index) {
@@ -473,9 +478,13 @@ void EveryMythologyTypeSupportsOneAndTwoPrivateCandidates() {
         Check(selecting.current ==
               duel::NodeFrame{duel::NodeKind::kChooseAndPlaceDivinity,
                               actor});
-        Check(selecting.materials[Material(
-                  duel::MaterialKind::kMythology, type * 2 - 1)]
-                  .owner == actor);
+        Check(selecting.materials[Material(duel::MaterialKind::kMythology,
+                                           token_id)] ==
+              duel::MaterialPlacement{
+                  duel::Zone::kPlayerArea,
+                  static_cast<std::int16_t>(token_id),
+                  static_cast<std::int8_t>(actor), duel::kKnownToBoth,
+                  FaceUp()});
         for (int index = 0; index < count; ++index) {
           const auto& candidate = selecting.materials[Material(
               duel::MaterialKind::kDivinity,
@@ -843,7 +852,8 @@ void EveryMythologyTokenMakesItsGrandTempleFreeWithoutConsumption() {
     tracks.age = 3;
     tracks.game_start_player = 0;
     tracks.age_start_player = 0;
-    const int type = generated::kMythologyTokens[token_id - 1].type;
+    const int type = kExpectedMythologyTypes[token_id - 1];
+    Check(generated::kMythologyTokens[token_id - 1].type == type);
     const int temple_id = 86 + type;
     testing::DuelFixtureBuilder builder(game);
     builder.SetCurrent({duel::NodeKind::kPlayerTurn, 0})
@@ -1001,10 +1011,15 @@ void EveryOfferingSubsetIsPaidAndConsumedExactly() {
       const auto& offering =
           data.materials[Material(duel::MaterialKind::kOffering, id)];
       if ((mask & (1 << (id - 1))) != 0) {
-        Check(offering.zone == duel::Zone::kDiscard);
+        Check(offering ==
+              duel::MaterialPlacement{duel::Zone::kDiscard,
+                                      static_cast<std::int16_t>(id), -1,
+                                      duel::kKnownToBoth, FaceUp()});
       } else {
-        Check(offering.zone == duel::Zone::kPlayerArea);
-        Check(offering.owner == 0);
+        Check(offering ==
+              duel::MaterialPlacement{duel::Zone::kPlayerArea,
+                                      static_cast<std::int16_t>(id), 0,
+                                      duel::kKnownToBoth, FaceUp()});
       }
     }
     CheckRoundTrip(game, *state);

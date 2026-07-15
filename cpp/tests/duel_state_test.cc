@@ -875,6 +875,47 @@ void DeserializeRejectsMalformedOrMismatchedState() {
     json["data"]["pending_turn"] = Json::array({0, 0});
   });
   reject([](Json& json) {
+    json["data"]["current"] = Json::array(
+        {static_cast<int>(duel::NodeKind::kRemoveInfluence), 0});
+    json["data"]["pending_turn"] = Json::array({0, 0});
+    json["data"]["senate_influence"][1][0] = 1;
+    json["data"]["senate_reserve"][1] = 11;
+    json["data"]["terminal"] =
+        Json::array({static_cast<int>(duel::TerminalReason::kNone),
+                     open_spiel::kInvalidPlayer});
+  });
+  const auto set_pending_military = [](Json& json, duel::NodeKind current,
+                                       int remaining_steps,
+                                       int conflict_position) {
+    json["data"]["current"] =
+        Json::array({static_cast<int>(current), 0});
+    json["data"]["pending_turn"] = Json::array({0, 0});
+    json["data"]["pending_military"] =
+        Json::array({0, remaining_steps, 1});
+    json["data"]["tracks"][1] = 0;
+    json["data"]["tracks"][3] = conflict_position;
+    json["data"]["terminal"] =
+        Json::array({static_cast<int>(duel::TerminalReason::kNone),
+                     open_spiel::kInvalidPlayer});
+  };
+  reject([&](Json& json) {
+    set_pending_military(json, duel::NodeKind::kPlaceInfluence, 0, 0);
+    json["data"]["tracks"][5][0] =
+        static_cast<int>(duel::MilitaryTokenState::kApplied);
+  });
+  reject([&](Json& json) {
+    set_pending_military(json, duel::NodeKind::kRemoveInfluence, 0, 0);
+    json["data"]["tracks"][5][1] =
+        static_cast<int>(duel::MilitaryTokenState::kApplied);
+    json["data"]["senate_influence"][1][0] = 1;
+    json["data"]["senate_reserve"][1] = 11;
+  });
+  reject([&](Json& json) {
+    set_pending_military(json, duel::NodeKind::kPlaceInfluence, 1, 3);
+    json["data"]["tracks"][5][1] =
+        static_cast<int>(duel::MilitaryTokenState::kApplied);
+  });
+  reject([](Json& json) {
     json["data"].erase("pending_opponent_building_type");
   });
   reject([](Json& json) {

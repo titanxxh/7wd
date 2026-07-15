@@ -28,7 +28,7 @@ inline constexpr std::size_t kMaxVisibleEvents =
     kMaxGameLength + kMaxChanceNodesInHistory + generated::kMaterialCount;
 inline constexpr int kStateFormatVersion = 7;
 inline constexpr std::string_view kStateSchemaSha256 =
-    "3beecff4f0c2f2c3e26a18c7d64b21b1f9be51da45e82b9ce074fc91f8ced235";
+    "eb0494c5aeb434e192169f46f6a179d21de000075169451e601d033fafd498b6";
 inline constexpr std::string_view kObservationSchemaSha256 =
     kStateSchemaSha256;
 
@@ -223,6 +223,15 @@ enum class NodeKind : std::uint8_t {
   kChooseEnkiProgressToken,
   kPlaceSnakeToken,
   kTakeBuilding,
+  kDiscardAgeCard,
+  kDeconstructWonder,
+  kConstructWonderWithDiscardedBuilding,
+  kTakeUnconstructedWonder,
+  kPlaceMinervaToken,
+  kDiscardMilitaryToken,
+  kApplyMilitaryToken,
+  kChooseDivinityFromTopCards,
+  kRemoveInfluence,
   kCount,
 };
 
@@ -308,6 +317,14 @@ struct PendingTurn {
                                    const PendingTurn&) = default;
 };
 
+struct PendingMilitary {
+  Player actor = kInvalidPlayer;
+  std::int8_t remaining_steps = 0;
+  std::int8_t direction = 0;
+  friend constexpr bool operator==(const PendingMilitary&,
+                                   const PendingMilitary&) = default;
+};
+
 struct DuelStateData {
   NodeFrame current;
   std::vector<NodeFrame> pending;
@@ -321,6 +338,7 @@ struct DuelStateData {
   std::array<std::uint32_t, kChanceScopeCount> chance_invocation_counters{};
   std::optional<PendingShuffle> pending_shuffle;
   std::optional<PendingTurn> pending_turn;
+  std::optional<PendingMilitary> pending_military;
   generated::BuildingType pending_opponent_building_type =
       generated::BuildingType::kNone;
   friend bool operator==(const DuelStateData&, const DuelStateData&) = default;
@@ -328,7 +346,7 @@ struct DuelStateData {
 
 inline constexpr std::size_t kMaxPendingNodes = 16;
 inline constexpr int kObservationHeaderWidth =
-    40 + static_cast<int>(kMaxPendingNodes) * 2;
+    44 + static_cast<int>(kMaxPendingNodes) * 2;
 inline constexpr int kPlacementTensorWidth = 6;
 inline constexpr int kVisibleEventTensorWidth = 14;
 inline constexpr int kObservationTensorSize =
