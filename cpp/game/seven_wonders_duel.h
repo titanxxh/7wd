@@ -26,9 +26,9 @@ inline constexpr std::string_view kChanceScopeRegistrySha256 =
     "ce6e5b115bac55781672c828b8bea4f800a7907068d3253827f4ab7749ed89b0";
 inline constexpr std::size_t kMaxVisibleEvents =
     kMaxGameLength + kMaxChanceNodesInHistory + generated::kMaterialCount;
-inline constexpr int kStateFormatVersion = 6;
+inline constexpr int kStateFormatVersion = 7;
 inline constexpr std::string_view kStateSchemaSha256 =
-    "f62ed97a4474c90e3773ad9477558590ea1301e737f512f491455acec1be004d";
+    "c77108a0e93f15542278de8531a372f6a371a180118ca9cd460a9431782c3487";
 inline constexpr std::string_view kObservationSchemaSha256 =
     kStateSchemaSha256;
 
@@ -196,6 +196,7 @@ struct MaterialPlacement {
 
 struct PlayerState {
   std::int32_t coins = 0;
+  std::int32_t astarte_coins = 0;
   friend constexpr bool operator==(const PlayerState&,
                                    const PlayerState&) = default;
 };
@@ -210,6 +211,7 @@ enum class NodeKind : std::uint8_t {
   kPlayerTurn,
   kChooseDiscardedBuilding,
   kChooseProgressTokenFromBox,
+  kChooseAndPlaceDivinity,
   kChooseOpponentBuilding,
   kChooseConspiracy,
   kChooseConspireRemnantPosition,
@@ -324,7 +326,7 @@ struct DuelStateData {
 
 inline constexpr std::size_t kMaxPendingNodes = 16;
 inline constexpr int kObservationHeaderWidth =
-    38 + static_cast<int>(kMaxPendingNodes) * 2;
+    40 + static_cast<int>(kMaxPendingNodes) * 2;
 inline constexpr int kPlacementTensorWidth = 6;
 inline constexpr int kVisibleEventTensorWidth = 14;
 inline constexpr int kObservationTensorSize =

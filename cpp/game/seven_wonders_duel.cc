@@ -143,6 +143,21 @@ std::int32_t CoinBalance(std::int64_t coins) {
   return static_cast<std::int32_t>(coins);
 }
 
+std::int64_t SpendableCoins(const DuelStateData& data, Player player) {
+  CheckPlayer(player);
+  return static_cast<std::int64_t>(data.players[player].coins) +
+         data.players[player].astarte_coins;
+}
+
+void SpendCoins(DuelStateData& data, Player player, int amount) {
+  CheckPlayer(player);
+  SPIEL_CHECK_GE(amount, 0);
+  SPIEL_CHECK_GE(SpendableCoins(data, player), amount);
+  const int treasury = std::min(data.players[player].coins, amount);
+  data.players[player].coins -= treasury;
+  data.players[player].astarte_coins -= amount - treasury;
+}
+
 void RequireObjectKeys(
     const Json& json,
     std::initializer_list<std::string_view> expected_keys) {
@@ -316,6 +331,20 @@ std::vector<std::int16_t> DraftPositionsTopToBottom(int age) {
   return positions;
 }
 
+std::optional<std::int16_t> DraftPositionForTokenSlot(int age, int slot) {
+  if (age < 1 || age > 3 || slot < 0) return std::nullopt;
+  const auto& rows = AgoraRows()[age - 1];
+  int remaining = slot;
+  for (std::size_t row = 0; row < rows.size(); ++row) {
+    if (remaining < static_cast<int>(rows[row].size())) {
+      return EncodeDraftPosition(age, static_cast<int>(row) + 1,
+                                 rows[row][remaining]);
+    }
+    remaining -= rows[row].size();
+  }
+  return std::nullopt;
+}
+
 void PlaceDraft(DuelStateData& data, int age,
                 const std::vector<MaterialIndex>& materials) {
   const std::vector<std::int16_t> positions =
@@ -408,12 +437,14 @@ void AppendPublicAction(DuelStateData& data, Player actor, Action action) {
   }
 }
 
-void AppendPrivateAction(DuelStateData& data, Player actor, Action action) {
+void AppendPrivateAction(DuelStateData& data, Player actor, Action action,
+                         Zone public_zone = Zone::kBox,
+                         std::int16_t public_position = 0) {
   data.visible_history[actor].push_back(
       {VisibleEventKind::kObservedAction, actor, action, kNoMaterialIndex});
   data.visible_history[1 - actor].push_back(
       {VisibleEventKind::kPrivateActionOccurred, actor, kInvalidAction,
-       kNoMaterialIndex});
+       kNoMaterialIndex, public_zone, public_position});
 }
 
 void AppendDiscovery(DuelStateData& data, Player actor,
@@ -519,6 +550,60 @@ void RevealAvailableDraft(DuelStateData& data) {
   }
 }
 
+std::vector<MaterialIndex> MythologySelectionCandidates(
+    const DuelStateData& data, Player player) {
+  std::vector<MaterialIndex> candidates;
+  std::array<bool, 3> positions{};
+  int type = 0;
+  for (MaterialIndex material : Materials(MaterialKind::kDivinity)) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone != Zone::kSelection || placement.position <= 1700 ||
+        placement.position > 1702) {
+      continue;
+    }
+    SPIEL_CHECK_EQ(placement.owner, -1);
+    SPIEL_CHECK_EQ(placement.known_to, KnownToPlayer(player));
+    SPIEL_CHECK_EQ(placement.flags, 0);
+    const auto ref = ToMaterialRef(material);
+    SPIEL_CHECK_TRUE(ref.has_value());
+    const int candidate_type = generated::kDivinities[ref->id - 1].type;
+    SPIEL_CHECK_GE(candidate_type, 1);
+    SPIEL_CHECK_LE(candidate_type, 5);
+    if (type == 0) {
+      type = candidate_type;
+    } else {
+      SPIEL_CHECK_EQ(candidate_type, type);
+    }
+    const int position = placement.position - 1700;
+    SPIEL_CHECK_TRUE(!positions[position]);
+    positions[position] = true;
+    candidates.push_back(material);
+  }
+  std::sort(candidates.begin(), candidates.end(), [&](MaterialIndex left,
+                                                       MaterialIndex right) {
+    return std::tie(data.materials[left].position, left) >
+           std::tie(data.materials[right].position, right);
+  });
+  SPIEL_CHECK_LE(candidates.size(), 2);
+  for (std::size_t position = 1; position <= candidates.size(); ++position) {
+    SPIEL_CHECK_TRUE(positions[position]);
+  }
+  return candidates;
+}
+
+bool HasEmptyPantheonSpace(const DuelStateData& data) {
+  std::array<bool, 7> occupied{};
+  for (MaterialIndex material : Materials(MaterialKind::kDivinity)) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone == Zone::kPantheon && placement.position >= 1 &&
+        placement.position <= 6) {
+      occupied[placement.position] = true;
+    }
+  }
+  return std::find(occupied.begin() + 1, occupied.end(), false) !=
+         occupied.end();
+}
+
 void EndGame(DuelStateData& data, TerminalReason reason, Player winner) {
   data.current = {NodeKind::kTerminal, kTerminalPlayerId};
   data.pending.clear();
@@ -574,11 +659,62 @@ void ApplyCivilianTerminal(DuelStateData& data) {
   }
 }
 
+void RevealPantheonForAgeTwo(DuelStateData& data, Player actor) {
+  std::array<bool, 7> occupied{};
+  for (MaterialIndex material : Materials(MaterialKind::kDivinity)) {
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone == Zone::kPantheon && placement.position >= 1 &&
+        placement.position <= 6) {
+      occupied[placement.position] = true;
+    }
+  }
+  int empty_space = 0;
+  for (int space = 1; space <= 6; ++space) {
+    if (!occupied[space]) {
+      empty_space = space;
+      break;
+    }
+  }
+  const MaterialIndex gate = Material(MaterialKind::kDivinity, 16);
+  if (empty_space != 0 && data.materials[gate].zone == Zone::kDeck) {
+    data.materials[gate] = {
+        Zone::kPantheon, static_cast<std::int16_t>(empty_space), -1,
+        kKnownToBoth, static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+    AppendDiscovery(data, actor, gate);
+  }
+  for (MaterialIndex material : Materials(MaterialKind::kDivinity)) {
+    MaterialPlacement& placement = data.materials[material];
+    if (placement.zone != Zone::kPantheon) continue;
+    if (placement.known_to == kKnownToBoth &&
+        HasFlag(placement, MaterialFlag::kFaceUp)) {
+      continue;
+    }
+    placement.known_to = kKnownToBoth;
+    placement.flags |= static_cast<MaterialFlags>(MaterialFlag::kFaceUp);
+    AppendDiscovery(data, actor, material);
+  }
+  for (MaterialIndex material : Materials(MaterialKind::kOffering)) {
+    MaterialPlacement& placement = data.materials[material];
+    if (placement.zone != Zone::kBoard) continue;
+    if (placement.known_to == kKnownToBoth &&
+        HasFlag(placement, MaterialFlag::kFaceUp)) {
+      continue;
+    }
+    placement.known_to = kKnownToBoth;
+    placement.flags |= static_cast<MaterialFlags>(MaterialFlag::kFaceUp);
+    AppendDiscovery(data, actor, material);
+  }
+}
+
+bool BeginAttachedTokenResolution(DuelStateData& data, Player actor,
+                                  bool extra_turn);
+
 void FinishTurn(DuelStateData& data, Player actor, bool extra_turn) {
   SPIEL_CHECK_TRUE(!data.pending_turn.has_value());
   SPIEL_CHECK_TRUE(data.pending.empty());
   SPIEL_CHECK_TRUE(data.pending_opponent_building_type ==
                    generated::BuildingType::kNone);
+  if (BeginAttachedTokenResolution(data, actor, extra_turn)) return;
   RevealAvailableDraft(data);
   if (ApplyImmediateTerminal(data)) return;
   if (rules::HasDraftBuildings(data, data.tracks.age)) {
@@ -592,6 +728,7 @@ void FinishTurn(DuelStateData& data, Player actor, bool extra_turn) {
     return;
   }
   ++data.tracks.age;
+  if (data.tracks.age == 2) RevealPantheonForAgeTwo(data, actor);
   RevealOddRows(data, data.tracks.age);
   RevealAvailableDraft(data);
   Player decider = actor;
@@ -964,8 +1101,7 @@ std::vector<MaterialIndex> DivinityDeckCandidates(const DuelStateData& data,
     SPIEL_CHECK_GT(placement.position, type * 10);
     SPIEL_CHECK_LE(placement.position, type * 10 + 3);
     SPIEL_CHECK_EQ(placement.owner, -1);
-    SPIEL_CHECK_TRUE(placement.known_to == kKnownToNone ||
-                     placement.known_to == kKnownToBoth);
+    SPIEL_CHECK_LE(placement.known_to, kKnownToBoth);
     SPIEL_CHECK_EQ(placement.flags, 0);
     const int position = placement.position - type * 10;
     SPIEL_CHECK_TRUE(!positions[position]);
@@ -982,6 +1118,62 @@ std::vector<MaterialIndex> DivinityDeckCandidates(const DuelStateData& data,
     SPIEL_CHECK_TRUE(positions[position]);
   }
   return candidates;
+}
+
+bool BeginAttachedTokenResolution(DuelStateData& data, Player actor,
+                                  bool extra_turn) {
+  if (data.tracks.age != 1 && data.tracks.age != 2) return false;
+  std::vector<std::int16_t> available_positions;
+  for (MaterialIndex building :
+       rules::AvailableDraftBuildings(data, data.tracks.age)) {
+    const MaterialPlacement& placement = data.materials[building];
+    if (placement.known_to != kKnownToBoth ||
+        !HasFlag(placement, MaterialFlag::kFaceUp)) {
+      available_positions.push_back(placement.position);
+    }
+  }
+  if (available_positions.empty()) return false;
+  std::sort(available_positions.begin(), available_positions.end());
+
+  const MaterialKind token_kind = data.tracks.age == 1
+                                      ? MaterialKind::kMythology
+                                      : MaterialKind::kOffering;
+  for (MaterialIndex token : Materials(token_kind)) {
+    MaterialPlacement& token_placement = data.materials[token];
+    if (token_placement.zone != Zone::kBoard) continue;
+    const auto draft_position = DraftPositionForTokenSlot(
+        data.tracks.age, token_placement.position);
+    SPIEL_CHECK_TRUE(draft_position.has_value());
+    if (!std::binary_search(available_positions.begin(),
+                            available_positions.end(), *draft_position)) {
+      continue;
+    }
+    const auto token_ref = ToMaterialRef(token);
+    SPIEL_CHECK_TRUE(token_ref.has_value());
+    token_placement = {
+        Zone::kPlayerArea, token_ref->id, static_cast<std::int8_t>(actor),
+        kKnownToBoth, static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+    AppendDiscovery(data, actor, token);
+    if (token_kind == MaterialKind::kOffering) continue;
+
+    const int type = generated::kMythologyTokens[token_ref->id - 1].type;
+    const std::vector<MaterialIndex> deck =
+        DivinityDeckCandidates(data, type);
+    const std::vector<MaterialIndex> candidates =
+        Prefix(deck, std::min<std::size_t>(2, deck.size()));
+    if (candidates.empty()) continue;
+    PlaceOrder(data, candidates, Zone::kSelection,
+               static_cast<int>(1700 + candidates.size()),
+               KnownToPlayer(actor));
+    for (MaterialIndex candidate : candidates) {
+      AppendPrivateDiscovery(data, actor, candidate);
+    }
+    BeginPendingTurn(data, actor, extra_turn);
+    data.current = {NodeKind::kChooseAndPlaceDivinity, actor};
+    data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+    return true;
+  }
+  return false;
 }
 
 std::vector<MaterialIndex> DivineTheaterCandidates(
@@ -1150,7 +1342,6 @@ bool ResolveConstructedBuilding(DuelStateData& data, Player actor,
       static_cast<MaterialFlags>(MaterialFlag::kFaceUp) |
           static_cast<MaterialFlags>(MaterialFlag::kConstructed)};
   ApplyBuildingScalars(data, actor, building);
-  RevealAvailableDraft(data);
   if (ApplyImmediateTerminal(data)) return true;
   if (science_pair && HasBoardProgressToken(data)) {
     data.current = {NodeKind::kChooseProgressToken, actor};
@@ -1160,9 +1351,51 @@ bool ResolveConstructedBuilding(DuelStateData& data, Player actor,
   return false;
 }
 
+std::vector<MaterialIndex> DivinityOfferings(
+    const generated::CanonicalAction& canonical) {
+  std::vector<MaterialIndex> offerings;
+  for (std::size_t index = 1; index < canonical.argument_count; ++index) {
+    offerings.push_back(
+        Material(MaterialKind::kOffering, canonical.arguments[index]));
+  }
+  return offerings;
+}
+
+void ResolvePaidDivinity(DuelStateData& data, Player actor,
+                         const generated::CanonicalAction& canonical) {
+  const MaterialIndex divinity =
+      Material(MaterialKind::kDivinity, canonical.arguments[0]);
+  const auto divinity_ref = ToMaterialRef(divinity);
+  SPIEL_CHECK_TRUE(divinity_ref.has_value());
+  const std::vector<MaterialIndex> offerings = DivinityOfferings(canonical);
+  const int cost =
+      rules::PantheonActivationCost(data, actor, divinity, offerings);
+  SpendCoins(data, actor, cost);
+  for (MaterialIndex offering : offerings) {
+    const auto offering_ref = ToMaterialRef(offering);
+    SPIEL_CHECK_TRUE(offering_ref.has_value());
+    data.materials[offering] = {
+        Zone::kDiscard, offering_ref->id, -1, kKnownToBoth,
+        static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+  }
+  data.materials[divinity] = {
+      Zone::kPlayerArea, divinity_ref->id, static_cast<std::int8_t>(actor),
+      kKnownToBoth, static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
+  BeginPendingTurn(data, actor, false);
+  if (divinity_ref->id == 4) data.players[actor].astarte_coins += 7;
+  ApplyItemScalars(data, actor,
+                   generated::kDivinities[divinity_ref->id - 1].item);
+  if (!ApplyImmediateTerminal(data)) FinishPendingTurn(data);
+}
+
 bool ApplyMainAction(DuelStateData& data, Action action,
                      const generated::CanonicalAction& canonical) {
   const Player actor = data.current.actor;
+  if (canonical.kind == generated::ActionKind::kActivateDivinity) {
+    AppendPublicAction(data, actor, action);
+    ResolvePaidDivinity(data, actor, canonical);
+    return false;
+  }
   const std::int16_t building_id = canonical.arguments[0];
   const MaterialIndex building_material =
       Material(MaterialKind::kBuilding, building_id);
@@ -1183,9 +1416,7 @@ bool ApplyMainAction(DuelStateData& data, Action action,
   if (canonical.kind == generated::ActionKind::kConstructBuilding) {
     const rules::PaymentPlan payment =
         rules::MinimumPayment(data, actor, building_material);
-    data.players[actor].coins = CoinBalance(
-        static_cast<std::int64_t>(data.players[actor].coins) -
-        payment.coin_cost);
+    SpendCoins(data, actor, payment.coin_cost);
     BeginPendingTurn(data, actor, false);
     if (!ResolveConstructedBuilding(data, actor, building_material)) {
       FinishPendingTurn(data);
@@ -1201,9 +1432,7 @@ bool ApplyMainAction(DuelStateData& data, Action action,
   const generated::WonderData& wonder = generated::kWonders[wonder_id - 1];
   const rules::PaymentPlan payment =
       rules::MinimumPayment(data, actor, wonder_material);
-  data.players[actor].coins = CoinBalance(
-      static_cast<std::int64_t>(data.players[actor].coins) -
-      payment.coin_cost);
+  SpendCoins(data, actor, payment.coin_cost);
   data.materials[building_material] = {
       Zone::kWonderFoundation, wonder_id, static_cast<std::int8_t>(actor),
       kKnownToBoth, static_cast<MaterialFlags>(MaterialFlag::kFaceUp)};
@@ -1216,7 +1445,6 @@ bool ApplyMainAction(DuelStateData& data, Action action,
   if (rules::BuiltWonderCount(data) == 7) {
     RemoveUnconstructedWonders(data);
   }
-  RevealAvailableDraft(data);
   if (ApplyImmediateTerminal(data)) return false;
   if (wonder.discard_opponent_building !=
       generated::BuildingType::kNone) {
@@ -1335,6 +1563,41 @@ void ApplyProgressFromBoxChoice(
                     : MaterialPlacement{Zone::kBox, 0, -1, kKnownToNone, 0};
   }
   AppendDiscovery(data, actor, selected);
+  FinishPendingTurn(data);
+}
+
+void ApplyMythologyDivinityChoice(
+    DuelStateData& data, Action action,
+    const generated::CanonicalAction& canonical) {
+  const Player actor = data.current.actor;
+  const MaterialIndex selected =
+      Material(MaterialKind::kDivinity, canonical.arguments[0]);
+  const int space = canonical.arguments[1];
+  const std::vector<MaterialIndex> candidates =
+      MythologySelectionCandidates(data, actor);
+  const auto selected_ref = ToMaterialRef(selected);
+  SPIEL_CHECK_TRUE(selected_ref.has_value());
+  const int type = generated::kDivinities[selected_ref->id - 1].type;
+  AppendPrivateAction(data, actor, action, Zone::kPantheon,
+                      static_cast<std::int16_t>(space));
+
+  std::vector<MaterialIndex> returned;
+  for (MaterialIndex candidate : candidates) {
+    if (candidate != selected) returned.push_back(candidate);
+  }
+  const std::vector<MaterialIndex> deck =
+      DivinityDeckCandidates(data, type);
+  for (MaterialIndex remnant : returned) {
+    const auto remnant_ref = ToMaterialRef(remnant);
+    SPIEL_CHECK_TRUE(remnant_ref.has_value());
+    data.materials[remnant] = {
+        Zone::kDeck,
+        static_cast<std::int16_t>(type * 10 + deck.size() + 1), -1,
+        KnownToPlayer(actor), 0};
+  }
+  data.materials[selected] = {
+      Zone::kPantheon, static_cast<std::int16_t>(space), -1,
+      KnownToPlayer(actor), 0};
   FinishPendingTurn(data);
 }
 
@@ -1600,6 +1863,7 @@ void ValidateNode(const NodeFrame& node) {
     case NodeKind::kPlayerTurn:
     case NodeKind::kChooseDiscardedBuilding:
     case NodeKind::kChooseProgressTokenFromBox:
+    case NodeKind::kChooseAndPlaceDivinity:
     case NodeKind::kChooseOpponentBuilding:
     case NodeKind::kChooseConspiracy:
     case NodeKind::kChooseConspireRemnantPosition:
@@ -1634,8 +1898,10 @@ void ValidateEvent(const VisibleEvent& event) {
       SPIEL_CHECK_TRUE(IsPlayer(event.actor));
       SPIEL_CHECK_EQ(event.action, kInvalidAction);
       SPIEL_CHECK_EQ(event.material, kNoMaterialIndex);
-      SPIEL_CHECK_TRUE(event.zone == Zone::kBox);
-      SPIEL_CHECK_EQ(event.position, 0);
+      SPIEL_CHECK_TRUE(
+          (event.zone == Zone::kBox && event.position == 0) ||
+          (event.zone == Zone::kPantheon && event.position >= 1 &&
+           event.position <= 6));
       SPIEL_CHECK_EQ(event.owner, -1);
       SPIEL_CHECK_EQ(event.flags, 0);
       break;
@@ -1914,6 +2180,14 @@ void ValidateStateData(const DuelStateData& data) {
       SPIEL_CHECK_TRUE(
           !GreatLibrarySelectionCandidates(data, data.current.actor).empty());
       break;
+    case NodeKind::kChooseAndPlaceDivinity:
+      SPIEL_CHECK_TRUE(data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
+      SPIEL_CHECK_EQ(data.pending_turn->actor, data.current.actor);
+      SPIEL_CHECK_TRUE(
+          !MythologySelectionCandidates(data, data.current.actor).empty());
+      SPIEL_CHECK_TRUE(HasEmptyPantheonSpace(data));
+      break;
     case NodeKind::kChooseOpponentBuilding:
       SPIEL_CHECK_TRUE(data.pending_turn.has_value());
       SPIEL_CHECK_TRUE(data.pending.empty());
@@ -2048,6 +2322,18 @@ void ValidateStateData(const DuelStateData& data) {
   }
   for (Player player = 0; player < 2; ++player) {
     SPIEL_CHECK_GE(data.players[player].coins, 0);
+    SPIEL_CHECK_GE(data.players[player].astarte_coins, 0);
+    SPIEL_CHECK_LE(data.players[player].astarte_coins, 7);
+    if (data.players[player].astarte_coins > 0) {
+      const MaterialPlacement& astarte =
+          data.materials[Material(MaterialKind::kDivinity, 4)];
+      SPIEL_CHECK_TRUE(astarte.zone == Zone::kPlayerArea);
+      SPIEL_CHECK_EQ(astarte.owner, player);
+      SPIEL_CHECK_EQ(astarte.known_to, kKnownToBoth);
+      SPIEL_CHECK_EQ(
+          astarte.flags,
+          static_cast<MaterialFlags>(MaterialFlag::kFaceUp));
+    }
     SPIEL_CHECK_LE(static_cast<std::int64_t>(data.players[player].coins) +
                        MaximumFutureCoinGain(data, player),
                    std::numeric_limits<std::int32_t>::max());
@@ -2194,7 +2480,9 @@ Json EventJson(const VisibleEvent& event) {
          canonical->arguments[2], canonical->arguments[3]});
   }
   Json placement = nullptr;
-  if (event.kind == VisibleEventKind::kMaterialDiscovered) {
+  if (event.kind == VisibleEventKind::kMaterialDiscovered ||
+      (event.kind == VisibleEventKind::kPrivateActionOccurred &&
+       event.zone != Zone::kBox)) {
     placement = Json::array({static_cast<int>(event.zone), event.position,
                              event.owner, event.flags});
   }
@@ -2254,8 +2542,10 @@ Json PlayerViewJson(const DuelStateData& data, Player player) {
   view["materials"] = std::move(materials);
   view["player"] = player;
   view["players"] = Json::array(
-      {Json::array({data.players[0].coins}),
-       Json::array({data.players[1].coins})});
+      {Json::array(
+           {data.players[0].coins, data.players[0].astarte_coins}),
+       Json::array(
+           {data.players[1].coins, data.players[1].astarte_coins})});
   view["schema"] = kStateFormatVersion;
   view["schema_hash"] = kObservationSchemaSha256;
   view["senate"] = std::move(senate);
@@ -2299,6 +2589,8 @@ void WriteObservationTensor(const DuelStateData& data, Player player,
   values[offset++] = data.terminal.winner + 4;
   values[offset++] = data.players[0].coins;
   values[offset++] = data.players[1].coins;
+  values[offset++] = data.players[0].astarte_coins;
+  values[offset++] = data.players[1].astarte_coins;
   for (MilitaryTokenState token : data.tracks.military_tokens) {
     values[offset++] = static_cast<int>(token) + 1;
   }
@@ -2356,7 +2648,9 @@ void WriteEventTensor(const VisibleEvent& event, absl::Span<float> values) {
     }
   }
   values[9] = event.material == kNoMaterialIndex ? 0 : event.material + 1;
-  if (event.kind == VisibleEventKind::kMaterialDiscovered) {
+  if (event.kind == VisibleEventKind::kMaterialDiscovered ||
+      (event.kind == VisibleEventKind::kPrivateActionOccurred &&
+       event.zone != Zone::kBox)) {
     values[10] = static_cast<int>(event.zone) + 1;
     values[11] = event.position;
     values[12] = event.owner + 2;
@@ -2382,7 +2676,9 @@ Json SerializeData(const DuelStateData& data) {
     Json events = Json::array();
     for (const VisibleEvent& event : data.visible_history[player]) {
       Json placement = nullptr;
-      if (event.kind == VisibleEventKind::kMaterialDiscovered) {
+      if (event.kind == VisibleEventKind::kMaterialDiscovered ||
+          (event.kind == VisibleEventKind::kPrivateActionOccurred &&
+           event.zone != Zone::kBox)) {
         placement = Json::array({static_cast<int>(event.zone), event.position,
                                  event.owner, event.flags});
       }
@@ -2408,8 +2704,10 @@ Json SerializeData(const DuelStateData& data) {
                                        data.pending_turn->extra_turn ? 1 : 0})
                         : Json(nullptr);
   json["players"] = Json::array(
-      {Json::array({data.players[0].coins}),
-       Json::array({data.players[1].coins})});
+      {Json::array(
+           {data.players[0].coins, data.players[0].astarte_coins}),
+       Json::array(
+           {data.players[1].coins, data.players[1].astarte_coins})});
   json["senate_influence"] = data.senate_influence;
   json["senate_reserve"] = data.senate_reserve;
   json["terminal"] = Json::array(
@@ -2516,9 +2814,11 @@ DuelStateData ParseData(const Json& json) {
   const Json& players = json.at("players");
   RequireArraySize(players, 2);
   for (Player player = 0; player < 2; ++player) {
-    RequireArraySize(players.at(player), 1);
+    RequireArraySize(players.at(player), 2);
     data.players[player].coins =
         ReadInteger<std::int32_t>(players.at(player).at(0));
+    data.players[player].astarte_coins = static_cast<std::int32_t>(
+        ReadInteger(players.at(player).at(1), 0, 7));
   }
   const Json& materials = json.at("materials");
   RequireArraySize(materials, generated::kMaterialCount);
@@ -2599,8 +2899,10 @@ DuelStateData ParseData(const Json& json) {
               generated::kNumDistinctActions - 1)),
           static_cast<MaterialIndex>(
               ReadInteger(encoded.at(3), 0, kNoMaterialIndex))};
-      if ((event.kind == VisibleEventKind::kMaterialDiscovered) ==
-          encoded.at(4).is_null()) {
+      if ((event.kind == VisibleEventKind::kMaterialDiscovered &&
+           encoded.at(4).is_null()) ||
+          (event.kind == VisibleEventKind::kObservedAction &&
+           !encoded.at(4).is_null())) {
         SpielFatalError("Invalid visible event placement snapshot");
       }
       if (!encoded.at(4).is_null()) {
@@ -2869,21 +3171,11 @@ void DuelState::FinishShuffle(PendingShuffle completed) {
       for (MaterialIndex material : completed.outcome) {
         data_.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
       }
-      const bool public_selection =
-          completed.continuation.kind == NodeKind::kChooseDivinityFromDeck;
       PlaceOrder(data_, selected, Zone::kSelection,
-                 static_cast<int>(2800 + selected.size()),
-                 public_selection ? kKnownToBoth
-                                  : KnownToPlayer(completed.owner),
-                 public_selection
-                     ? static_cast<MaterialFlags>(MaterialFlag::kFaceUp)
-                     : 0);
+                 static_cast<int>(2800 + selected.size()), kKnownToBoth,
+                 static_cast<MaterialFlags>(MaterialFlag::kFaceUp));
       for (MaterialIndex material : selected) {
-        if (public_selection) {
-          AppendDiscovery(data_, completed.owner, material);
-        } else {
-          AppendPrivateDiscovery(data_, completed.owner, material);
-        }
+        AppendDiscovery(data_, completed.owner, material);
       }
       break;
     }
@@ -3151,6 +3443,30 @@ std::vector<Action> DuelState::LegalActions() const {
     std::sort(actions.begin(), actions.end());
     return actions;
   }
+  if (data_.current.kind == NodeKind::kChooseAndPlaceDivinity) {
+    std::vector<Action> actions;
+    std::array<bool, 7> occupied{};
+    for (MaterialIndex material : Materials(MaterialKind::kDivinity)) {
+      const MaterialPlacement& placement = data_.materials[material];
+      if (placement.zone == Zone::kPantheon && placement.position >= 1 &&
+          placement.position <= 6) {
+        occupied[placement.position] = true;
+      }
+    }
+    for (MaterialIndex material :
+         MythologySelectionCandidates(data_, data_.current.actor)) {
+      const auto ref = ToMaterialRef(material);
+      SPIEL_CHECK_TRUE(ref.has_value());
+      for (int space = 1; space <= 6; ++space) {
+        if (occupied[space]) continue;
+        actions.push_back(EncodePlayerAction(
+            generated::ActionKind::kChooseAndPlaceDivinity,
+            {ref->id, static_cast<std::int16_t>(space)}));
+      }
+    }
+    std::sort(actions.begin(), actions.end());
+    return actions;
+  }
   if (data_.current.kind == NodeKind::kChooseOpponentBuilding) {
     std::vector<Action> actions;
     for (MaterialIndex material : OpponentBuildingCandidates(
@@ -3280,6 +3596,54 @@ std::vector<Action> DuelState::LegalActions() const {
   if (data_.current.kind == NodeKind::kPlayerTurn) {
     std::vector<Action> actions;
     const Player player = data_.current.actor;
+    if (data_.tracks.age >= 2) {
+      std::vector<std::int16_t> owned_offerings;
+      for (std::int16_t id = 1;
+           id <= static_cast<std::int16_t>(generated::kOfferingTokens.size());
+           ++id) {
+        const MaterialIndex offering = Material(MaterialKind::kOffering, id);
+        const MaterialPlacement& placement = data_.materials[offering];
+        if (placement.zone == Zone::kPlayerArea && placement.owner == player) {
+          owned_offerings.push_back(id);
+        }
+      }
+      for (std::int16_t id = 1;
+           id <= static_cast<std::int16_t>(generated::kDivinities.size());
+           ++id) {
+        const MaterialIndex divinity = Material(MaterialKind::kDivinity, id);
+        const MaterialPlacement& placement = data_.materials[divinity];
+        if (placement.zone != Zone::kPantheon ||
+            placement.known_to != kKnownToBoth ||
+            !HasFlag(placement, MaterialFlag::kFaceUp)) {
+          continue;
+        }
+        const std::size_t subset_count =
+            std::size_t{1} << owned_offerings.size();
+        for (std::size_t mask = 0; mask < subset_count; ++mask) {
+          generated::CanonicalAction canonical{
+              generated::ActionKind::kActivateDivinity,
+              {{id, generated::kUnusedArgument, generated::kUnusedArgument,
+                generated::kUnusedArgument}},
+              1};
+          std::vector<MaterialIndex> offerings;
+          for (std::size_t index = 0; index < owned_offerings.size(); ++index) {
+            if ((mask & (std::size_t{1} << index)) == 0) continue;
+            canonical.arguments[canonical.argument_count++] =
+                owned_offerings[index];
+            offerings.push_back(Material(MaterialKind::kOffering,
+                                         owned_offerings[index]));
+          }
+          if (rules::PantheonActivationCost(data_, player, divinity,
+                                            offerings) >
+              SpendableCoins(data_, player)) {
+            continue;
+          }
+          const auto action = generated::EncodeAction(canonical);
+          SPIEL_CHECK_TRUE(action.has_value());
+          actions.push_back(*action);
+        }
+      }
+    }
     const int built_wonders = rules::BuiltWonderCount(data_);
     for (MaterialIndex material :
          rules::AvailableDraftBuildings(data_, data_.tracks.age)) {
@@ -3295,7 +3659,7 @@ std::vector<Action> DuelState::LegalActions() const {
           generated::ActionKind::kDiscardBuilding, {ref->id}));
       const rules::PaymentPlan building_payment =
           rules::MinimumPayment(data_, player, material);
-      if (data_.players[player].coins >= building_payment.coin_cost) {
+      if (SpendableCoins(data_, player) >= building_payment.coin_cost) {
         actions.push_back(EncodePlayerAction(
             generated::ActionKind::kConstructBuilding, {ref->id}));
       }
@@ -3314,7 +3678,7 @@ std::vector<Action> DuelState::LegalActions() const {
         }
         const rules::PaymentPlan wonder_payment =
             rules::MinimumPayment(data_, player, wonder);
-        if (data_.players[player].coins >= wonder_payment.coin_cost) {
+        if (SpendableCoins(data_, player) >= wonder_payment.coin_cost) {
           actions.push_back(EncodePlayerAction(
               generated::ActionKind::kConstructWonder,
               {ref->id, wonder_id}));
@@ -3548,6 +3912,9 @@ void DuelState::DoApplyAction(Action action) {
     case NodeKind::kChooseProgressTokenFromBox:
       ApplyProgressFromBoxChoice(next, action, *canonical);
       break;
+    case NodeKind::kChooseAndPlaceDivinity:
+      ApplyMythologyDivinityChoice(next, action, *canonical);
+      break;
     case NodeKind::kChooseOpponentBuilding:
       ApplyOpponentBuildingChoice(next, action, *canonical);
       break;
@@ -3588,11 +3955,31 @@ void DuelState::DoApplyAction(Action action) {
     default:
       SpielFatalError("Invalid 7 Wonders Duel player node");
   }
+  const MaterialIndex enki = Material(MaterialKind::kDivinity, 1);
+  const MaterialPlacement& old_enki = data_.materials[enki];
+  const MaterialPlacement& new_enki = next.materials[enki];
+  const bool enki_became_public =
+      (old_enki.known_to != kKnownToBoth ||
+       !HasFlag(old_enki, MaterialFlag::kFaceUp)) &&
+      new_enki.known_to == kKnownToBoth &&
+      HasFlag(new_enki, MaterialFlag::kFaceUp);
+  if (enki_became_public) {
+    SPIEL_CHECK_TRUE(!runtime_shuffle.has_value() ||
+                     *runtime_shuffle == ChanceScope::kEnkiBox);
+    runtime_shuffle = ChanceScope::kEnkiBox;
+  }
   if (runtime_shuffle) {
-    SPIEL_CHECK_TRUE(next.pending_turn.has_value());
+    SPIEL_CHECK_TRUE(*runtime_shuffle == ChanceScope::kGreatLibraryBox ||
+                     *runtime_shuffle == ChanceScope::kEnkiBox);
+    if (*runtime_shuffle == ChanceScope::kGreatLibraryBox) {
+      SPIEL_CHECK_TRUE(next.pending_turn.has_value());
+    }
     DuelState staged(*this);
     staged.data_ = std::move(next);
-    const Player owner = staged.data_.pending_turn->actor;
+    const Player owner = staged.data_.pending_turn.has_value()
+                             ? staged.data_.pending_turn->actor
+                             : data_.current.actor;
+    CheckPlayer(owner);
     const NodeFrame continuation = staged.data_.current;
     const TerminalResult continuation_terminal = staged.data_.terminal;
     staged.StartShuffle(*runtime_shuffle,

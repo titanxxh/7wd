@@ -353,11 +353,10 @@ void ColossusMovesBothDirectionsAndCanWinImmediately() {
   Check(terminal->IsTerminal());
   Check(testing::DuelFixtureBuilder::Data(*terminal).terminal ==
         duel::TerminalResult{duel::TerminalReason::kMilitary, 0});
-  const auto& revealed =
+  const auto& covered =
       Placement(*terminal, duel::MaterialKind::kBuilding, 24);
-  Check(revealed.known_to == duel::kKnownToBoth);
-  Check((revealed.flags &
-         static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)) != 0);
+  Check(covered.known_to == duel::kKnownToNone);
+  Check(covered.flags == 0);
   CheckRoundTrip(game, *terminal);
 }
 

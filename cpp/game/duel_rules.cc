@@ -182,6 +182,17 @@ PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
         HasBuiltBuilding(data, player, building.linked_building)) {
       return PaymentPlan{0, true, {}};
     }
+    if (building.linked_building < 0) {
+      const int mythology_type = -building.linked_building;
+      for (std::int16_t id = 1;
+           id <= static_cast<std::int16_t>(generated::kMythologyTokens.size());
+           ++id) {
+        if (generated::kMythologyTokens[id - 1].type == mythology_type &&
+            IsOwnedBy(data, Material(MaterialKind::kMythology, id), player)) {
+          return PaymentPlan{0, true, {}};
+        }
+      }
+    }
   }
 
   const ItemData& item = Item(*target_ref);
@@ -278,6 +289,41 @@ int PantheonActivationCost(const DuelStateData& data, Player player,
   cost = std::max<std::int64_t>(0, cost - offering_discount);
   SPIEL_CHECK_LE(cost, std::numeric_limits<int>::max());
   return static_cast<int>(cost);
+}
+
+int PantheonActivationCost(const DuelStateData& data, Player player,
+                           MaterialIndex divinity,
+                           std::span<const MaterialIndex> offerings) {
+  CheckPlayer(player);
+  const auto divinity_ref = ToMaterialRef(divinity);
+  SPIEL_CHECK_TRUE(divinity_ref.has_value());
+  SPIEL_CHECK_TRUE(divinity_ref->kind == MaterialKind::kDivinity);
+  const MaterialPlacement& placement = data.materials[divinity];
+  SPIEL_CHECK_TRUE(placement.zone == Zone::kPantheon);
+  SPIEL_CHECK_GE(placement.position, 1);
+  SPIEL_CHECK_LE(placement.position, 6);
+  SPIEL_CHECK_TRUE(data.tracks.game_start_player == 0 ||
+                   data.tracks.game_start_player == 1);
+  const int printed_cost = player == data.tracks.game_start_player
+                               ? 9 - placement.position
+                               : placement.position + 2;
+  int offering_discount = 0;
+  MaterialIndex previous = kNoMaterialIndex;
+  for (MaterialIndex offering : offerings) {
+    const auto offering_ref = ToMaterialRef(offering);
+    SPIEL_CHECK_TRUE(offering_ref.has_value());
+    SPIEL_CHECK_TRUE(offering_ref->kind == MaterialKind::kOffering);
+    SPIEL_CHECK_TRUE(previous == kNoMaterialIndex || previous < offering);
+    previous = offering;
+    const MaterialPlacement& offering_placement = data.materials[offering];
+    SPIEL_CHECK_TRUE(offering_placement.zone == Zone::kPlayerArea);
+    SPIEL_CHECK_EQ(offering_placement.owner, player);
+    offering_discount +=
+        generated::kOfferingTokens[offering_ref->id - 1].discount;
+  }
+  return PantheonActivationCost(data, player, printed_cost,
+                                divinity_ref->id == 16,
+                                offering_discount);
 }
 
 std::vector<MaterialIndex> AvailableDraftBuildings(const DuelStateData& data,
@@ -393,6 +439,7 @@ int CivilianScore(const DuelStateData& data, Player player) {
   constexpr std::array<int, 6> chamber_points{{1, 2, 3, 3, 2, 1}};
   int score = StaticVictoryPoints(data, player) +
               data.players[player].coins / 3 +
+              data.players[player].astarte_coins +
               MilitaryVictoryPoints(data, player);
   for (std::size_t chamber = 0; chamber < chamber_points.size(); ++chamber) {
     if (data.senate_influence[player][chamber] >

@@ -1,6 +1,7 @@
 #ifndef SEVEN_WONDERS_DUEL_CPP_GAME_DUEL_RULES_H_
 #define SEVEN_WONDERS_DUEL_CPP_GAME_DUEL_RULES_H_
 
+#include <span>
 #include <vector>
 
 #include "cpp/game/seven_wonders_duel.h"
@@ -18,6 +19,9 @@ PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
                            MaterialIndex target);
 int PantheonActivationCost(const DuelStateData& data, Player player,
                            int printed_cost, bool gate, int offering_discount);
+int PantheonActivationCost(const DuelStateData& data, Player player,
+                           MaterialIndex divinity,
+                           std::span<const MaterialIndex> offerings);
 std::vector<MaterialIndex> AvailableDraftBuildings(const DuelStateData& data,
                                                    int age);
 bool HasDraftBuildings(const DuelStateData& data, int age);

@@ -31,6 +31,14 @@ class DuelFixtureBuilder {
     return *this;
   }
 
+  DuelFixtureBuilder& SetAstarteCoins(Player player,
+                                      std::int32_t astarte_coins) {
+    SPIEL_CHECK_GE(player, 0);
+    SPIEL_CHECK_LT(player, 2);
+    data_.players[player].astarte_coins = astarte_coins;
+    return *this;
+  }
+
   DuelFixtureBuilder& SetCurrent(NodeFrame current) {
     data_.current = current;
     return *this;
@@ -38,6 +46,11 @@ class DuelFixtureBuilder {
 
   DuelFixtureBuilder& SetPending(std::vector<NodeFrame> pending) {
     data_.pending = std::move(pending);
+    return *this;
+  }
+
+  DuelFixtureBuilder& SetPendingTurn(PendingTurn pending_turn) {
+    data_.pending_turn = pending_turn;
     return *this;
   }
 
