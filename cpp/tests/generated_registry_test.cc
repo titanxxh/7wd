@@ -24,7 +24,8 @@ int main() {
   static_assert(generated::kMaterialCount == 183);
 
   Check(generated::kMaterialSha256.size() == 64);
-  Check(generated::kActionSha256.size() == 64);
+  Check(generated::kActionSha256 ==
+        "2694baad8e30578ec9bdeb834893d0ea9782eeb771f4f32a2e4ca25bc6e75398");
 
   const auto check_item_ids = [](const auto& items) {
     int expected = 1;

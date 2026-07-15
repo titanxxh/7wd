@@ -55,6 +55,15 @@ void PlaceOwnedMythology(testing::DuelFixtureBuilder& builder,
        static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
 }
 
+void PlaceOwnedProgress(testing::DuelFixtureBuilder& builder,
+                        open_spiel::Player player, std::int16_t id) {
+  builder.SetPlacement(
+      {duel::MaterialKind::kProgress, id},
+      {duel::Zone::kPlayerArea, id, static_cast<std::int8_t>(player),
+       duel::kKnownToBoth,
+       static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+}
+
 void PlaceControlledDecree(testing::DuelFixtureBuilder& builder,
                            open_spiel::Player player, std::int16_t id,
                            bool face_up = true) {
@@ -76,9 +85,18 @@ rules::PaymentPlan Quote(const testing::DuelFixtureBuilder& builder,
                                player, Index(target));
 }
 
+std::vector<rules::PaymentPlan> QuotePlans(
+    const testing::DuelFixtureBuilder& builder, duel::MaterialRef target,
+    open_spiel::Player player = 0) {
+  const auto state = builder.Build();
+  return rules::MinimumPaymentPlans(testing::DuelFixtureBuilder::Data(*state),
+                                    player, Index(target));
+}
+
 void CheckSamePlan(const rules::PaymentPlan& left,
                    const rules::PaymentPlan& right) {
   Check(left.coin_cost == right.coin_cost);
+  Check(left.trade_cost == right.trade_cost);
   Check(left.chain_free == right.chain_free);
   Check(left.choice_resources == right.choice_resources);
 }
@@ -88,8 +106,143 @@ void PrintedCoinsArePartOfTheMinimumCost() {
   testing::DuelFixtureBuilder builder(game);
   const auto plan = Quote(builder, Building(51));
   Check(plan.coin_cost == 8);
+  Check(plan.trade_cost == 0);
   Check(!plan.chain_free);
   Check(plan.choice_resources.empty());
+}
+
+void ResourcePurchasesAreTrackedSeparatelyFromPrintedCoins() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  testing::DuelFixtureBuilder builder(game);
+  PlaceBuilt(builder, 0, Building(1));
+  PlaceBuilt(builder, 0, Building(7));
+  const auto plan = Quote(builder, Building(44));
+  Check(plan.coin_cost == 2);
+  Check(plan.trade_cost == 2);
+}
+
+void ObservableTradeCostTiesRemainStableMinimumPlans() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  testing::DuelFixtureBuilder builder(game);
+  PlaceControlledDecree(builder, 0, 5);
+  PlaceBuilt(builder, 1, Building(3));
+  PlaceOwnedProgress(builder, 1, 3);
+
+  const auto plans = QuotePlans(builder, Building(39));
+  Check(plans.size() == 2);
+  Check(plans[0].coin_cost == 3);
+  Check(plans[0].trade_cost == 3);
+  Check(plans[1].coin_cost == 3);
+  Check(plans[1].trade_cost == 0);
+  CheckSamePlan(Quote(builder, Building(39)), plans.front());
+
+  for (int repetition = 0; repetition < 16; ++repetition) {
+    const auto repeated = QuotePlans(builder, Building(39));
+    Check(repeated == plans);
+  }
+}
+
+void ArchitectureDiscountsAtMostTwoFutureWonderResources() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  testing::DuelFixtureBuilder builder(game);
+  PlaceOwnedProgress(builder, 0, 2);
+
+  const auto wonder = Quote(builder, Wonder(1));
+  Check(wonder.coin_cost == 4);
+  Check(wonder.trade_cost == 4);
+  const auto mixed = Quote(builder, Wonder(4));
+  Check(mixed.coin_cost == 4);
+  Check(mixed.trade_cost == 4);
+  Check(Quote(builder, Building(51)).coin_cost == 8);
+
+  testing::DuelFixtureBuilder expensive_stone(game);
+  PlaceOwnedProgress(expensive_stone, 0, 2);
+  PlaceBuilt(expensive_stone, 1, Building(25));
+  const auto optimized = Quote(expensive_stone, Wonder(1));
+  Check(optimized.coin_cost == 6);
+  Check(optimized.trade_cost == 6);
+}
+
+void MasonryDiscountsAtMostTwoFutureBlueBuildingResources() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  testing::DuelFixtureBuilder builder(game);
+  PlaceOwnedProgress(builder, 0, 5);
+
+  const auto blue = Quote(builder, Building(45));
+  Check(blue.coin_cost == 2);
+  Check(blue.trade_cost == 2);
+  Check(Quote(builder, Building(56)).coin_cost == 6);
+}
+
+void CorruptionMakesFutureSenatorsFree() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  testing::DuelFixtureBuilder builder(game);
+  PlaceBuilt(builder, 0, Building(75));
+  PlaceBuilt(builder, 0, Building(81));
+  PlaceBuilt(builder, 0, Building(86));
+  PlaceOwnedProgress(builder, 0, 11);
+
+  const auto plan = Quote(builder, Building(74));
+  Check(plan.coin_cost == 0);
+  Check(plan.trade_cost == 0);
+  Check(!plan.chain_free);
+  Check(Quote(builder, Building(81)).coin_cost == 0);
+}
+
+void EngineeringOverridesOnlyPaidLinkedConstructionsAboveOne() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceOwnedProgress(builder, 0, 15);
+    const auto positive = Quote(builder, Building(29));
+    Check(positive.coin_cost == 1);
+    Check(positive.trade_cost == 0);
+    Check(!positive.chain_free);
+    const auto mythology = Quote(builder, Building(87));
+    Check(mythology.coin_cost == 1);
+    Check(mythology.trade_cost == 0);
+    Check(!mythology.chain_free);
+    Check(Quote(builder, Building(48)).coin_cost == 10);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceOwnedProgress(builder, 0, 15);
+    PlaceBuilt(builder, 0, Building(9));
+    const auto chain = Quote(builder, Building(29));
+    Check(chain.coin_cost == 0);
+    Check(chain.trade_cost == 0);
+    Check(chain.chain_free);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceOwnedProgress(builder, 0, 15);
+    PlaceOwnedMythology(builder, 0, 1);
+    const auto chain = Quote(builder, Building(87));
+    Check(chain.coin_cost == 0);
+    Check(chain.trade_cost == 0);
+    Check(chain.chain_free);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceOwnedProgress(builder, 0, 15);
+    PlaceBuilt(builder, 0, Building(1));
+    PlaceBuilt(builder, 0, Building(19));
+    const auto one_coin = Quote(builder, Building(29));
+    Check(one_coin.coin_cost == 1);
+    Check(one_coin.trade_cost == 1);
+    Check(!one_coin.chain_free);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceOwnedProgress(builder, 0, 15);
+    PlaceBuilt(builder, 0, Wonder(3));
+    PlaceBuilt(builder, 0, Wonder(7));
+    PlaceBuilt(builder, 0, Building(40));
+    const auto free_without_chain = Quote(builder, Building(29));
+    Check(free_without_chain.coin_cost == 0);
+    Check(free_without_chain.trade_cost == 0);
+    Check(!free_without_chain.chain_free);
+  }
 }
 
 void OwnBrownAndGreyProductionIsConsumedBeforeTrading() {
@@ -183,6 +336,7 @@ void DecreesFiveThroughEightIgnoreOneAllowedPrintedSymbol() {
     PlaceControlledDecree(builder, 0, 5);
     Check(Quote(builder, Building(39)).coin_cost == 2);
     Check(Quote(builder, Building(60)).coin_cost == 4);
+    Check(QuotePlans(builder, Building(56)).size() == 1);
     Check(Quote(builder, Building(51)).coin_cost == 8);
   }
   {
@@ -371,6 +525,12 @@ void InvalidPlayersAreRejectedByEveryRuleHelper() {
 
 int main() {
   PrintedCoinsArePartOfTheMinimumCost();
+  ResourcePurchasesAreTrackedSeparatelyFromPrintedCoins();
+  ObservableTradeCostTiesRemainStableMinimumPlans();
+  ArchitectureDiscountsAtMostTwoFutureWonderResources();
+  MasonryDiscountsAtMostTwoFutureBlueBuildingResources();
+  CorruptionMakesFutureSenatorsFree();
+  EngineeringOverridesOnlyPaidLinkedConstructionsAboveOne();
   OwnBrownAndGreyProductionIsConsumedBeforeTrading();
   OpponentBrownAndGreyProductionSetsEveryUnitPrice();
   OwnFixedPriceBeatsTheOpponentMarketPrice();

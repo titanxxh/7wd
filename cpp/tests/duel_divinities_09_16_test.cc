@@ -631,7 +631,7 @@ void RaWithoutAnOpponentUnbuiltWonderEndsTheTurn() {
   CheckRoundTrip(game, *state);
 }
 
-void MarsMovesTwoStepsInBothDirectionsWithoutStrategyEnhancement() {
+void MarsMovesTwoStepsWithPoliorceticsButWithoutStrategyEnhancement() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   const std::array<duel::MilitaryTokenState, 4> discarded{
       duel::MilitaryTokenState::kDiscarded,
@@ -640,14 +640,17 @@ void MarsMovesTwoStepsInBothDirectionsWithoutStrategyEnhancement() {
       duel::MilitaryTokenState::kDiscarded};
   for (open_spiel::Player actor = 0; actor < 2; ++actor) {
     auto builder = TurnBuilder(game, 2, actor);
-    builder.SetTracks(Tracks(2, actor, 0, discarded));
+    builder.SetTracks(Tracks(2, actor, 0, discarded))
+        .SetCoins(1 - actor, 2);
     PlacePantheonDivinity(builder, 13);
     PlaceOwnedProgress(builder, 8, actor);
+    PlaceOwnedProgress(builder, 14, actor);
     auto state = builder.BuildWithChanceLedger();
 
     state->ApplyAction(Action(generated::ActionKind::kActivateDivinity, {13}));
     const auto &data = testing::DuelFixtureBuilder::Data(*state);
     Check(data.tracks.conflict_position == (actor == 0 ? 2 : -2));
+    Check(data.players[1 - actor].coins == 0);
     Check(data.current ==
           duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1 - actor});
     Check(data.pending.empty());
@@ -2022,7 +2025,7 @@ int main() {
   PoliticalVictoryFromMilitaryTokenPrecedesRemainingCapitalMovement();
   MarsPausesAtSmallMilitaryTokenAndForcesInfluencePlacement();
   SmallMilitaryTokenAllowsZeroRemainingStepsAndRoundTrips();
-  MarsMovesTwoStepsInBothDirectionsWithoutStrategyEnhancement();
+  MarsMovesTwoStepsWithPoliorceticsButWithoutStrategyEnhancement();
   MinervaAllowsEveryTrackSpaceIncludingCurrentAndCapitals();
   MinervaStopsBeforeItsTargetAndCanBlockTheCapital();
   ZeusTargetsFaceUpFaceDownAndCoveredCardsByLocation();

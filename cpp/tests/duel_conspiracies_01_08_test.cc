@@ -598,9 +598,12 @@ void CheckCoup() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   for (open_spiel::Player actor : {0, 1}) {
     auto builder = PreparedBuilder(game, 6, actor);
+    builder.SetCoins(1 - actor, 2);
+    PlaceOwnedProgress(builder, 14, actor);
     auto state = builder.Build();
     state->ApplyAction(Action(generated::ActionKind::kTriggerConspiracy, {6}));
     Check(Data(*state).tracks.conflict_position == (actor == 0 ? 2 : -2));
+    Check(Data(*state).players[1 - actor].coins == 0);
     Check(Data(*state).current ==
           duel::NodeFrame{duel::NodeKind::kPlayerTurn, actor});
   }

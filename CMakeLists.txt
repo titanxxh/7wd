@@ -81,6 +81,10 @@ endfunction()
 add_duel_test(duel_state_test cpp/tests/duel_state_test.cc)
 add_duel_test(duel_chance_test cpp/tests/duel_chance_test.cc)
 add_duel_test(duel_payment_test cpp/tests/duel_payment_test.cc)
+add_duel_test(
+  duel_buildings_progress_test
+  cpp/tests/duel_buildings_progress_test.cc
+)
 add_duel_test(duel_base_game_test cpp/tests/duel_base_game_test.cc)
 add_duel_test(duel_wonders_01_08_test cpp/tests/duel_wonders_01_08_test.cc)
 add_duel_test(duel_wonders_09_12_test cpp/tests/duel_wonders_09_12_test.cc)

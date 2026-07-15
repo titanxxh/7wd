@@ -24,6 +24,14 @@ PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python \
 
 ## 静态材料与动作表
 
+OpenSpiel 的玩家动作空间固定为 4,512：
+
+- ID `0..4505` 是从 41 个 PHP controller action family 生成的动作，使用 `generated::kActionSha256`；
+- ID `4506..4511` 是 `Coin/Clay/Wood/Stone/Glass/Papyrus` 六个内部支付选择；
+- 序列化和训练 checkpoint 使用覆盖完整 4,512 动作的 `kGameActionRegistrySha256`，训练 manifest 另存 generated hash 以检测 PHP schema 漂移。
+
+内部支付动作只在 Decree 5–8 的最低总价方案会因对手的 Economy 产生不同贸易金币时合法。它们是公开玩家动作，并进入 history、observation 和 information state。
+
 修改 PHP material、controller 或 `tools/ai/action_schema.json` 后重新生成：
 
 ```bash

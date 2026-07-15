@@ -100,16 +100,18 @@ struct CanonicalAction {
 };
 ```
 
-玩家动作在构建时从 action schema 和 material 表生成不可变的全局 action registry，将每个语法上可能的 `CanonicalAction` 映射到唯一、上下文无关的 OpenSpiel `Action` ID。玩家节点的 `LegalActions()` 返回其中的升序子集，`ApplyAction(action_id)` 从全局 registry 解码；chance 节点不使用该 registry，而是使用 `0..remaining-1` 的局部槽位，并通过 `CurrentChanceDescriptor()` 映射到 material ID。
+玩家动作空间由两层不可变 registry 组成：从 action schema 和 material 表生成的 4,506 个 PHP-backed `CanonicalAction` 使用 ID `0..4505`；C++ 规则环境为可观察但 PHP controller 没有独立入口的支付决策保留 6 个内部动作，按 `Coin/Clay/Wood/Stone/Glass/Papyrus` 固定使用 ID `4506..4511`。玩家节点的 `LegalActions()` 返回完整 4,512 动作空间的升序子集，`ApplyAction(action_id)` 按所属层解码；chance 节点不使用这两层 registry，而是使用 `0..remaining-1` 的局部槽位，并通过 `CurrentChanceDescriptor()` 映射到 material ID。
+
+内部支付动作只在 Decree 5–8 产生多个最低总价方案、这些方案的实际贸易金币不同且对手拥有 Economy 时出现。它们进入 OpenSpiel history、双方 visible history、observation/information state 和序列化，不能伪装成 chance，也不能复用旧动作 ID。原 4,506 动作的 generated hash 保持不变；完整 4,512 动作空间另有 game action registry version/hash。序列化使用完整 hash；训练 checkpoint 与评测 manifest 同时记录完整 hash 和 generated hash，以定位 PHP schema 漂移。
 
 必须满足以下不变量：
 
 - 同一个 Action ID 在所有状态中始终表示同一个 `ActionKind + typed arguments`；
 - 同一 information set 中的所有状态产生完全相同的 Action ID 集合；
-- `NumDistinctActions()` 精确等于生成的全局 registry 大小，不是某个状态的最大分支数，也不使用随意放大的常量；
+- `NumDistinctActions()` 精确等于 4,506 个 generated 动作加 6 个内部支付动作，即 4,512；不是某个状态的最大分支数，也不使用随意放大的常量；
 - 不在当前 `LegalActions()` 中的 Action ID 在 `ApplyAction()` 中立即失败；
 - Offering Token 等集合参数按 ID 升序且不重复，保证同一动作只有一种编码；
-- `ActionToString()` 输出稳定的 canonical action，供差分失败报告使用。
+- `ActionToString()` 对两层动作都输出稳定 canonical 文本，供差分失败报告使用。
 
 动作参数覆盖 `sevenwondersduel.action.php` 中除 `actionAdminFunction` 外的所有玩家动作。四个参数的上限来自 `actionActivateDivinity` 的一个 Divinity ID 加最多三个 Offering Token ID；其余动作不得为了方便读取未使用参数。
 

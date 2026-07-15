@@ -468,6 +468,60 @@ bool IsOwnedBy(const DuelStateData& data, MaterialIndex material,
   return placement.zone == Zone::kPlayerArea && placement.owner == player;
 }
 
+struct PlayerActionDescriptor {
+  int kind = 0;
+  std::uint8_t argument_count = 0;
+  std::array<std::int16_t, 4> arguments{};
+};
+
+std::optional<PlayerActionDescriptor> DecodePlayerAction(Action action) {
+  if (const generated::CanonicalAction* canonical =
+          generated::DecodeAction(action)) {
+    return PlayerActionDescriptor{static_cast<int>(canonical->kind),
+                                  canonical->argument_count,
+                                  canonical->arguments};
+  }
+  const std::optional<generated::Resource> payment =
+      DecodePaymentAction(action);
+  if (!payment) return std::nullopt;
+  PlayerActionDescriptor descriptor;
+  descriptor.kind = generated::kActionFamilyCount;
+  descriptor.argument_count = 1;
+  descriptor.arguments.fill(generated::kUnusedArgument);
+  descriptor.arguments[0] = static_cast<std::int16_t>(*payment);
+  return descriptor;
+}
+
+std::string_view PaymentResourceName(generated::Resource resource) {
+  constexpr std::array<std::string_view, kInternalPaymentActionCount> names{{
+      "coin", "clay", "wood", "stone", "glass", "papyrus"}};
+  const std::size_t index = static_cast<std::size_t>(resource);
+  SPIEL_CHECK_LT(index, names.size());
+  return names[index];
+}
+
+void ApplyConstructionPayment(DuelStateData& data, Player actor,
+                              const rules::PaymentPlan& payment) {
+  SpendCoins(data, actor, payment.coin_cost);
+  const Player opponent = 1 - actor;
+  if (payment.trade_cost > 0 &&
+      IsOwnedBy(data, Material(MaterialKind::kProgress, 3), opponent)) {
+    data.players[opponent].coins = CoinBalance(
+        static_cast<std::int64_t>(data.players[opponent].coins) +
+        payment.trade_cost);
+  }
+}
+
+void ApplyUrbanismReward(DuelStateData& data, Player actor,
+                         const rules::PaymentPlan& payment) {
+  if (!payment.chain_free ||
+      !IsOwnedBy(data, Material(MaterialKind::kProgress, 10), actor)) {
+    return;
+  }
+  data.players[actor].coins = CoinBalance(
+      static_cast<std::int64_t>(data.players[actor].coins) + 4);
+}
+
 void AppendPublicAction(DuelStateData& data, Player actor, Action action) {
   for (Player player = 0; player < 2; ++player) {
     data.visible_history[player].push_back(
@@ -523,6 +577,17 @@ int OwnedWonderCount(const DuelStateData& data, Player player) {
     const MaterialPlacement& placement =
         data.materials[Material(MaterialKind::kWonder, id)];
     if (placement.zone == Zone::kPlayerArea && placement.owner == player) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+int ConstructedWonderCount(const DuelStateData& data, Player player) {
+  int count = 0;
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kWonders.size()); ++id) {
+    if (IsConstructedBy(data, Material(MaterialKind::kWonder, id), player)) {
       ++count;
     }
   }
@@ -825,6 +890,12 @@ void FinishPendingTurn(DuelStateData& data) {
 void ContinueWonderDraft(DuelStateData& data);
 void ResolveMilitaryStep(DuelStateData& data, Player actor,
                          NodeSource source);
+const generated::CanonicalAction& PendingPaymentConstructionAction(
+    const DuelStateData& data);
+std::vector<rules::PaymentPlan> PendingPaymentPlans(
+    const DuelStateData& data);
+bool RequiresPaymentChoice(const DuelStateData& data, Player actor,
+                           const std::vector<rules::PaymentPlan>& plans);
 
 void ContinuePending(DuelStateData& data) {
   while (!data.pending.empty()) {
@@ -1041,6 +1112,10 @@ void ResolveMilitaryStep(DuelStateData& data, Player actor,
     return;
   }
   data.tracks.conflict_position = static_cast<std::int8_t>(next);
+  if (IsOwnedBy(data, Material(MaterialKind::kProgress, 14), actor)) {
+    data.players[1 - actor].coins = CoinBalance(std::max<std::int64_t>(
+        0, static_cast<std::int64_t>(data.players[1 - actor].coins) - 1));
+  }
   const auto token = MilitaryTokenAtPosition(next);
   if (token && data.tracks.military_tokens[*token] ==
                    MilitaryTokenState::kAvailable) {
@@ -1063,7 +1138,15 @@ bool ApplyItemScalars(DuelStateData& data, Player player,
 bool ApplyBuildingScalars(DuelStateData& data, Player player,
                           const generated::BuildingData& building,
                           NodeSource source) {
-  return ApplyItemScalars(data, player, building.item, source);
+  int military = building.item.military;
+  if (building.type == generated::BuildingType::kRed &&
+      IsOwnedBy(data, Material(MaterialKind::kProgress, 8), player)) {
+    ++military;
+  }
+  data.players[player].coins = CoinBalance(
+      static_cast<std::int64_t>(data.players[player].coins) +
+      building.item.coins);
+  return ApplyMilitary(data, player, military, source);
 }
 
 bool ApplyWonderScalars(DuelStateData& data, Player player,
@@ -1909,6 +1992,16 @@ std::int64_t MaximumFutureCoinGain(const DuelStateData& data, Player player) {
   std::int64_t remaining_yellow_buildings = 0;
   std::int64_t remaining_decree_reward_buildings = 0;
   std::int64_t future_gain = 0;
+  const auto maximum_dynamic_building_gain =
+      [](const generated::BuildingData& building) -> std::int64_t {
+    std::int64_t gain = 8LL * building.coins_per_wonder;
+    gain += static_cast<std::int64_t>(generated::kBuildings.size()) *
+            building.coins_per_building_amount;
+    if (building.guild_reward_building_types_mask != 0) {
+      gain += generated::kBuildings.size();
+    }
+    return gain;
+  };
   for (std::int16_t id = 1;
        id <= static_cast<std::int16_t>(generated::kBuildings.size()); ++id) {
     const MaterialPlacement& placement =
@@ -1919,6 +2012,7 @@ std::int64_t MaximumFutureCoinGain(const DuelStateData& data, Player player) {
         ++remaining_yellow_buildings;
       }
       future_gain += std::max<std::int64_t>(0, building.item.coins);
+      future_gain += maximum_dynamic_building_gain(building);
       continue;
     }
     if (placement.zone == Zone::kPlayerArea ||
@@ -1935,6 +2029,7 @@ std::int64_t MaximumFutureCoinGain(const DuelStateData& data, Player player) {
       ++remaining_yellow_buildings;
     }
     future_gain += std::max<std::int64_t>(0, building.item.coins);
+    future_gain += maximum_dynamic_building_gain(building);
   }
 
   future_gain += remaining_buildings *
@@ -1943,6 +2038,8 @@ std::int64_t MaximumFutureCoinGain(const DuelStateData& data, Player player) {
                                             generated::BuildingType::kYellow) +
                   remaining_yellow_buildings);
   future_gain += remaining_decree_reward_buildings * 3;
+  future_gain += remaining_buildings * 4;
+  future_gain += (remaining_buildings + 8) * 256;
   if (DecreeInPlay(data, 13)) future_gain += remaining_buildings * 2;
   for (std::int16_t id = 1;
        id <= static_cast<std::int16_t>(generated::kWonders.size()); ++id) {
@@ -1991,6 +2088,30 @@ bool ResolveConstructedBuilding(DuelStateData& data, Player actor,
       kKnownToBoth,
       static_cast<MaterialFlags>(MaterialFlag::kFaceUp) |
           static_cast<MaterialFlags>(MaterialFlag::kConstructed)};
+  int dynamic_coins =
+      building.coins_per_wonder * ConstructedWonderCount(data, actor);
+  if (building.coins_per_building_type != generated::BuildingType::kNone) {
+    dynamic_coins +=
+        building.coins_per_building_amount *
+        rules::BuiltBuildingCount(data, actor,
+                                  building.coins_per_building_type);
+  }
+  if (building.guild_reward_building_types_mask != 0) {
+    std::array<int, 2> matching{};
+    for (int type = static_cast<int>(generated::BuildingType::kBrown);
+         type <= static_cast<int>(generated::BuildingType::kSenator); ++type) {
+      if ((building.guild_reward_building_types_mask & (1U << type)) == 0) {
+        continue;
+      }
+      for (Player city = 0; city < 2; ++city) {
+        matching[city] += rules::BuiltBuildingCount(
+            data, city, static_cast<generated::BuildingType>(type));
+      }
+    }
+    dynamic_coins += std::max(matching[0], matching[1]);
+  }
+  data.players[actor].coins = CoinBalance(
+      static_cast<std::int64_t>(data.players[actor].coins) + dynamic_coins);
   if (const std::optional<std::int16_t> decree =
           BuildingRewardDecree(building.type)) {
     AwardDecreeCoins(data, *decree, data.tracks.age);
@@ -2206,12 +2327,15 @@ void ResolveConstructedWonder(
   const generated::WonderData& wonder =
       generated::kWonders[wonder_ref->id - 1];
   const NodeSource source = MaterialNodeSource(wonder_material);
+  const bool extra_turn =
+      wonder.extra_turn ||
+      IsOwnedBy(data, Material(MaterialKind::kProgress, 9), actor);
   if (data.pending_turn) {
     SPIEL_CHECK_EQ(data.pending_turn->actor, actor);
     data.pending_turn->extra_turn =
-        data.pending_turn->extra_turn || wonder.extra_turn;
+        data.pending_turn->extra_turn || extra_turn;
   } else {
-    BeginPendingTurn(data, actor, wonder.extra_turn);
+    BeginPendingTurn(data, actor, extra_turn);
   }
   data.materials[building_material] = {
       Zone::kWonderFoundation, wonder_ref->id,
@@ -2347,9 +2471,16 @@ void ApplyMainAction(DuelStateData& data, Action action,
   }
 
   if (canonical.kind == generated::ActionKind::kConstructBuilding) {
-    const rules::PaymentPlan payment =
-        rules::MinimumPayment(data, actor, building_material);
-    SpendCoins(data, actor, payment.coin_cost);
+    const std::vector<rules::PaymentPlan> payments =
+        rules::MinimumPaymentPlans(data, actor, building_material);
+    if (RequiresPaymentChoice(data, actor, payments)) {
+      data.current = {NodeKind::kChoosePaymentPlan, actor,
+                      MaterialNodeSource(building_material)};
+      data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+      return;
+    }
+    ApplyConstructionPayment(data, actor, payments.front());
+    ApplyUrbanismReward(data, actor, payments.front());
     BeginPendingTurn(data, actor, false);
     if (!ResolveConstructedBuilding(data, actor, building_material)) {
       FinishPendingTurn(data);
@@ -2364,9 +2495,31 @@ void ApplyMainAction(DuelStateData& data, Action action,
       Material(MaterialKind::kWonder, wonder_id);
   const rules::PaymentPlan payment =
       rules::MinimumPayment(data, actor, wonder_material);
-  SpendCoins(data, actor, payment.coin_cost);
+  ApplyConstructionPayment(data, actor, payment);
   ResolveConstructedWonder(data, actor, building_material, wonder_material,
                            runtime_shuffle);
+}
+
+void ApplyPaymentChoice(DuelStateData& data, Action action,
+                        generated::Resource ignored_cost) {
+  const Player actor = data.current.actor;
+  const generated::CanonicalAction& construction =
+      PendingPaymentConstructionAction(data);
+  const MaterialIndex building = Material(
+      MaterialKind::kBuilding, construction.arguments[0]);
+  const std::vector<rules::PaymentPlan> plans = PendingPaymentPlans(data);
+  const auto selected =
+      std::find_if(plans.begin(), plans.end(), [&](const auto& plan) {
+        return plan.ignored_cost == ignored_cost;
+      });
+  SPIEL_CHECK_TRUE(selected != plans.end());
+  AppendPublicAction(data, actor, action);
+  ApplyConstructionPayment(data, actor, *selected);
+  ApplyUrbanismReward(data, actor, *selected);
+  BeginPendingTurn(data, actor, false);
+  if (!ResolveConstructedBuilding(data, actor, building)) {
+    FinishPendingTurn(data);
+  }
 }
 
 void ApplyProgressChoice(DuelStateData& data, Action action,
@@ -2616,6 +2769,20 @@ void ApplyConspiratorAction(
   const std::vector<MaterialIndex> candidates =
       Prefix(deck, std::min<std::size_t>(2, deck.size()));
   if (candidates.empty()) {
+    ContinuePending(data);
+    return;
+  }
+  if (IsOwnedBy(data, Material(MaterialKind::kProgress, 12), actor)) {
+    int owned = 0;
+    for (MaterialIndex material : Materials(MaterialKind::kConspiracy)) {
+      if (IsOwnedBy(data, material, actor)) ++owned;
+    }
+    for (MaterialIndex candidate : candidates) {
+      data.materials[candidate] = {
+          Zone::kPlayerArea, static_cast<std::int16_t>(++owned),
+          static_cast<std::int8_t>(actor), KnownToPlayer(actor), 0};
+      AppendPrivateDiscovery(data, actor, candidate);
+    }
     ContinuePending(data);
     return;
   }
@@ -3287,6 +3454,45 @@ bool NodeSourceIsBuildingSubtype(NodeSource source,
          generated::kBuildings[ref->id - 1].subtype == subtype;
 }
 
+const generated::CanonicalAction& PendingPaymentConstructionAction(
+    const DuelStateData& data) {
+  SPIEL_CHECK_TRUE(data.current.kind == NodeKind::kChoosePaymentPlan);
+  SPIEL_CHECK_TRUE(IsPlayer(data.current.actor));
+  SPIEL_CHECK_TRUE(!data.visible_history[0].empty());
+  SPIEL_CHECK_TRUE(!data.visible_history[1].empty());
+  const VisibleEvent& first = data.visible_history[0].back();
+  const VisibleEvent& second = data.visible_history[1].back();
+  SPIEL_CHECK_TRUE(first == second);
+  SPIEL_CHECK_TRUE(first.kind == VisibleEventKind::kObservedAction);
+  SPIEL_CHECK_EQ(first.actor, data.current.actor);
+  const generated::CanonicalAction* canonical =
+      generated::DecodeAction(first.action);
+  SPIEL_CHECK_TRUE(canonical != nullptr);
+  SPIEL_CHECK_TRUE(canonical->kind ==
+                   generated::ActionKind::kConstructBuilding);
+  const std::optional<MaterialRef> source =
+      NodeSourceMaterialRef(data.current.source);
+  SPIEL_CHECK_TRUE(source.has_value());
+  SPIEL_CHECK_TRUE(source->kind == MaterialKind::kBuilding);
+  SPIEL_CHECK_EQ(source->id, canonical->arguments[0]);
+  return *canonical;
+}
+
+std::vector<rules::PaymentPlan> PendingPaymentPlans(
+    const DuelStateData& data) {
+  const generated::CanonicalAction& canonical =
+      PendingPaymentConstructionAction(data);
+  return rules::MinimumPaymentPlans(
+      data, data.current.actor,
+      Material(MaterialKind::kBuilding, canonical.arguments[0]));
+}
+
+bool RequiresPaymentChoice(const DuelStateData& data, Player actor,
+                           const std::vector<rules::PaymentPlan>& plans) {
+  return plans.size() > 1 &&
+         IsOwnedBy(data, Material(MaterialKind::kProgress, 3), 1 - actor);
+}
+
 int NodeSourceMilitary(NodeSource source) {
   const std::optional<MaterialRef> ref = NodeSourceMaterialRef(source);
   if (!ref) return 0;
@@ -3309,6 +3515,19 @@ int NodeSourceMilitary(NodeSource source) {
       return 0;
   }
   return 0;
+}
+
+int EffectiveNodeSourceMilitary(const DuelStateData& data, Player actor,
+                                NodeSource source) {
+  int military = NodeSourceMilitary(source);
+  const std::optional<MaterialRef> ref = NodeSourceMaterialRef(source);
+  if (ref && ref->kind == MaterialKind::kBuilding &&
+      generated::kBuildings[ref->id - 1].type ==
+          generated::BuildingType::kRed &&
+      IsOwnedBy(data, Material(MaterialKind::kProgress, 8), actor)) {
+    ++military;
+  }
+  return military;
 }
 
 bool NodeSourceHasMilitary(NodeSource source) {
@@ -3574,6 +3793,16 @@ void ValidateNode(const NodeFrame& node) {
           NodeSourceIs(node.source, MaterialKind::kConspiracy, 7) ||
           NodeSourceIs(node.source, MaterialKind::kConspiracy, 11));
       break;
+    case NodeKind::kChoosePaymentPlan:
+      SPIEL_CHECK_TRUE(IsPlayer(node.actor));
+      SPIEL_CHECK_TRUE(
+          NodeSourceIsBuildingSubtype(node.source,
+                                      generated::BuildingSubtype::kNone) ||
+          NodeSourceIsBuildingSubtype(
+              node.source, generated::BuildingSubtype::kPolitician) ||
+          NodeSourceIsBuildingSubtype(
+              node.source, generated::BuildingSubtype::kConspirator));
+      break;
     case NodeKind::kCount:
       SpielFatalError("Invalid node kind");
   }
@@ -3586,7 +3815,7 @@ void ValidateEvent(const VisibleEvent& event) {
   switch (event.kind) {
     case VisibleEventKind::kObservedAction:
       SPIEL_CHECK_TRUE(IsPlayer(event.actor));
-      SPIEL_CHECK_TRUE(generated::DecodeAction(event.action) != nullptr);
+      SPIEL_CHECK_TRUE(DecodePlayerAction(event.action).has_value());
       SPIEL_CHECK_EQ(event.material, kNoMaterialIndex);
       SPIEL_CHECK_TRUE(event.zone == Zone::kBox);
       SPIEL_CHECK_EQ(event.position, 0);
@@ -4034,7 +4263,8 @@ void ValidatePendingStructure(const DuelStateData& data) {
         SpielFatalError("Invalid military pending frame");
       }
     }
-    SPIEL_CHECK_LT(steps, NodeSourceMilitary(node.source));
+    SPIEL_CHECK_LT(
+        steps, EffectiveNodeSourceMilitary(data, node.actor, node.source));
     if (steps == 0 && !IsPausedMilitaryTokenContinuation(data, index)) {
       SpielFatalError("Invalid empty military pending batch");
     }
@@ -4044,6 +4274,19 @@ void ValidatePendingStructure(const DuelStateData& data) {
 void ValidateNodeSourceState(const DuelStateData& data,
                              const NodeFrame& node) {
   if (node.source == kNoNodeSource) return;
+  if (node.kind == NodeKind::kChoosePaymentPlan) {
+    const std::optional<MaterialIndex> material =
+        DecodeMaterialNodeSource(node.source);
+    SPIEL_CHECK_TRUE(material.has_value());
+    const std::optional<MaterialRef> ref = ToMaterialRef(*material);
+    SPIEL_CHECK_TRUE(ref.has_value());
+    SPIEL_CHECK_TRUE(ref->kind == MaterialKind::kBuilding);
+    const MaterialPlacement& placement = data.materials[*material];
+    SPIEL_CHECK_TRUE(placement.zone == Zone::kDraftPool);
+    SPIEL_CHECK_EQ(placement.known_to, kKnownToBoth);
+    SPIEL_CHECK_TRUE(HasFlag(placement, MaterialFlag::kFaceUp));
+    return;
+  }
   if (const std::optional<std::size_t> token =
           DecodeMilitaryTokenNodeSource(node.source)) {
     SPIEL_CHECK_TRUE(data.tracks.military_tokens[*token] ==
@@ -4554,6 +4797,31 @@ void ValidateStateData(const DuelStateData& data) {
       SPIEL_CHECK_TRUE(data.pending.empty());
       SPIEL_CHECK_TRUE(HasPublicAvailableDraftBuilding(data));
       break;
+    case NodeKind::kChoosePaymentPlan: {
+      SPIEL_CHECK_TRUE(!data.pending_turn.has_value());
+      SPIEL_CHECK_TRUE(data.pending.empty());
+      const generated::CanonicalAction& construction =
+          PendingPaymentConstructionAction(data);
+      const MaterialIndex building = Material(
+          MaterialKind::kBuilding, construction.arguments[0]);
+      const std::vector<MaterialIndex> available =
+          rules::AvailableDraftBuildings(data, data.tracks.age);
+      SPIEL_CHECK_TRUE(
+          std::binary_search(available.begin(), available.end(), building));
+      const std::vector<rules::PaymentPlan> plans = PendingPaymentPlans(data);
+      SPIEL_CHECK_TRUE(
+          RequiresPaymentChoice(data, data.current.actor, plans));
+      std::set<int> trade_costs;
+      std::set<generated::Resource> ignored_costs;
+      for (const rules::PaymentPlan& plan : plans) {
+        SPIEL_CHECK_LE(plan.coin_cost,
+                       SpendableCoins(data, data.current.actor));
+        SPIEL_CHECK_TRUE(plan.ignored_cost != generated::Resource::kCount);
+        SPIEL_CHECK_TRUE(trade_costs.insert(plan.trade_cost).second);
+        SPIEL_CHECK_TRUE(ignored_costs.insert(plan.ignored_cost).second);
+      }
+      break;
+    }
     case NodeKind::kSelectStartPlayer:
     case NodeKind::kTerminal:
       SPIEL_CHECK_TRUE(!data.pending_turn.has_value());
@@ -4859,11 +5127,11 @@ Json NodeJson(const NodeFrame& node) {
 Json EventJson(const VisibleEvent& event) {
   Json action = nullptr;
   if (event.action != kInvalidAction) {
-    const generated::CanonicalAction* canonical =
-        generated::DecodeAction(event.action);
-    SPIEL_CHECK_TRUE(canonical != nullptr);
+    const std::optional<PlayerActionDescriptor> canonical =
+        DecodePlayerAction(event.action);
+    SPIEL_CHECK_TRUE(canonical.has_value());
     action = Json::array(
-        {static_cast<int>(canonical->kind), canonical->argument_count,
+        {canonical->kind, canonical->argument_count,
          canonical->arguments[0], canonical->arguments[1],
          canonical->arguments[2], canonical->arguments[3]});
   }
@@ -5028,10 +5296,10 @@ void WriteEventTensor(const VisibleEvent& event, absl::Span<float> values) {
   values[1] = static_cast<int>(event.kind) + 1;
   values[2] = event.actor + 4;
   if (event.action != kInvalidAction) {
-    const generated::CanonicalAction* action =
-        generated::DecodeAction(event.action);
-    SPIEL_CHECK_TRUE(action != nullptr);
-    values[3] = static_cast<int>(action->kind) + 1;
+    const std::optional<PlayerActionDescriptor> action =
+        DecodePlayerAction(event.action);
+    SPIEL_CHECK_TRUE(action.has_value());
+    values[3] = action->kind + 1;
     values[4] = action->argument_count;
     for (std::size_t argument = 0; argument < action->argument_count;
          ++argument) {
@@ -5290,7 +5558,7 @@ DuelStateData ParseData(const Json& json) {
               ReadInteger(encoded.at(1), kInvalidPlayer, 1)),
           static_cast<Action>(ReadInteger(
               encoded.at(2), kInvalidAction,
-              generated::kNumDistinctActions - 1)),
+              kNumDistinctActions - 1)),
           static_cast<MaterialIndex>(
               ReadInteger(encoded.at(3), 0, kNoMaterialIndex))};
       if ((event.kind == VisibleEventKind::kMaterialDiscovered &&
@@ -5432,7 +5700,7 @@ DuelState::DuelState(std::shared_ptr<const Game> game, DuelStateData data,
       ++chance_actions;
     } else {
       SPIEL_CHECK_TRUE(IsPlayer(entry.player));
-      SPIEL_CHECK_TRUE(generated::DecodeAction(entry.action) != nullptr);
+      SPIEL_CHECK_TRUE(DecodePlayerAction(entry.action).has_value());
     }
   }
   if (chance_actions > 0) {
@@ -5788,6 +6056,16 @@ std::vector<Action> DuelState::LegalActions() const {
     for (std::size_t slot = 0; slot < actions.size(); ++slot) {
       actions[slot] = static_cast<Action>(slot);
     }
+    return actions;
+  }
+  if (data_.current.kind == NodeKind::kChoosePaymentPlan) {
+    std::vector<Action> actions;
+    for (const rules::PaymentPlan& plan : PendingPaymentPlans(data_)) {
+      SPIEL_CHECK_TRUE(plan.ignored_cost != generated::Resource::kCount);
+      actions.push_back(PaymentAction(plan.ignored_cost));
+    }
+    std::sort(actions.begin(), actions.end());
+    actions.erase(std::unique(actions.begin(), actions.end()), actions.end());
     return actions;
   }
   if (data_.current.kind == NodeKind::kSelectWonder) {
@@ -6384,6 +6662,11 @@ std::string DuelState::ActionToString(Player player, Action action) const {
            std::to_string(descriptor->sorted_material_ids[action]);
   }
   CheckPlayer(player);
+  if (const std::optional<generated::Resource> resource =
+          DecodePaymentAction(action)) {
+    return "choose_payment_symbol(" +
+           std::string(PaymentResourceName(*resource)) + ")";
+  }
   const std::string_view text = generated::ActionToString(action);
   if (text.empty()) SpielFatalError("Unknown 7 Wonders Duel action");
   return std::string(text);
@@ -6462,7 +6745,7 @@ std::string DuelState::Serialize() const {
     history.push_back(Json::array({entry.player, entry.action}));
   }
   Json root;
-  root["action_registry_hash"] = generated::kActionSha256;
+  root["action_registry_hash"] = kGameActionRegistrySha256;
   root["chance_scope_registry_hash"] = kChanceScopeRegistrySha256;
   root["data"] = SerializeData(data_);
   root["format"] = kStateFormatVersion;
@@ -6560,6 +6843,16 @@ void DuelState::DoApplyAction(Action action) {
   }
   const std::vector<Action> legal = LegalActions();
   SPIEL_CHECK_TRUE(std::binary_search(legal.begin(), legal.end(), action));
+  if (data_.current.kind == NodeKind::kChoosePaymentPlan) {
+    const std::optional<generated::Resource> ignored_cost =
+        DecodePaymentAction(action);
+    SPIEL_CHECK_TRUE(ignored_cost.has_value());
+    DuelStateData next = data_;
+    ApplyPaymentChoice(next, action, *ignored_cost);
+    ValidateData(next);
+    data_ = std::move(next);
+    return;
+  }
   const generated::CanonicalAction* canonical =
       generated::DecodeAction(action);
   SPIEL_CHECK_TRUE(canonical != nullptr);
@@ -6732,7 +7025,7 @@ void DuelState::DoApplyAction(Action action) {
 DuelGame::DuelGame(const GameParameters& params) : Game(kGameType, params) {}
 
 int DuelGame::NumDistinctActions() const {
-  return generated::kNumDistinctActions;
+  return kNumDistinctActions;
 }
 
 std::unique_ptr<State> DuelGame::NewInitialState() const {
@@ -6751,7 +7044,7 @@ std::unique_ptr<State> DuelGame::DeserializeState(
                     kStateFormatVersion) != kStateFormatVersion ||
         ReadString(root.at("state_schema_hash")) != kStateSchemaSha256 ||
         ReadString(root.at("action_registry_hash")) !=
-            generated::kActionSha256 ||
+            kGameActionRegistrySha256 ||
         ReadString(root.at("chance_scope_registry_hash")) !=
             kChanceScopeRegistrySha256 ||
         ReadString(root.at("material_schema_hash")) !=
@@ -6772,7 +7065,7 @@ std::unique_ptr<State> DuelGame::DeserializeState(
       const Action action = static_cast<Action>(ReadInteger(
           entry.at(1), 0,
           player == kChancePlayerId ? kMaxChanceOutcomes - 1
-                                    : generated::kNumDistinctActions - 1));
+                                    : kNumDistinctActions - 1));
       if (player != kChancePlayerId && !IsPlayer(player)) {
         SpielFatalError("Invalid OpenSpiel history player");
       }

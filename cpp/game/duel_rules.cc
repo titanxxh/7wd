@@ -188,8 +188,9 @@ bool ControlsDecree(const DuelStateData& data, Player player,
   return DecreeController(data, id) == player;
 }
 
-PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
-                           MaterialIndex target) {
+std::vector<PaymentPlan> MinimumPaymentPlans(const DuelStateData& data,
+                                             Player player,
+                                             MaterialIndex target) {
   CheckPlayer(player);
   const auto target_ref = ToMaterialRef(target);
   SPIEL_CHECK_TRUE(target_ref.has_value());
@@ -199,6 +200,9 @@ PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
   if (target_ref->kind == MaterialKind::kBuilding) {
     const BuildingData& building = generated::kBuildings[target_ref->id - 1];
     if (building.type == BuildingType::kSenator) {
+      if (IsOwnedBy(data, Material(MaterialKind::kProgress, 11), player)) {
+        return {{0, 0, false, {}}};
+      }
       int senators = 0;
       for (std::int16_t id = 1;
            id <= static_cast<std::int16_t>(generated::kBuildings.size());
@@ -208,14 +212,14 @@ PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
           ++senators;
         }
       }
-      return PaymentPlan{senators, false, {}};
+      return {{senators, 0, false, {}}};
     }
     const bool opponent_chain = ControlsDecree(data, player, 15);
     if (building.linked_building > 0 &&
         (HasBuiltBuilding(data, player, building.linked_building) ||
          (opponent_chain &&
           HasBuiltBuilding(data, 1 - player, building.linked_building)))) {
-      return PaymentPlan{0, true, {}};
+      return {{0, 0, true, {}}};
     }
     if (building.linked_building < 0) {
       const int mythology_type = -building.linked_building;
@@ -227,7 +231,7 @@ PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
              (opponent_chain &&
               IsOwnedBy(data, Material(MaterialKind::kMythology, id),
                         1 - player)))) {
-          return PaymentPlan{0, true, {}};
+          return {{0, 0, true, {}}};
         }
       }
     }
@@ -270,15 +274,15 @@ PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
 
   const std::vector<MaterialIndex> sources = ChoiceSources(data, player);
   std::vector<Resource> current(sources.size(), Resource::kCount);
-  std::vector<Resource> best = current;
-  int best_cost = std::numeric_limits<int>::max();
+  std::vector<PaymentPlan> candidates;
   int printed_coin_cost = item.cost[Resource::kCoin];
+  Resource ignored_cost = Resource::kCount;
   const bool raw_discount = ControlsDecree(data, player, 10);
   const bool manufactured_discount = ControlsDecree(data, player, 11);
 
   std::function<void(std::size_t)> search = [&](std::size_t source) {
     if (source == sources.size()) {
-      int cost = printed_coin_cost;
+      int trade_cost = 0;
       for (std::size_t resource = ResourceIndex(Resource::kClay);
            resource < ResourceIndex(Resource::kCount); ++resource) {
         int unit_price =
@@ -290,12 +294,10 @@ PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
              resource >= ResourceIndex(Resource::kGlass))) {
           unit_price = std::max(1, unit_price - 1);
         }
-        cost += remaining[resource] * unit_price;
+        trade_cost += remaining[resource] * unit_price;
       }
-      if (cost < best_cost) {
-        best_cost = cost;
-        best = current;
-      }
+      candidates.push_back({printed_coin_cost + trade_cost, trade_cost, false,
+                            current, ignored_cost});
       return;
     }
 
@@ -313,6 +315,28 @@ PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
     current[source] = Resource::kCount;
     search(source + 1);
   };
+
+  const bool resource_discount =
+      (target_ref->kind == MaterialKind::kWonder &&
+       IsOwnedBy(data, Material(MaterialKind::kProgress, 2), player)) ||
+      (target_ref->kind == MaterialKind::kBuilding &&
+       generated::kBuildings[target_ref->id - 1].type == BuildingType::kBlue &&
+       IsOwnedBy(data, Material(MaterialKind::kProgress, 5), player));
+
+  std::function<void(std::size_t, int)> search_discounts =
+      [&](std::size_t resource, int discounts_left) {
+        if (resource == ResourceIndex(Resource::kCount)) {
+          std::fill(current.begin(), current.end(), Resource::kCount);
+          search(0);
+          return;
+        }
+        const int maximum = std::min(discounts_left, remaining[resource]);
+        for (int discount = 0; discount <= maximum; ++discount) {
+          remaining[resource] -= discount;
+          search_discounts(resource + 1, discounts_left - discount);
+          remaining[resource] += discount;
+        }
+      };
 
   std::vector<Resource> ignored_symbols{Resource::kCount};
   bool ignore_symbol = false;
@@ -343,6 +367,7 @@ PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
 
   const auto production = remaining;
   for (Resource ignored : ignored_symbols) {
+    ignored_cost = ignored;
     printed_coin_cost = ignored == Resource::kCoin
                             ? 0
                             : item.cost[Resource::kCoin];
@@ -354,10 +379,38 @@ PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
           0, static_cast<int>(item.cost.values[resource]) - ignored_unit +
                  production[resource]);
     }
-    std::fill(current.begin(), current.end(), Resource::kCount);
-    search(0);
+    search_discounts(ResourceIndex(Resource::kClay), resource_discount ? 2 : 0);
   }
-  return PaymentPlan{best_cost, false, std::move(best)};
+
+  SPIEL_CHECK_FALSE(candidates.empty());
+  int minimum_cost = std::numeric_limits<int>::max();
+  for (const PaymentPlan& candidate : candidates) {
+    minimum_cost = std::min(minimum_cost, candidate.coin_cost);
+  }
+  if (target_ref->kind == MaterialKind::kBuilding) {
+    const BuildingData& building = generated::kBuildings[target_ref->id - 1];
+    if (building.linked_building != 0 && minimum_cost > 1 &&
+        IsOwnedBy(data, Material(MaterialKind::kProgress, 15), player)) {
+      return {{1, 0, false, {}}};
+    }
+  }
+
+  std::set<int> trade_costs;
+  std::vector<PaymentPlan> plans;
+  for (PaymentPlan& candidate : candidates) {
+    if (candidate.coin_cost == minimum_cost &&
+        trade_costs.insert(candidate.trade_cost).second) {
+      plans.push_back(std::move(candidate));
+    }
+  }
+  SPIEL_CHECK_FALSE(plans.empty());
+  return plans;
+}
+
+PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
+                           MaterialIndex target) {
+  std::vector<PaymentPlan> plans = MinimumPaymentPlans(data, player, target);
+  return std::move(plans.front());
 }
 
 int PantheonActivationCost(const DuelStateData& data, Player player,
@@ -537,6 +590,8 @@ bool ControlsAllSenateChambers(const DuelStateData& data, Player player) {
 int CivilianScore(const DuelStateData& data, Player player) {
   CheckPlayer(player);
   constexpr std::array<int, 6> chamber_points{{1, 2, 3, 3, 2, 1}};
+  constexpr std::size_t building_type_count =
+      static_cast<std::size_t>(BuildingType::kSenator) + 1;
   int score = StaticVictoryPoints(data, player) +
               data.players[player].coins / 3 +
               data.players[player].astarte_coins +
@@ -547,6 +602,94 @@ int CivilianScore(const DuelStateData& data, Player player) {
       score += chamber_points[chamber];
     }
   }
+
+  if (IsOwnedBy(data, Material(MaterialKind::kProgress, 6), player)) {
+    int progress_count = 0;
+    for (std::int16_t id = 1;
+         id <= static_cast<std::int16_t>(generated::kProgressTokens.size());
+         ++id) {
+      if (IsOwnedBy(data, Material(MaterialKind::kProgress, id), player)) {
+        ++progress_count;
+      }
+    }
+    score += 3 * progress_count;
+  }
+
+  if (IsOwnedBy(data, Material(MaterialKind::kProgress, 13), player)) {
+    int token_count = 0;
+    for (std::int16_t id = 1;
+         id <= static_cast<std::int16_t>(generated::kMythologyTokens.size());
+         ++id) {
+      if (IsOwnedBy(data, Material(MaterialKind::kMythology, id), player)) {
+        ++token_count;
+      }
+    }
+    for (std::int16_t id = 1;
+         id <= static_cast<std::int16_t>(generated::kOfferingTokens.size());
+         ++id) {
+      if (IsOwnedBy(data, Material(MaterialKind::kOffering, id), player)) {
+        ++token_count;
+      }
+    }
+    score += 2 * token_count;
+  }
+
+  std::array<int, 2> wonder_counts{};
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kWonders.size()); ++id) {
+    const MaterialIndex material = Material(MaterialKind::kWonder, id);
+    for (Player city = 0; city < 2; ++city) {
+      if (IsConstructedBy(data, material, city)) {
+        ++wonder_counts[city];
+      }
+    }
+  }
+
+  std::array<std::array<int, building_type_count>, 2> building_counts{};
+  int grand_temple_count = 0;
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kBuildings.size()); ++id) {
+    const MaterialIndex material = Material(MaterialKind::kBuilding, id);
+    const BuildingData& building = generated::kBuildings[id - 1];
+    for (Player city = 0; city < 2; ++city) {
+      if (IsConstructedBy(data, material, city)) {
+        ++building_counts[city][static_cast<std::size_t>(building.type)];
+        if (city == player && building.age == 6) {
+          ++grand_temple_count;
+        }
+      }
+    }
+  }
+
+  for (std::int16_t id = 1;
+       id <= static_cast<std::int16_t>(generated::kBuildings.size()); ++id) {
+    const MaterialIndex material = Material(MaterialKind::kBuilding, id);
+    if (!IsConstructedBy(data, material, player)) {
+      continue;
+    }
+    const BuildingData& building = generated::kBuildings[id - 1];
+    if (building.guild_reward_wonders) {
+      score += 2 * std::max(wonder_counts[0], wonder_counts[1]);
+    }
+    if (building.guild_reward_coin_triplets) {
+      score += std::max(data.players[0].coins / 3, data.players[1].coins / 3);
+    }
+    if (building.guild_reward_building_types_mask != 0) {
+      std::array<int, 2> matching_counts{};
+      for (std::size_t type = 0; type < building_type_count; ++type) {
+        if ((building.guild_reward_building_types_mask & (1U << type)) != 0) {
+          matching_counts[0] += building_counts[0][type];
+          matching_counts[1] += building_counts[1][type];
+        }
+      }
+      score += std::max(matching_counts[0], matching_counts[1]);
+    }
+  }
+
+  score += grand_temple_count >= 3   ? 21
+           : grand_temple_count == 2 ? 12
+           : grand_temple_count == 1 ? 5
+                                     : 0;
   return score;
 }
 

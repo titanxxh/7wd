@@ -780,11 +780,16 @@ void DecreeNineMovesOnGainLossAndSteal() {
     auto builder =
         ContinuationBuilder(game, duel::NodeKind::kPlaceInfluence, 0,
                             Source(duel::MaterialKind::kWonder, 14));
+    builder.SetCoins(1, 1).SetPlacement(
+        {duel::MaterialKind::kProgress, 14},
+        {duel::Zone::kPlayerArea, 14, 0, duel::kKnownToBoth,
+         Flags({duel::MaterialFlag::kFaceUp})});
     PlaceDecree(builder, 9, 1, 1, true);
     auto state = builder.Build();
     state->ApplyAction(Action(generated::ActionKind::kPlaceInfluence, {1}));
     Check(testing::DuelFixtureBuilder::Data(*state).tracks.conflict_position ==
           1);
+    Check(testing::DuelFixtureBuilder::Data(*state).players[1].coins == 0);
   }
   {
     auto builder =

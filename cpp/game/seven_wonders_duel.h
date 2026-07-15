@@ -19,6 +19,33 @@ namespace open_spiel::seven_wonders_duel {
 inline constexpr int kMaxGameLength = 512;
 inline constexpr int kMaxChanceNodesInHistory = 512;
 inline constexpr int kMaxChanceOutcomes = 25;
+inline constexpr int kInternalPaymentActionCount =
+    static_cast<int>(generated::Resource::kCount);
+inline constexpr int kNumDistinctActions =
+    generated::kNumDistinctActions + kInternalPaymentActionCount;
+inline constexpr int kInternalPaymentActionRegistryVersion = 1;
+inline constexpr std::string_view kInternalPaymentActionRegistryCanonicalBytes =
+    "version=1\n"
+    "4506=choose_payment_symbol(coin)\n"
+    "4507=choose_payment_symbol(clay)\n"
+    "4508=choose_payment_symbol(wood)\n"
+    "4509=choose_payment_symbol(stone)\n"
+    "4510=choose_payment_symbol(glass)\n"
+    "4511=choose_payment_symbol(papyrus)\n";
+inline constexpr std::string_view kInternalPaymentActionRegistrySha256 =
+    "abc0294c4de231dedd15db961024afe17f710ecd05cac285167a1f99eb4e5232";
+inline constexpr int kGameActionRegistryVersion = 1;
+inline constexpr std::string_view kGameActionRegistryCanonicalBytes =
+    "version=1\n"
+    "generated_count=4506\n"
+    "generated_sha256="
+    "2694baad8e30578ec9bdeb834893d0ea9782eeb771f4f32a2e4ca25bc6e75398\n"
+    "internal_count=6\n"
+    "internal_sha256="
+    "abc0294c4de231dedd15db961024afe17f710ecd05cac285167a1f99eb4e5232\n"
+    "total_count=4512\n";
+inline constexpr std::string_view kGameActionRegistrySha256 =
+    "9bc81570c4362c352d2e6a39c7174bdbfc3b0b2d5213cdcaec062fcc388751f3";
 inline constexpr std::size_t kChanceScopeCount = 31;
 inline constexpr std::size_t kSetupChanceScopeCount = 26;
 inline constexpr int kChanceScopeRegistryVersion = 1;
@@ -26,9 +53,9 @@ inline constexpr std::string_view kChanceScopeRegistrySha256 =
     "ce6e5b115bac55781672c828b8bea4f800a7907068d3253827f4ab7749ed89b0";
 inline constexpr std::size_t kMaxVisibleEvents =
     kMaxGameLength + kMaxChanceNodesInHistory + generated::kMaterialCount;
-inline constexpr int kStateFormatVersion = 8;
+inline constexpr int kStateFormatVersion = 9;
 inline constexpr std::string_view kStateSchemaSha256 =
-    "53ddab2d40064a33baa4ca6c38f30e9ba981d1a9ab795d2f9b6144ee30426750";
+    "4bade0665310b5547aaa7c0585a0a7cf767356ad8d94fe5468898f4ecbfccd7e";
 inline constexpr std::string_view kObservationSchemaSha256 =
     kStateSchemaSha256;
 
@@ -39,6 +66,20 @@ inline constexpr NodeSource kNoNodeSource = 0;
 inline constexpr NodeSource kMaxNodeSource = generated::kMaterialCount + 4;
 inline constexpr std::uint8_t kKnownToNone = 0;
 inline constexpr std::uint8_t kKnownToBoth = 3;
+
+constexpr Action PaymentAction(generated::Resource resource) {
+  return generated::kNumDistinctActions + static_cast<int>(resource);
+}
+
+constexpr std::optional<generated::Resource> DecodePaymentAction(
+    Action action) {
+  if (action < generated::kNumDistinctActions ||
+      action >= kNumDistinctActions) {
+    return std::nullopt;
+  }
+  return static_cast<generated::Resource>(
+      action - generated::kNumDistinctActions);
+}
 
 inline NodeSource MaterialNodeSource(MaterialIndex material) {
   SPIEL_CHECK_LT(material, generated::kMaterialCount);
@@ -279,6 +320,7 @@ enum class NodeKind : std::uint8_t {
   kEndMilitaryBatch,
   kCheckImmediateTerminal,
   kRevealDraftAfterConspiracyDiscard,
+  kChoosePaymentPlan,
   kCount,
 };
 

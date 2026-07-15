@@ -11,11 +11,16 @@ namespace open_spiel::seven_wonders_duel::rules {
 
 struct PaymentPlan {
   int coin_cost = 0;
+  int trade_cost = 0;
   bool chain_free = false;
   std::vector<generated::Resource> choice_resources;
+  generated::Resource ignored_cost = generated::Resource::kCount;
   friend bool operator==(const PaymentPlan&, const PaymentPlan&) = default;
 };
 
+std::vector<PaymentPlan> MinimumPaymentPlans(const DuelStateData& data,
+                                             Player player,
+                                             MaterialIndex target);
 PaymentPlan MinimumPayment(const DuelStateData& data, Player player,
                            MaterialIndex target);
 std::optional<Player> DecreeController(const DuelStateData& data,

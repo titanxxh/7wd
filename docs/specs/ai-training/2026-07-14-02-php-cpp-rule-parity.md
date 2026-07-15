@@ -109,11 +109,13 @@ chance 拦截必须覆盖 `GameSetupTrait.php` 的全部初始化洗牌、Great 
 }
 ```
 
-PHP adapter 将其转换为 `sevenwondersduel.action.php` 的 `action + data`；C++ adapter 通过全局 action registry 转换为上下文无关的 Action ID，并确认该 ID 位于当前 `LegalActions()`。
+PHP adapter 将其转换为 `sevenwondersduel.action.php` 的 `action + data`；C++ adapter 通过全局 action registry 转换为上下文无关的 Action ID，并确认该 ID 位于当前 `LegalActions()`。通常两端比较 41 个 PHP controller action family 生成的 4,506 个动作；C++ 另有 6 个 `choose_payment_symbol(resource)` 内部动作，完整 OpenSpiel 动作空间为 4,512。
 
-覆盖范围是 `sevenwondersduel.action.php` 中除 `actionAdminFunction` 外的全部动作。每次比较都先比较完整 canonical action 集合；不能只确认测试最终选择的那个动作在两端合法。
+这 6 个动作只处理 Decree 5–8 与 Economy 的可观察支付歧义：多个方案支付总金币相同，但忽略 Coin 与忽略资源会让对手收到不同贸易金币。当前 PHP 静默选择一个方案，不能作为该分支的正确 oracle。差分 adapter 必须在 PHP 侧的建造动作后检测最低支付方案集合，并在测试 seam 中暴露同名 synthetic payment choice；选择后显式把被忽略费用符号传给 PHP 结算，再比较 canonical state、双方 observation 和下一合法动作。这个 synthetic choice 不加入生产 controller 的 41-family registry，也不改变原 4,506 动作 hash。PHP seam 尚未支持时，该 fixture 必须以 oracle defect 失败，禁止用静默 tie-break、忽略 Economy 金币或跳过该状态来制造零差异。
 
-PHP 当前只公开 action name，并未为每个状态枚举完整参数域。测试 adapter 因此从 action signature、material ID 和 chamber 等有限类型域生成语法候选，可用生产 `arg...` 数据做无规则计算的预过滤；随后对 snapshot clone 逐个调用真实 PHP action validator。只有被真实 action 接受的候选进入 PHP legal set。adapter 不能自行判断支付、颜色、归属或效果。候选枚举必须有独立的 41 个 action schema 覆盖测试，避免因漏生成参数而制造假一致。
+覆盖范围是 `sevenwondersduel.action.php` 中除 `actionAdminFunction` 外的全部动作，以及上述 synthetic payment choice。每次比较都先比较完整 canonical action 集合；不能只确认测试最终选择的那个动作在两端合法。
+
+PHP 当前只公开 action name，并未为每个状态枚举完整参数域。测试 adapter 因此从 action signature、material ID 和 chamber 等有限类型域生成语法候选，可用生产 `arg...` 数据做无规则计算的预过滤；随后对 snapshot clone 逐个调用真实 PHP action validator。只有被真实 action 接受的候选进入 PHP legal set。adapter 不能自行判断支付、颜色、归属或效果。候选枚举必须有独立的 41 个 action schema 覆盖测试，内部支付还必须有独立的 6/6 synthetic action 覆盖，避免因漏生成参数而制造假一致。
 
 每类动作还要有非法注入用例。PHP 与 C++ 必须给出相同的稳定错误类别，拒绝后 canonical state、双方 observation 和 chance tape cursor 均保持不变。`top=0` 等合法零值参数必须原样保留，不能在 adapter 中按“空值”丢弃。
 
@@ -317,7 +319,7 @@ P0 报告必须显示 `16/16 contracts` 和 `10/10 cross-contracts`，不接受�
 - 六条固定轨迹逐动作、逐 chance、逐视角零差异；
 - 256 个扩展 seed、双座位零差异；
 - 两端每一步 canonical legal-action 集合完全相同；
-- 44/44 state mapping 和 41/41 玩家 action schema 全部覆盖；
+- 44/44 state mapping、41/41 PHP 玩家 action schema 和 6/6 synthetic payment action 全部覆盖；
 - 所有 material ID 和特殊效果均有覆盖；
 - 奇迹报告为 `16/16 contracts`、`10/10 cross-contracts`，且每项四层测试全部通过；
 - 两端五种终局、赢家和 terminal returns 完全相同；

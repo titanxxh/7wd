@@ -184,7 +184,7 @@ PyTorch 开启 deterministic algorithms；CPU 线程数、worker 数和依赖版
 - 三个 reservoir 的路径、写入计数和 replacement RNG state；
 - NumPy、PyTorch 和任务 seed 状态；
 - 完整训练配置；
-- information/action schema version 与 hash；
+- information schema version/hash、完整 game action registry version/hash，以及 generated action hash；
 - C++ engine commit；
 - OpenSpiel commit；
 - chance scope registry version 与 hash；

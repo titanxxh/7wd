@@ -290,7 +290,7 @@ void FixedSetupSelectsEightWondersAndStartsAgeOne() {
   Check(hidden_wonders == 4);
   CheckRoundTrip(game, *state);
   CheckRejectedAtomically(
-      *state, {generated::kNumDistinctActions,
+      *state, {duel::kNumDistinctActions,
                Action(generated::ActionKind::kDiscardBuilding, {1})});
   const std::array<open_spiel::Player, 6> actors{{0, 1, 1, 1, 0, 0}};
   for (std::size_t index = 0; index < actors.size(); ++index) {
@@ -444,7 +444,7 @@ void DraftBlockingRevealAndAgeTransitionsAreExact() {
         CheckRoundTrip(game, *age_state);
         CheckLegalActionsExecutable(*age_state);
         CheckRejectedAtomically(*age_state,
-                                {generated::kNumDistinctActions,
+                                {duel::kNumDistinctActions,
                                  Action(generated::ActionKind::kDiscardBuilding,
                                         {static_cast<std::int16_t>(next_id)})});
         const auto select_start =
@@ -672,7 +672,7 @@ void ProgressChoiceAndExtraTurnsRestoreTheRightContinuation() {
   CheckRoundTrip(game, *progress);
   CheckLegalActionsExecutable(*progress);
   CheckRejectedAtomically(
-      *progress, {generated::kNumDistinctActions,
+      *progress, {duel::kNumDistinctActions,
                   Action(generated::ActionKind::kChooseProgressToken, {3}),
                   Action(generated::ActionKind::kSelectStartPlayer, {0})});
   const auto choose_progress =
@@ -904,7 +904,8 @@ void TerminalKindsAndIllegalActionsAreExactAndAtomic() {
   PlaceOwnedWonder(illegal_builder, 4, 0, 1, false);
   auto illegal = illegal_builder.BuildWithChanceLedger();
   const std::vector<open_spiel::Action> rejected{
-      generated::kNumDistinctActions,
+      duel::kNumDistinctActions,
+      duel::PaymentAction(generated::Resource::kCoin),
       Action(generated::ActionKind::kConstructBuilding, {2}),
       Action(generated::ActionKind::kDiscardBuilding, {2}),
       Action(generated::ActionKind::kConstructWonder, {1, 5}),

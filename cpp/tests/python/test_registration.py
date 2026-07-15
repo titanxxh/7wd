@@ -33,7 +33,7 @@ class RegistrationTest(unittest.TestCase):
         self.assertTrue(game_type.provides_observation_string)
         self.assertTrue(game_type.provides_observation_tensor)
         self.assertEqual(game.num_players(), 2)
-        self.assertEqual(game.num_distinct_actions(), 4506)
+        self.assertEqual(game.num_distinct_actions(), 4512)
 
     def test_initial_chance_state_round_trip_and_projections(self):
         game = pyspiel.load_game("seven_wonders_duel")

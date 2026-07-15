@@ -67,7 +67,7 @@ void CheckPlayerViewsDifferent(const duel::DuelState& left,
 }
 
 void MaterialRefsUseGeneratedCategoryOffsets() {
-  static_assert(duel::kStateFormatVersion == 8);
+  static_assert(duel::kStateFormatVersion == 9);
   static_assert(duel::kMaxGameLength == 512);
   static_assert(duel::kMaxChanceNodesInHistory == 512);
   static_assert(duel::kMaxVisibleEvents == 1207);
@@ -130,11 +130,16 @@ void OpenSpielMetadataAndTensorSchemasAreExact() {
   Check(game->MaxChanceNodesInHistory() == 512);
   Check(game->MaxHistoryLength() == 1024);
   Check(game->MaxChanceOutcomes() == duel::kMaxChanceOutcomes);
+  Check(game->NumDistinctActions() == 4512);
+  Check(duel::kInternalPaymentActionRegistrySha256 ==
+        "abc0294c4de231dedd15db961024afe17f710ecd05cac285167a1f99eb4e5232");
+  Check(duel::kGameActionRegistrySha256 ==
+        "9bc81570c4362c352d2e6a39c7174bdbfc3b0b2d5213cdcaec062fcc388751f3");
   Check(duel::kObservationHeaderWidth == 137);
   Check(duel::kObservationTensorSize == 1235);
   Check(duel::kInformationStateTensorSize == 18133);
   Check(duel::kStateSchemaSha256 ==
-        "53ddab2d40064a33baa4ca6c38f30e9ba981d1a9ab795d2f9b6144ee30426750");
+        "4bade0665310b5547aaa7c0585a0a7cf767356ad8d94fe5468898f4ecbfccd7e");
   Check(game->ObservationTensorShape() ==
         std::vector<int>({duel::kObservationTensorSize}));
   Check(game->InformationStateTensorShape() ==
@@ -350,7 +355,8 @@ void CanonicalSerializationRoundTripsEveryRefereeField() {
   const std::string serialized = state->Serialize();
   const Json canonical = Json::parse(serialized);
   Check(canonical.size() == 8);
-  Check(canonical.contains("action_registry_hash"));
+  Check(canonical["action_registry_hash"] ==
+        duel::kGameActionRegistrySha256);
   Check(canonical.contains("chance_scope_registry_hash"));
   Check(canonical.contains("data"));
   Check(canonical.contains("format"));
@@ -1389,7 +1395,7 @@ void DeserializeRejectsMalformedOrMismatchedState() {
   });
   reject([](Json& json) {
     json["open_spiel_history"] = Json::array(
-        {Json::array({0, duel::generated::kNumDistinctActions})});
+        {Json::array({0, duel::kNumDistinctActions})});
     json["move_number"] = 1;
   });
   reject([](Json& json) { json["move_number"] = 1; });

@@ -121,7 +121,7 @@ u = (x >> 11) / 2^53
 - `16/16` wonder contracts；
 - `10/10` cross-contracts；
 - PHP contract、C++ unit、逐步差分和非法/边界四层均通过；
-- wonder-contract、material 和 handler hash 与 checkpoint manifest 一致。
+- wonder-contract、material、handler、完整 game action registry 和 generated action hash 与 checkpoint manifest 一致。
 
 然后对每个 contract 的全部决策状态运行一次 policy sweep。candidate 必须：
 
