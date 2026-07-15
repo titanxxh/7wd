@@ -26,16 +26,45 @@ inline constexpr std::string_view kChanceScopeRegistrySha256 =
     "ce6e5b115bac55781672c828b8bea4f800a7907068d3253827f4ab7749ed89b0";
 inline constexpr std::size_t kMaxVisibleEvents =
     kMaxGameLength + kMaxChanceNodesInHistory + generated::kMaterialCount;
-inline constexpr int kStateFormatVersion = 7;
+inline constexpr int kStateFormatVersion = 8;
 inline constexpr std::string_view kStateSchemaSha256 =
-    "eb0494c5aeb434e192169f46f6a179d21de000075169451e601d033fafd498b6";
+    "53ddab2d40064a33baa4ca6c38f30e9ba981d1a9ab795d2f9b6144ee30426750";
 inline constexpr std::string_view kObservationSchemaSha256 =
     kStateSchemaSha256;
 
 using MaterialIndex = std::uint16_t;
 inline constexpr MaterialIndex kNoMaterialIndex = generated::kMaterialCount;
+using NodeSource = std::uint16_t;
+inline constexpr NodeSource kNoNodeSource = 0;
+inline constexpr NodeSource kMaxNodeSource = generated::kMaterialCount + 4;
 inline constexpr std::uint8_t kKnownToNone = 0;
 inline constexpr std::uint8_t kKnownToBoth = 3;
+
+inline NodeSource MaterialNodeSource(MaterialIndex material) {
+  SPIEL_CHECK_LT(material, generated::kMaterialCount);
+  return static_cast<NodeSource>(material + 1);
+}
+
+inline NodeSource MilitaryTokenNodeSource(std::size_t token) {
+  SPIEL_CHECK_LT(token, 4);
+  return static_cast<NodeSource>(generated::kMaterialCount + 1 + token);
+}
+
+constexpr std::optional<MaterialIndex> DecodeMaterialNodeSource(
+    NodeSource source) {
+  if (source == kNoNodeSource || source > generated::kMaterialCount) {
+    return std::nullopt;
+  }
+  return static_cast<MaterialIndex>(source - 1);
+}
+
+constexpr std::optional<std::size_t> DecodeMilitaryTokenNodeSource(
+    NodeSource source) {
+  if (source <= generated::kMaterialCount || source > kMaxNodeSource) {
+    return std::nullopt;
+  }
+  return static_cast<std::size_t>(source - generated::kMaterialCount - 1);
+}
 
 constexpr std::uint8_t KnownToPlayer(Player player) {
   return player == 0 ? 1U : player == 1 ? 2U : kKnownToNone;
@@ -215,8 +244,14 @@ enum class NodeKind : std::uint8_t {
   kChooseOpponentBuilding,
   kChooseConspiracy,
   kChooseConspireRemnantPosition,
+  kTriggerPreparedConspiracy,
   kTriggerUnpreparedConspiracy,
+  kChooseConspiratorAction,
+  kSenateActionsLeft,
+  kSenateActionsCenter,
+  kSenateActionsRight,
   kPlaceInfluence,
+  kPlaceInfluenceForced,
   kMoveInfluence,
   kChooseDivinityDeck,
   kChooseDivinityFromDeck,
@@ -232,12 +267,25 @@ enum class NodeKind : std::uint8_t {
   kApplyMilitaryToken,
   kChooseDivinityFromTopCards,
   kRemoveInfluence,
+  kConstructBuildingFromBox,
+  kConstructLastRowBuilding,
+  kDiscardAvailableCardRequired,
+  kDiscardAvailableCardOptional,
+  kLockProgressToken,
+  kMoveDecree,
+  kSwapBuilding,
+  kDestroyConstructedWonder,
+  kResolveMilitaryStep,
+  kEndMilitaryBatch,
+  kCheckImmediateTerminal,
+  kRevealDraftAfterConspiracyDiscard,
   kCount,
 };
 
 struct NodeFrame {
   NodeKind kind = NodeKind::kTerminal;
   Player actor = kTerminalPlayerId;
+  NodeSource source = kNoNodeSource;
   friend constexpr bool operator==(const NodeFrame&, const NodeFrame&) =
       default;
 };
@@ -317,14 +365,6 @@ struct PendingTurn {
                                    const PendingTurn&) = default;
 };
 
-struct PendingMilitary {
-  Player actor = kInvalidPlayer;
-  std::int8_t remaining_steps = 0;
-  std::int8_t direction = 0;
-  friend constexpr bool operator==(const PendingMilitary&,
-                                   const PendingMilitary&) = default;
-};
-
 struct DuelStateData {
   NodeFrame current;
   std::vector<NodeFrame> pending;
@@ -338,15 +378,14 @@ struct DuelStateData {
   std::array<std::uint32_t, kChanceScopeCount> chance_invocation_counters{};
   std::optional<PendingShuffle> pending_shuffle;
   std::optional<PendingTurn> pending_turn;
-  std::optional<PendingMilitary> pending_military;
   generated::BuildingType pending_opponent_building_type =
       generated::BuildingType::kNone;
   friend bool operator==(const DuelStateData&, const DuelStateData&) = default;
 };
 
-inline constexpr std::size_t kMaxPendingNodes = 16;
+inline constexpr std::size_t kMaxPendingNodes = 32;
 inline constexpr int kObservationHeaderWidth =
-    44 + static_cast<int>(kMaxPendingNodes) * 2;
+    41 + static_cast<int>(kMaxPendingNodes) * 3;
 inline constexpr int kPlacementTensorWidth = 6;
 inline constexpr int kVisibleEventTensorWidth = 14;
 inline constexpr int kObservationTensorSize =

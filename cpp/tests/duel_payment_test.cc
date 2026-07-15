@@ -46,6 +46,28 @@ void PlaceBuilt(testing::DuelFixtureBuilder& builder, open_spiel::Player player,
        static_cast<duel::MaterialFlags>(duel::MaterialFlag::kConstructed)});
 }
 
+void PlaceOwnedMythology(testing::DuelFixtureBuilder& builder,
+                         open_spiel::Player player, std::int16_t id) {
+  builder.SetPlacement(
+      {duel::MaterialKind::kMythology, id},
+      {duel::Zone::kPlayerArea, id, static_cast<std::int8_t>(player),
+       duel::kKnownToBoth,
+       static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+}
+
+void PlaceControlledDecree(testing::DuelFixtureBuilder& builder,
+                           open_spiel::Player player, std::int16_t id,
+                           bool face_up = true) {
+  builder.SetSenate(player, {1, 0, 0, 0, 0, 0}, 11)
+      .SetSenate(1 - player, {0, 0, 0, 0, 0, 0}, 12)
+      .SetPlacement({duel::MaterialKind::kDecree, id},
+                    {duel::Zone::kBoard, 11, -1,
+                     face_up ? duel::kKnownToBoth : duel::kKnownToNone,
+                     face_up ? static_cast<duel::MaterialFlags>(
+                                   duel::MaterialFlag::kFaceUp)
+                             : duel::MaterialFlags{0}});
+}
+
 rules::PaymentPlan Quote(const testing::DuelFixtureBuilder& builder,
                          duel::MaterialRef target,
                          open_spiel::Player player = 0) {
@@ -154,6 +176,151 @@ void SenatorPriceCountsOnlyThePlayersBuiltSenators() {
   Check(!plan.chain_free);
 }
 
+void DecreesFiveThroughEightIgnoreOneAllowedPrintedSymbol() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceControlledDecree(builder, 0, 5);
+    Check(Quote(builder, Building(39)).coin_cost == 2);
+    Check(Quote(builder, Building(60)).coin_cost == 4);
+    Check(Quote(builder, Building(51)).coin_cost == 8);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceControlledDecree(builder, 0, 6);
+    Check(Quote(builder, Building(51)).coin_cost == 0);
+    Check(Quote(builder, Building(48)).coin_cost == 8);
+    Check(Quote(builder, Building(39)).coin_cost == 5);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceControlledDecree(builder, 0, 7);
+    Check(Quote(builder, Building(15)).coin_cost == 0);
+    Check(Quote(builder, Building(54)).coin_cost == 6);
+    Check(Quote(builder, Building(51)).coin_cost == 8);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceControlledDecree(builder, 0, 8);
+    Check(Quote(builder, Wonder(1)).coin_cost == 6);
+    Check(Quote(builder, Building(51)).coin_cost == 8);
+  }
+}
+
+void DecreePaymentEffectsRequireFaceUpStrictControl() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  struct Boundary {
+    std::int16_t decree;
+    duel::MaterialRef target;
+    int full_cost;
+  };
+  const std::vector<Boundary> boundaries{
+      {5, Building(39), 5}, {6, Building(51), 8},  {7, Building(15), 2},
+      {8, Wonder(1), 8},    {10, Building(31), 4}, {11, Building(57), 4}};
+  for (const Boundary& boundary : boundaries) {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceControlledDecree(builder, 0, boundary.decree, false);
+    Check(Quote(builder, boundary.target).coin_cost == boundary.full_cost);
+
+    testing::DuelFixtureBuilder tied(game);
+    PlaceControlledDecree(tied, 0, boundary.decree);
+    tied.SetSenate(0, {1, 0, 0, 0, 0, 0}, 11)
+        .SetSenate(1, {1, 0, 0, 0, 0, 0}, 11);
+    Check(Quote(tied, boundary.target).coin_cost == boundary.full_cost);
+
+    testing::DuelFixtureBuilder opponent(game);
+    PlaceControlledDecree(opponent, 1, boundary.decree);
+    Check(Quote(opponent, boundary.target).coin_cost == boundary.full_cost);
+  }
+}
+
+void DecreesTenAndElevenDiscountOnlyMatchingBankPurchasesToOne() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceControlledDecree(builder, 0, 10);
+    Check(Quote(builder, Building(56)).coin_cost == 3);
+    Check(Quote(builder, Building(40)).coin_cost == 6);
+    Check(Quote(builder, Building(31)).coin_cost == 2);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceBuilt(builder, 1, Building(25));
+    PlaceControlledDecree(builder, 0, 10);
+    Check(Quote(builder, Building(31)).coin_cost == 6);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceBuilt(builder, 0, Building(18));
+    PlaceControlledDecree(builder, 0, 10);
+    Check(Quote(builder, Building(31)).coin_cost == 2);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceControlledDecree(builder, 0, 11);
+    Check(Quote(builder, Building(40)).coin_cost == 4);
+    Check(Quote(builder, Building(56)).coin_cost == 6);
+    Check(Quote(builder, Building(57)).coin_cost == 2);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceBuilt(builder, 1, Building(8));
+    PlaceControlledDecree(builder, 0, 11);
+    Check(Quote(builder, Building(57)).coin_cost == 4);
+    Check(Quote(builder, Building(31)).coin_cost == 4);
+  }
+}
+
+void DecreeFifteenUsesOpponentBuildingAndMythologyChains() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceBuilt(builder, 1, Building(9));
+    PlaceControlledDecree(builder, 0, 15);
+    const auto plan = Quote(builder, Building(29));
+    Check(plan.coin_cost == 0);
+    Check(plan.chain_free);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceOwnedMythology(builder, 1, 1);
+    PlaceControlledDecree(builder, 0, 15);
+    const auto plan = Quote(builder, Building(87));
+    Check(plan.coin_cost == 0);
+    Check(plan.chain_free);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceBuilt(builder, 1, Building(9));
+    const auto plan = Quote(builder, Building(29));
+    Check(plan.coin_cost == 4);
+    Check(!plan.chain_free);
+  }
+  {
+    testing::DuelFixtureBuilder builder(game);
+    builder.SetPlacement(
+        Building(9),
+        {duel::Zone::kPlayerArea, 9, 1, duel::kKnownToBoth,
+         static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    PlaceControlledDecree(builder, 0, 15);
+    const auto plan = Quote(builder, Building(29));
+    Check(plan.coin_cost == 4);
+    Check(!plan.chain_free);
+  }
+  for (int control : {0, 1, 2}) {
+    testing::DuelFixtureBuilder builder(game);
+    PlaceBuilt(builder, 1, Building(9));
+    PlaceControlledDecree(builder, control == 2 ? 1 : 0, 15, control != 0);
+    if (control == 1) {
+      builder.SetSenate(0, {1, 0, 0, 0, 0, 0}, 11)
+          .SetSenate(1, {1, 0, 0, 0, 0, 0}, 11);
+    }
+    const auto plan = Quote(builder, Building(29));
+    Check(plan.coin_cost == 4);
+    Check(!plan.chain_free);
+  }
+}
+
 void AffordabilityBoundaryIsExact() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   testing::DuelFixtureBuilder exact_builder(game);
@@ -210,6 +377,10 @@ int main() {
   ChoiceSourcesUseTheGlobalMinimumAndCanonicalTieBreak();
   PositiveBuildingChainMakesConstructionFree();
   SenatorPriceCountsOnlyThePlayersBuiltSenators();
+  DecreesFiveThroughEightIgnoreOneAllowedPrintedSymbol();
+  DecreePaymentEffectsRequireFaceUpStrictControl();
+  DecreesTenAndElevenDiscountOnlyMatchingBankPurchasesToOne();
+  DecreeFifteenUsesOpponentBuildingAndMythologyChains();
   AffordabilityBoundaryIsExact();
   InvalidPlayersAreRejectedByEveryRuleHelper();
   return 0;

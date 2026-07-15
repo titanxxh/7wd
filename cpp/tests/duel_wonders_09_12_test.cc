@@ -236,7 +236,10 @@ void OpponentBuildingTargetsAreExactPublicAndAtomic() {
                               {1, static_cast<std::int16_t>(test.wonder)}));
 
     Check(testing::DuelFixtureBuilder::Data(*state).current ==
-          duel::NodeFrame{duel::NodeKind::kChooseOpponentBuilding, 0});
+          duel::NodeFrame{
+              duel::NodeKind::kChooseOpponentBuilding, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kWonder, test.wonder))});
     Check(state->LegalActions() ==
           std::vector<open_spiel::Action>({
               Action(generated::ActionKind::kChooseOpponentBuilding,

@@ -309,7 +309,9 @@ void CuriaSelectionIsPrivateOrderedAndResumesDraft() {
   state->ApplyAction(Action(generated::ActionKind::kSelectWonder, {13}));
 
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseConspiracy, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseConspiracy, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 13))});
   Check(state->ChanceInvocationsSince(0).empty());
   Check(state->LegalActions() ==
         Sorted({Action(generated::ActionKind::kChooseConspiracy, {1}),
@@ -338,7 +340,9 @@ void CuriaSelectionIsPrivateOrderedAndResumesDraft() {
   left.ApplyAction(Action(generated::ActionKind::kChooseConspiracy, {1}));
   right.ApplyAction(Action(generated::ActionKind::kChooseConspiracy, {2}));
   Check(testing::DuelFixtureBuilder::Data(left).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseConspireRemnantPosition, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseConspireRemnantPosition, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 13))});
   Check(left.LegalActions() ==
         Sorted(
             {Action(generated::ActionKind::kChooseConspireRemnantPosition, {0}),
@@ -390,7 +394,9 @@ void CuriaSelectionIsPrivateOrderedAndResumesDraft() {
 void SelectionContinuationsRequireTheSameActor() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   testing::DuelFixtureBuilder curia(game);
-  curia.SetCurrent({duel::NodeKind::kChooseConspiracy, 0})
+  curia.SetCurrent(
+           {duel::NodeKind::kChooseConspiracy, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 13))})
       .SetPending({{duel::NodeKind::kSelectWonder, 1}})
       .SetTerminal({duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
       .SetPlacement(
@@ -402,7 +408,10 @@ void SelectionContinuationsRequireTheSameActor() {
   ExpectSpielError([&] { curia.Build(); });
 
   testing::DuelFixtureBuilder remnant(game);
-  remnant.SetCurrent({duel::NodeKind::kChooseConspireRemnantPosition, 0})
+  remnant.SetCurrent(
+             {duel::NodeKind::kChooseConspireRemnantPosition, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kWonder, 13))})
       .SetPending({{duel::NodeKind::kSelectWonder, 1}})
       .SetTerminal({duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
       .SetPlacement(
@@ -411,7 +420,10 @@ void SelectionContinuationsRequireTheSameActor() {
   ExpectSpielError([&] { remnant.Build(); });
 
   testing::DuelFixtureBuilder knossos(game);
-  knossos.SetCurrent({duel::NodeKind::kPlaceInfluence, 0})
+  knossos.SetCurrent(
+              {duel::NodeKind::kPlaceInfluence, 0,
+               duel::MaterialNodeSource(
+                   Material(duel::MaterialKind::kWonder, 14))})
       .SetPending({{duel::NodeKind::kSelectWonder, 1}})
       .SetTerminal({duel::TerminalReason::kNone, open_spiel::kInvalidPlayer});
   ExpectSpielError([&] { knossos.Build(); });
@@ -434,7 +446,9 @@ void CuriaAutomaticSelectionWaitsForItsPrivateChain() {
   state->ApplyAction(Action(generated::ActionKind::kSelectWonder, {4}));
   Check(Placement(*state, duel::MaterialKind::kWonder, 13).owner == 0);
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseConspiracy, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseConspiracy, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 13))});
   Check(Placement(*state, duel::MaterialKind::kWonder, 5).known_to ==
         duel::kKnownToNone);
   state->ApplyAction(Action(generated::ActionKind::kChooseConspiracy, {1}));
@@ -477,8 +491,14 @@ void ConsecutiveSpecialWondersWorkInTheSecondDraftRound() {
     Check(Placement(*state, duel::MaterialKind::kWonder, automatic).owner == 1);
     Check(testing::DuelFixtureBuilder::Data(*state).current ==
           (automatic == 13
-               ? duel::NodeFrame{duel::NodeKind::kChooseConspiracy, 1}
-               : duel::NodeFrame{duel::NodeKind::kPlaceInfluence, 1}));
+               ? duel::NodeFrame{
+                     duel::NodeKind::kChooseConspiracy, 1,
+                     duel::MaterialNodeSource(
+                         Material(duel::MaterialKind::kWonder, 13))}
+               : duel::NodeFrame{
+                     duel::NodeKind::kPlaceInfluence, 1,
+                     duel::MaterialNodeSource(
+                         Material(duel::MaterialKind::kWonder, 14))}));
     if (automatic == 13) {
       state->ApplyAction(Action(generated::ActionKind::kChooseConspiracy, {1}));
       state->ApplyAction(
@@ -505,7 +525,9 @@ void CuriaConstructionOffersOnlyOwnedUnpreparedConspiracies() {
   auto state = builder.Build();
   state->ApplyAction(Action(generated::ActionKind::kConstructWonder, {1, 13}));
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kTriggerUnpreparedConspiracy, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kTriggerUnpreparedConspiracy, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 13))});
   Check(state->LegalActions() ==
         Sorted(
             {Action(generated::ActionKind::kTriggerConspiracy, {1}),
@@ -523,6 +545,10 @@ void CuriaConstructionOffersOnlyOwnedUnpreparedConspiracies() {
   skipped.ApplyAction(
       Action(generated::ActionKind::kSkipTriggerUnpreparedConspiracy));
   Check(testing::DuelFixtureBuilder::Data(skipped).current ==
+        duel::NodeFrame{duel::NodeKind::kTriggerPreparedConspiracy, 0});
+  skipped.ApplyAction(
+      Action(generated::ActionKind::kSkipTriggerUnpreparedConspiracy));
+  Check(testing::DuelFixtureBuilder::Data(skipped).current ==
         duel::NodeFrame{duel::NodeKind::kPlayerTurn, 0});
 
   const auto trigger = Action(generated::ActionKind::kTriggerConspiracy, {1});
@@ -533,7 +559,7 @@ void CuriaConstructionOffersOnlyOwnedUnpreparedConspiracies() {
   Check(HasFlag(conspiracy, duel::MaterialFlag::kFaceUp));
   Check(HasFlag(conspiracy, duel::MaterialFlag::kTriggered));
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kPlayerTurn, 0});
+        duel::NodeFrame{duel::NodeKind::kTriggerPreparedConspiracy, 0});
   for (open_spiel::Player viewer = 0; viewer < 2; ++viewer) {
     Check(EventCount(*state, viewer,
                      duel::VisibleEventKind::kMaterialDiscovered,
@@ -552,7 +578,7 @@ void CuriaConstructionOffersOnlyOwnedUnpreparedConspiracies() {
   const auto& no_candidate_data =
       testing::DuelFixtureBuilder::Data(*no_candidate);
   Check(no_candidate_data.current ==
-        duel::NodeFrame{duel::NodeKind::kPlayerTurn, 0});
+        duel::NodeFrame{duel::NodeKind::kTriggerPreparedConspiracy, 0});
   Check(!no_candidate_data.pending_turn.has_value());
 }
 
@@ -566,7 +592,9 @@ void KnossosSelectionSupportsPlaceSkipAndAutomaticAcquisition() {
   auto state = builder.Build();
   state->ApplyAction(Action(generated::ActionKind::kSelectWonder, {14}));
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kPlaceInfluence, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kPlaceInfluence, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 14))});
   std::vector<open_spiel::Action> place_actions{
       Action(generated::ActionKind::kSkipMoveInfluence)};
   for (int chamber = 1; chamber <= 6; ++chamber) {
@@ -616,7 +644,9 @@ void KnossosSelectionSupportsPlaceSkipAndAutomaticAcquisition() {
   auto_state->ApplyAction(Action(generated::ActionKind::kSelectWonder, {4}));
   Check(Placement(*auto_state, duel::MaterialKind::kWonder, 14).owner == 0);
   Check(testing::DuelFixtureBuilder::Data(*auto_state).current ==
-        duel::NodeFrame{duel::NodeKind::kPlaceInfluence, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kPlaceInfluence, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 14))});
   auto_state->ApplyAction(Action(generated::ActionKind::kSkipMoveInfluence));
   Check(testing::DuelFixtureBuilder::Data(*auto_state).current ==
         duel::NodeFrame{duel::NodeKind::kSelectWonder, 1});
@@ -630,20 +660,26 @@ void KnossosConstructionPlacesThenMovesAdjacentInfluence() {
   auto state = builder.Build();
   state->ApplyAction(Action(generated::ActionKind::kConstructWonder, {1, 14}));
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kPlaceInfluence, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kPlaceInfluence, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 14))});
 
   auto skipped_base = state->Clone();
   auto& skipped = AsDuel(*skipped_base);
   skipped.ApplyAction(Action(generated::ActionKind::kSkipMoveInfluence));
   Check(testing::DuelFixtureBuilder::Data(skipped).current ==
-        duel::NodeFrame{duel::NodeKind::kMoveInfluence, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kMoveInfluence, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 14))});
   skipped.ApplyAction(Action(generated::ActionKind::kSkipMoveInfluence));
   Check(testing::DuelFixtureBuilder::Data(skipped).current ==
         duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
 
   state->ApplyAction(Action(generated::ActionKind::kPlaceInfluence, {3}));
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kMoveInfluence, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kMoveInfluence, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 14))});
   Check(state->LegalActions() ==
         Sorted({Action(generated::ActionKind::kMoveInfluence, {1, 2}),
                 Action(generated::ActionKind::kMoveInfluence, {3, 2}),
@@ -790,7 +826,9 @@ void DivineTheaterUsesOnlyNonemptyDecksAndPublicOrder() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   auto root = DivineTheaterRoot(game);
   Check(testing::DuelFixtureBuilder::Data(*root).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseDivinityDeck, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseDivinityDeck, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 16))});
   Check(root->LegalActions() ==
         Sorted({Action(generated::ActionKind::kChooseDivinityDeck, {1}),
                 Action(generated::ActionKind::kChooseDivinityDeck, {2}),
@@ -811,7 +849,10 @@ void DivineTheaterUsesOnlyNonemptyDecksAndPublicOrder() {
     candidates.ApplyAction(Action(generated::ActionKind::kChooseDivinityDeck,
                                   {static_cast<std::int16_t>(type)}));
     Check(testing::DuelFixtureBuilder::Data(candidates).current ==
-          duel::NodeFrame{duel::NodeKind::kChooseDivinityFromDeck, 0});
+          duel::NodeFrame{
+              duel::NodeKind::kChooseDivinityFromDeck, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kWonder, 16))});
     Check(candidates.LegalActions().size() == action_counts[type - 1]);
     for (std::size_t index = 0; index < decks[type - 1].size(); ++index) {
       const int id = decks[type - 1][index];
@@ -961,7 +1002,9 @@ void DivineTheaterEnkiCandidatesAndRewardArePublic() {
   Check(state->CurrentChanceDescriptor()->scope == duel::ChanceScope::kEnkiBox);
   state->ApplyAction(0);
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseDivinityFromDeck, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseDivinityFromDeck, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 16))});
   Check(state->ChanceInvocationsSince(0).size() == 1);
   Check(state->ChanceInvocationsSince(0)[0].scope ==
         duel::ChanceScope::kEnkiBox);
@@ -994,7 +1037,9 @@ void DivineTheaterEnkiCandidatesAndRewardArePublic() {
   state->ApplyAction(
       Action(generated::ActionKind::kChooseDivinityFromDeck, {1, 2}));
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseEnkiProgressToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseEnkiProgressToken, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 1))});
   Check(state->LegalActions() ==
         Sorted({Action(generated::ActionKind::kChooseEnkiProgressToken, {1}),
                 Action(generated::ActionKind::kChooseEnkiProgressToken, {2})}));

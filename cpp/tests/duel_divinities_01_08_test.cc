@@ -163,7 +163,10 @@ testing::DuelFixtureBuilder FreeDivinityBuilder(
   tracks.game_start_player = 0;
   tracks.age_start_player = actor;
   testing::DuelFixtureBuilder builder(game);
-  builder.SetCurrent({duel::NodeKind::kChooseDivinityFromDeck, actor})
+  builder.SetCurrent(
+             {duel::NodeKind::kChooseDivinityFromDeck, actor,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kWonder, 16))})
       .SetPendingTurn({actor, false})
       .SetTracks(tracks)
       .SetTerminal(
@@ -173,6 +176,12 @@ testing::DuelFixtureBuilder FreeDivinityBuilder(
       .SetPlacement({duel::MaterialKind::kBuilding, 1},
                     {duel::Zone::kDraftPool, 2505, -1,
                      duel::kKnownToBoth, FaceUp()})
+      .SetPlacement(
+          {duel::MaterialKind::kWonder, 16},
+          {duel::Zone::kPlayerArea, 16, static_cast<std::int8_t>(actor),
+           duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp,
+                  duel::MaterialFlag::kConstructed})})
       .SetPlacement(
           {duel::MaterialKind::kDivinity,
            static_cast<std::int16_t>(divinity_id)},
@@ -272,7 +281,9 @@ void PaidEnkiChoosesOneRewardAndReturnsTheOther() {
 
   const auto& choosing = testing::DuelFixtureBuilder::Data(*state);
   Check(choosing.current ==
-        duel::NodeFrame{duel::NodeKind::kChooseEnkiProgressToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseEnkiProgressToken, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 1))});
   Check(choosing.pending_turn == duel::PendingTurn{0, false});
   Check(choosing.players[0].coins == 17);
   CheckRoundTrip(game, *state);
@@ -337,7 +348,9 @@ void EnkiLawPairsWithOwnedIshtar() {
 
   const auto& data = testing::DuelFixtureBuilder::Data(*state);
   Check(data.current ==
-        duel::NodeFrame{duel::NodeKind::kChooseProgressToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseProgressToken, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kProgress, 4))});
   Check(data.pending_turn == duel::PendingTurn{0, false});
 }
 
@@ -424,7 +437,9 @@ void IshtarPairsWithLawBeforeTheTurnEnds() {
       Action(generated::ActionKind::kActivateDivinity, {2}));
   const auto& choosing = testing::DuelFixtureBuilder::Data(*state);
   Check(choosing.current ==
-        duel::NodeFrame{duel::NodeKind::kChooseProgressToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseProgressToken, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 2))});
   Check(choosing.pending_turn == duel::PendingTurn{0, false});
   CheckRoundTrip(game, *state);
 
@@ -475,7 +490,9 @@ void NisabaMarksAnOpponentGreenBuildingAndCopiesItsScience() {
       Action(generated::ActionKind::kPlaceSnakeToken, {35});
   const auto& choosing = testing::DuelFixtureBuilder::Data(*state);
   Check(choosing.current ==
-        duel::NodeFrame{duel::NodeKind::kPlaceSnakeToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kPlaceSnakeToken, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 3))});
   Check(choosing.pending_turn == duel::PendingTurn{0, false});
   Check(state->LegalActions() ==
         std::vector<open_spiel::Action>{
@@ -497,7 +514,9 @@ void NisabaMarksAnOpponentGreenBuildingAndCopiesItsScience() {
                    duel::MaterialFlag::kConstructed,
                    duel::MaterialFlag::kSnakeMarked})});
   Check(paired.current ==
-        duel::NodeFrame{duel::NodeKind::kChooseProgressToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseProgressToken, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 3))});
 
   state->ApplyAction(
       Action(generated::ActionKind::kChooseProgressToken, {1}));
@@ -560,7 +579,9 @@ void BaalTransfersOnlyOpponentBrownAndGreyWithoutRebuilding() {
       Action(generated::ActionKind::kTakeBuilding, {7});
   const auto& choosing = testing::DuelFixtureBuilder::Data(*state);
   Check(choosing.current ==
-        duel::NodeFrame{duel::NodeKind::kTakeBuilding, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kTakeBuilding, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 5))});
   Check(state->LegalActions() ==
         std::vector<open_spiel::Action>{take_brown, take_grey});
   const int coins_after_activation = choosing.players[0].coins;
@@ -609,7 +630,9 @@ void HadesBuildsOnePublicDiscardedBuildingForFree() {
       Action(generated::ActionKind::kChooseDiscardedBuilding, {17});
   const auto& choosing = testing::DuelFixtureBuilder::Data(*state);
   Check(choosing.current ==
-        duel::NodeFrame{duel::NodeKind::kChooseDiscardedBuilding, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseDiscardedBuilding, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 8))});
   Check(state->LegalActions() ==
         std::vector<open_spiel::Action>{construct});
   const int coins_after_activation = choosing.players[0].coins;
@@ -657,7 +680,10 @@ void HadesUsesNormalSciencePairAndImmediateVictoryChains() {
   pair->ApplyAction(
       Action(generated::ActionKind::kChooseDiscardedBuilding, {37}));
   Check(testing::DuelFixtureBuilder::Data(*pair).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseProgressToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseProgressToken, 0,
+            duel::MaterialNodeSource(
+                Material(duel::MaterialKind::kBuilding, 37))});
 
   auto science_builder = TurnBuilder(game);
   PlacePantheonDivinity(science_builder, 8);
@@ -717,6 +743,8 @@ void ScalarDivinitiesApplyExactlyForPaidAndFreeEntry() {
 
     auto free_builder = FreeDivinityBuilder(game, id);
     auto free = free_builder.BuildWithChanceLedger();
+    const int free_score_before = rules::CivilianScore(
+        testing::DuelFixtureBuilder::Data(*free), 0);
     free->ApplyAction(
         Action(generated::ActionKind::kChooseDivinityFromDeck,
                {static_cast<std::int16_t>(id)}));
@@ -730,9 +758,7 @@ void ScalarDivinitiesApplyExactlyForPaidAndFreeEntry() {
       Check(free_data.players[0].coins == 32);
     } else {
       Check(free_data.players[0].coins == 20);
-      Check(rules::CivilianScore(free_data, 0) -
-                free_data.players[0].coins / 3 ==
-            9);
+      Check(rules::CivilianScore(free_data, 0) - free_score_before == 9);
     }
   }
 }
@@ -747,7 +773,9 @@ void FreeEntryUsesTheSameD01ToD08Followups() {
   enki->ApplyAction(
       Action(generated::ActionKind::kChooseDivinityFromDeck, {1}));
   Check(testing::DuelFixtureBuilder::Data(*enki).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseEnkiProgressToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseEnkiProgressToken, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 1))});
   Check(testing::DuelFixtureBuilder::Data(*enki).players[0].coins == 20);
 
   auto ishtar_builder = FreeDivinityBuilder(game, 2);
@@ -757,7 +785,9 @@ void FreeEntryUsesTheSameD01ToD08Followups() {
   ishtar->ApplyAction(
       Action(generated::ActionKind::kChooseDivinityFromDeck, {2}));
   Check(testing::DuelFixtureBuilder::Data(*ishtar).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseProgressToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseProgressToken, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 2))});
 
   auto nisaba_builder = FreeDivinityBuilder(game, 3);
   PlaceConstructedBuilding(nisaba_builder, 35, 1);
@@ -765,7 +795,9 @@ void FreeEntryUsesTheSameD01ToD08Followups() {
   nisaba->ApplyAction(
       Action(generated::ActionKind::kChooseDivinityFromDeck, {3}));
   Check(testing::DuelFixtureBuilder::Data(*nisaba).current ==
-        duel::NodeFrame{duel::NodeKind::kPlaceSnakeToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kPlaceSnakeToken, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 3))});
 
   auto baal_builder = FreeDivinityBuilder(game, 5);
   PlaceConstructedBuilding(baal_builder, 2, 1);
@@ -773,7 +805,9 @@ void FreeEntryUsesTheSameD01ToD08Followups() {
   baal->ApplyAction(
       Action(generated::ActionKind::kChooseDivinityFromDeck, {5}));
   Check(testing::DuelFixtureBuilder::Data(*baal).current ==
-        duel::NodeFrame{duel::NodeKind::kTakeBuilding, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kTakeBuilding, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 5))});
 
   auto hades_builder = FreeDivinityBuilder(game, 8);
   PlaceDiscardedBuilding(hades_builder, 17);
@@ -781,7 +815,9 @@ void FreeEntryUsesTheSameD01ToD08Followups() {
   hades->ApplyAction(
       Action(generated::ActionKind::kChooseDivinityFromDeck, {8}));
   Check(testing::DuelFixtureBuilder::Data(*hades).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseDiscardedBuilding, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseDiscardedBuilding, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 8))});
 }
 
 void D01ToD08RejectInvalidActivationMembershipAtomically() {
@@ -818,7 +854,11 @@ void D01ToD08RejectInvalidActivationMembershipAtomically() {
     auto wrong_node = TurnBuilder(game);
     PlacePantheonDivinity(wrong_node, id);
     PlaceBoardProgress(wrong_node, 1, 1);
-    wrong_node.SetCurrent({duel::NodeKind::kChooseProgressToken, 0})
+    PlaceConstructedBuilding(wrong_node, 13, 0);
+    wrong_node.SetCurrent(
+                  {duel::NodeKind::kChooseProgressToken, 0,
+                   duel::MaterialNodeSource(
+                       Material(duel::MaterialKind::kBuilding, 13))})
         .SetPendingTurn({0, false});
     reject(std::move(wrong_node));
   }
@@ -881,7 +921,8 @@ void SnakeStateBoundariesRejectInvalidAcceptedStates() {
   });
   CheckDeserializeRejected(game, *state, [](Json& json) {
     json["data"]["current"] = Json::array(
-        {static_cast<int>(duel::NodeKind::kPlaceSnakeToken), 0});
+        {static_cast<int>(duel::NodeKind::kPlaceSnakeToken), 0,
+         duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 3))});
     json["data"]["pending_turn"] = Json::array({0, 0});
   });
 }

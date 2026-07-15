@@ -348,7 +348,10 @@ void ZeusTakesAnAttachedMythologyTokenBeforeDraftReveal() {
     tracks.game_start_player = 0;
     tracks.age_start_player = 0;
     testing::DuelFixtureBuilder builder(game);
-    builder.SetCurrent({duel::NodeKind::kChooseDivinityFromDeck, 0})
+    builder.SetCurrent(
+               {duel::NodeKind::kChooseDivinityFromDeck, 0,
+                duel::MaterialNodeSource(
+                    Material(duel::MaterialKind::kWonder, 16))})
         .SetPendingTurn({0, false})
         .SetTracks(tracks)
         .SetTerminal({duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
@@ -370,6 +373,7 @@ void ZeusTakesAnAttachedMythologyTokenBeforeDraftReveal() {
                        Flags({duel::MaterialFlag::kFaceUp})})
         .SetPlacement({duel::MaterialKind::kDivinity, 1},
                       {duel::Zone::kDeck, 11, -1, duel::kKnownToNone, 0});
+    PlaceWonder(builder, 16, 0, 16, true);
     return builder.BuildWithChanceLedger();
   };
 
@@ -646,7 +650,7 @@ void MarsMovesTwoStepsInBothDirectionsWithoutStrategyEnhancement() {
     Check(data.tracks.conflict_position == (actor == 0 ? 2 : -2));
     Check(data.current ==
           duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1 - actor});
-    Check(!data.pending_military.has_value());
+    Check(data.pending.empty());
     Check(!data.pending_turn.has_value());
     CheckRoundTrip(game, *state);
   }
@@ -666,11 +670,23 @@ void MarsPausesAtSmallMilitaryTokenAndForcesInfluencePlacement() {
 
   state->ApplyAction(Action(generated::ActionKind::kActivateDivinity, {13}));
   const auto &paused = testing::DuelFixtureBuilder::Data(*state);
-  Check(paused.current == duel::NodeFrame{duel::NodeKind::kPlaceInfluence, 0});
+  Check(paused.current ==
+        duel::NodeFrame{duel::NodeKind::kPlaceInfluenceForced, 0,
+                        duel::MilitaryTokenNodeSource(2)});
   Check(paused.tracks.conflict_position == 3);
   Check(paused.tracks.military_tokens[2] == duel::MilitaryTokenState::kApplied);
   Check(paused.pending_turn == duel::PendingTurn{0, false});
-  Check(paused.pending_military == duel::PendingMilitary{0, 1, 1});
+  Check(paused.pending ==
+        std::vector<duel::NodeFrame>(
+            {{duel::NodeKind::kCheckImmediateTerminal, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kDivinity, 13))},
+             {duel::NodeKind::kEndMilitaryBatch, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kDivinity, 13))},
+             {duel::NodeKind::kResolveMilitaryStep, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kDivinity, 13))}}));
   std::vector<open_spiel::Action> expected;
   for (std::int16_t chamber = 1; chamber <= 6; ++chamber) {
     expected.push_back(
@@ -689,7 +705,7 @@ void MarsPausesAtSmallMilitaryTokenAndForcesInfluencePlacement() {
   Check(resolved.senate_reserve[0] == 11);
   Check(resolved.tracks.conflict_position == 4);
   Check(resolved.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
-  Check(!resolved.pending_military.has_value());
+  Check(resolved.pending.empty());
   Check(!resolved.pending_turn.has_value());
   CheckRoundTrip(game, *state);
 }
@@ -701,14 +717,28 @@ void SmallMilitaryTokenAllowsZeroRemainingStepsAndRoundTrips() {
       duel::MilitaryTokenState::kDiscarded, duel::MilitaryTokenState::kApplied,
       duel::MilitaryTokenState::kDiscarded};
   auto builder = TurnBuilder(game, 2, 0, 3);
-  builder.SetCurrent({duel::NodeKind::kPlaceInfluence, 0})
+  builder.SetCurrent({duel::NodeKind::kPlaceInfluenceForced, 0,
+                      duel::MilitaryTokenNodeSource(2)})
       .SetTracks(Tracks(2, 0, 3, tokens))
       .SetPendingTurn({0, false})
-      .SetPendingMilitary({0, 0, 1});
+      .SetPending({{duel::NodeKind::kCheckImmediateTerminal, 0,
+                    duel::MaterialNodeSource(
+                        Material(duel::MaterialKind::kDivinity, 13))},
+                   {duel::NodeKind::kEndMilitaryBatch, 0,
+                    duel::MaterialNodeSource(
+                        Material(duel::MaterialKind::kDivinity, 13))}});
+  PlaceOwnedDivinity(builder, 13, 0);
   auto state = builder.BuildWithChanceLedger();
 
   const auto &data = testing::DuelFixtureBuilder::Data(*state);
-  Check(data.pending_military == duel::PendingMilitary{0, 0, 1});
+  Check(data.pending ==
+        std::vector<duel::NodeFrame>(
+            {{duel::NodeKind::kCheckImmediateTerminal, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kDivinity, 13))},
+             {duel::NodeKind::kEndMilitaryBatch, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kDivinity, 13))}}));
   std::vector<open_spiel::Action> expected;
   for (std::int16_t chamber = 1; chamber <= 6; ++chamber) {
     expected.push_back(
@@ -722,7 +752,7 @@ void SmallMilitaryTokenAllowsZeroRemainingStepsAndRoundTrips() {
   const auto &resolved = testing::DuelFixtureBuilder::Data(*state);
   Check(resolved.tracks.conflict_position == 3);
   Check(resolved.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
-  Check(!resolved.pending_military.has_value());
+  Check(resolved.pending.empty());
   Check(!resolved.pending_turn.has_value());
 }
 
@@ -772,7 +802,7 @@ void MinervaStopsBeforeItsTargetAndCanBlockTheCapital() {
     Check(!data.tracks.minerva_position.has_value());
     Check(!state->IsTerminal());
     Check(data.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
-    Check(!data.pending_military.has_value());
+    Check(data.pending.empty());
     CheckRoundTrip(game, *state);
   }
 }
@@ -794,11 +824,24 @@ void LargeMilitaryTokenForcesRemoveThenOffersMoveBeforeResuming() {
   state->ApplyAction(Action(generated::ActionKind::kActivateDivinity, {13}));
   const auto &removing = testing::DuelFixtureBuilder::Data(*state);
   Check(removing.current ==
-        duel::NodeFrame{duel::NodeKind::kRemoveInfluence, 0});
+        duel::NodeFrame{duel::NodeKind::kRemoveInfluence, 0,
+                        duel::MilitaryTokenNodeSource(3)});
   Check(removing.tracks.conflict_position == 6);
   Check(removing.tracks.military_tokens[3] ==
         duel::MilitaryTokenState::kApplied);
-  Check(removing.pending_military == duel::PendingMilitary{0, 1, 1});
+  Check(removing.pending ==
+        std::vector<duel::NodeFrame>(
+            {{duel::NodeKind::kCheckImmediateTerminal, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kDivinity, 13))},
+             {duel::NodeKind::kEndMilitaryBatch, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kDivinity, 13))},
+             {duel::NodeKind::kResolveMilitaryStep, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kDivinity, 13))},
+             {duel::NodeKind::kMoveInfluence, 0,
+              duel::MilitaryTokenNodeSource(3)}}));
   Check(state->LegalActions() ==
         std::vector<open_spiel::Action>{
             Action(generated::ActionKind::kRemoveInfluence, {3})});
@@ -811,8 +854,20 @@ void LargeMilitaryTokenForcesRemoveThenOffersMoveBeforeResuming() {
   const auto &moving = testing::DuelFixtureBuilder::Data(*state);
   Check(moving.senate_influence[1][2] == 0);
   Check(moving.senate_reserve[1] == 12);
-  Check(moving.current == duel::NodeFrame{duel::NodeKind::kMoveInfluence, 0});
-  Check(moving.pending_military == duel::PendingMilitary{0, 1, 1});
+  Check(moving.current ==
+        duel::NodeFrame{duel::NodeKind::kMoveInfluence, 0,
+                        duel::MilitaryTokenNodeSource(3)});
+  Check(moving.pending ==
+        std::vector<duel::NodeFrame>(
+            {{duel::NodeKind::kCheckImmediateTerminal, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kDivinity, 13))},
+             {duel::NodeKind::kEndMilitaryBatch, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kDivinity, 13))},
+             {duel::NodeKind::kResolveMilitaryStep, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kDivinity, 13))}}));
   Check(state->LegalActions() ==
         Sorted({Action(generated::ActionKind::kMoveInfluence, {1, 2}),
                 Action(generated::ActionKind::kSkipMoveInfluence)}));
@@ -825,7 +880,7 @@ void LargeMilitaryTokenForcesRemoveThenOffersMoveBeforeResuming() {
   Check(resolved.senate_influence[0] ==
         std::array<std::uint8_t, 6>{1, 0, 0, 0, 0, 0});
   Check(resolved.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
-  Check(!resolved.pending_military.has_value());
+  Check(resolved.pending.empty());
   Check(!resolved.pending_turn.has_value());
   CheckRoundTrip(game, *state);
 }
@@ -837,12 +892,24 @@ void PoliticalVictoryFromMilitaryTokenPrecedesRemainingCapitalMovement() {
       duel::MilitaryTokenState::kDiscarded,
       duel::MilitaryTokenState::kDiscarded, duel::MilitaryTokenState::kApplied};
   auto builder = TurnBuilder(game, 2, 0, 6);
-  builder.SetCurrent({duel::NodeKind::kRemoveInfluence, 0})
+  builder.SetCurrent({duel::NodeKind::kRemoveInfluence, 0,
+                      duel::MilitaryTokenNodeSource(3)})
       .SetTracks(Tracks(2, 0, 6, tokens))
       .SetPendingTurn({0, false})
-      .SetPendingMilitary({0, 3, 1})
+      .SetPending({{duel::NodeKind::kCheckImmediateTerminal, 0,
+                    duel::MaterialNodeSource(
+                        Material(duel::MaterialKind::kDivinity, 13))},
+                   {duel::NodeKind::kEndMilitaryBatch, 0,
+                    duel::MaterialNodeSource(
+                        Material(duel::MaterialKind::kDivinity, 13))},
+                   {duel::NodeKind::kResolveMilitaryStep, 0,
+                    duel::MaterialNodeSource(
+                        Material(duel::MaterialKind::kDivinity, 13))},
+                   {duel::NodeKind::kMoveInfluence, 0,
+                    duel::MilitaryTokenNodeSource(3)}})
       .SetSenate(0, {1, 1, 1, 1, 1, 1}, 6)
       .SetSenate(1, {1, 0, 0, 0, 0, 0}, 11);
+  PlaceOwnedDivinity(builder, 13, 0);
   auto state = builder.BuildWithChanceLedger();
 
   Check(state->LegalActions() ==
@@ -856,7 +923,7 @@ void PoliticalVictoryFromMilitaryTokenPrecedesRemainingCapitalMovement() {
   Check(data.tracks.conflict_position == 6);
   Check(data.current == duel::NodeFrame{duel::NodeKind::kTerminal,
                                         open_spiel::kTerminalPlayerId});
-  Check(!data.pending_military.has_value());
+  Check(data.pending.empty());
   Check(!data.pending_turn.has_value());
   Check(state->LegalActions().empty());
   CheckRoundTrip(game, *state);
@@ -877,7 +944,7 @@ void NeptuneWithNoAvailableMilitaryTokenEndsTheTurn() {
   state->ApplyAction(Action(generated::ActionKind::kActivateDivinity, {15}));
   const auto &data = testing::DuelFixtureBuilder::Data(*state);
   Check(data.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
-  Check(!data.pending_military.has_value());
+  Check(data.pending.empty());
   Check(!data.pending_turn.has_value());
   CheckRoundTrip(game, *state);
 }
@@ -896,7 +963,9 @@ void NeptuneWithOneAvailableMilitaryTokenOnlyDiscardsIt() {
 
   state->ApplyAction(Action(generated::ActionKind::kActivateDivinity, {15}));
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kDiscardMilitaryToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kDiscardMilitaryToken, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 15))});
   Check(state->LegalActions() ==
         std::vector<open_spiel::Action>{
             Action(generated::ActionKind::kDiscardMilitaryToken, {2})});
@@ -910,7 +979,7 @@ void NeptuneWithOneAvailableMilitaryTokenOnlyDiscardsIt() {
   Check(data.tracks.military_tokens[1] == duel::MilitaryTokenState::kDiscarded);
   Check(data.tracks.conflict_position == -3);
   Check(data.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
-  Check(!data.pending_military.has_value());
+  Check(data.pending.empty());
   Check(!data.pending_turn.has_value());
   CheckRoundTrip(game, *state);
 }
@@ -919,9 +988,9 @@ void NeptuneWithTwoAvailableTokensDiscardsOneAndAppliesSmallAgora() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   const std::array<duel::MilitaryTokenState, 4> tokens{
       duel::MilitaryTokenState::kAvailable,
-      duel::MilitaryTokenState::kDiscarded,
+      duel::MilitaryTokenState::kApplied,
       duel::MilitaryTokenState::kAvailable,
-      duel::MilitaryTokenState::kDiscarded};
+      duel::MilitaryTokenState::kApplied};
   auto builder = TurnBuilder(game);
   builder.SetTracks(Tracks(2, 0, 0, tokens));
   PlacePantheonDivinity(builder, 15);
@@ -933,7 +1002,9 @@ void NeptuneWithTwoAvailableTokensDiscardsOneAndAppliesSmallAgora() {
                 Action(generated::ActionKind::kDiscardMilitaryToken, {3})}));
   state->ApplyAction(Action(generated::ActionKind::kDiscardMilitaryToken, {1}));
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kApplyMilitaryToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kApplyMilitaryToken, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 15))});
   Check(state->LegalActions() ==
         std::vector<open_spiel::Action>{
             Action(generated::ActionKind::kApplyMilitaryToken, {3})});
@@ -944,12 +1015,14 @@ void NeptuneWithTwoAvailableTokensDiscardsOneAndAppliesSmallAgora() {
 
   state->ApplyAction(Action(generated::ActionKind::kApplyMilitaryToken, {3}));
   const auto &placing = testing::DuelFixtureBuilder::Data(*state);
-  Check(placing.current == duel::NodeFrame{duel::NodeKind::kPlaceInfluence, 0});
+  Check(placing.current ==
+        duel::NodeFrame{duel::NodeKind::kPlaceInfluenceForced, 0,
+                        duel::MilitaryTokenNodeSource(2)});
   Check(placing.tracks.military_tokens[0] ==
         duel::MilitaryTokenState::kDiscarded);
   Check(placing.tracks.military_tokens[2] ==
         duel::MilitaryTokenState::kApplied);
-  Check(placing.pending_military == duel::PendingMilitary{0, 0, 1});
+  Check(placing.pending.empty());
   std::vector<open_spiel::Action> expected;
   for (std::int16_t chamber = 1; chamber <= 6; ++chamber) {
     expected.push_back(
@@ -968,7 +1041,7 @@ void NeptuneWithTwoAvailableTokensDiscardsOneAndAppliesSmallAgora() {
   Check(resolved.senate_reserve[0] == 11);
   Check(resolved.tracks.conflict_position == 0);
   Check(resolved.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
-  Check(!resolved.pending_military.has_value());
+  Check(resolved.pending.empty());
   Check(!resolved.pending_turn.has_value());
   CheckRoundTrip(game, *state);
 }
@@ -1003,12 +1076,15 @@ void NeptuneWithFourAvailableTokensAppliesLargeAgora() {
   state->ApplyAction(Action(generated::ActionKind::kApplyMilitaryToken, {4}));
   const auto &removing = testing::DuelFixtureBuilder::Data(*state);
   Check(removing.current ==
-        duel::NodeFrame{duel::NodeKind::kRemoveInfluence, 0});
+        duel::NodeFrame{duel::NodeKind::kRemoveInfluence, 0,
+                        duel::MilitaryTokenNodeSource(3)});
   Check(removing.tracks.military_tokens[1] ==
         duel::MilitaryTokenState::kDiscarded);
   Check(removing.tracks.military_tokens[3] ==
         duel::MilitaryTokenState::kApplied);
-  Check(removing.pending_military == duel::PendingMilitary{0, 0, 1});
+  Check(removing.pending == std::vector<duel::NodeFrame>(
+                                 {{duel::NodeKind::kMoveInfluence, 0,
+                                   duel::MilitaryTokenNodeSource(3)}}));
   Check(removing.tracks.conflict_position == 0);
   Check(state->LegalActions() ==
         std::vector<open_spiel::Action>{
@@ -1032,8 +1108,95 @@ void NeptuneWithFourAvailableTokensAppliesLargeAgora() {
   Check(resolved.senate_reserve[1] == 12);
   Check(resolved.tracks.conflict_position == 0);
   Check(resolved.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
-  Check(!resolved.pending_military.has_value());
+  Check(resolved.pending.empty());
   Check(!resolved.pending_turn.has_value());
+  CheckRoundTrip(game, *state);
+}
+
+void NeptuneLargeTokenSurvivesNestedDecreeNineBatch() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  const std::array<duel::MilitaryTokenState, 4> tokens{
+      duel::MilitaryTokenState::kAvailable,
+      duel::MilitaryTokenState::kAvailable,
+      duel::MilitaryTokenState::kAvailable,
+      duel::MilitaryTokenState::kAvailable};
+  auto builder = TurnBuilder(game, 2, 0, 2);
+  builder.SetTracks(Tracks(2, 0, 2, tokens))
+      .SetSenate(0, {1, 0, 0, 0, 1, 0}, 10)
+      .SetSenate(1, {0, 0, 0, 0, 1, 0}, 11)
+      .SetPlacement(
+          {duel::MaterialKind::kDecree, 9},
+          {duel::Zone::kBoard, 51, -1, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp})});
+  PlacePantheonDivinity(builder, 15);
+  auto state = builder.BuildWithChanceLedger();
+
+  state->ApplyAction(Action(generated::ActionKind::kActivateDivinity, {15}));
+  state->ApplyAction(
+      Action(generated::ActionKind::kDiscardMilitaryToken, {2}));
+  state->ApplyAction(
+      Action(generated::ActionKind::kApplyMilitaryToken, {1}));
+  Check(testing::DuelFixtureBuilder::Data(*state).current ==
+        duel::NodeFrame{duel::NodeKind::kRemoveInfluence, 0,
+                        duel::MilitaryTokenNodeSource(0)});
+
+  state->ApplyAction(Action(generated::ActionKind::kRemoveInfluence, {5}));
+  const auto &paused = testing::DuelFixtureBuilder::Data(*state);
+  Check(paused.tracks.conflict_position == 3);
+  Check(paused.current ==
+        duel::NodeFrame{duel::NodeKind::kPlaceInfluenceForced, 0,
+                        duel::MilitaryTokenNodeSource(2)});
+  Check(paused.pending == std::vector<duel::NodeFrame>(
+                              {{duel::NodeKind::kMoveInfluence, 0,
+                                duel::MilitaryTokenNodeSource(0)},
+                               {duel::NodeKind::kCheckImmediateTerminal, 0,
+                                duel::MaterialNodeSource(Material(
+                                    duel::MaterialKind::kDecree, 9))},
+                               {duel::NodeKind::kEndMilitaryBatch, 0,
+                                duel::MaterialNodeSource(Material(
+                                    duel::MaterialKind::kDecree, 9))}}));
+  CheckRoundTrip(game, *state);
+
+  state->ApplyAction(Action(generated::ActionKind::kPlaceInfluence, {1}));
+  Check(testing::DuelFixtureBuilder::Data(*state).current ==
+        duel::NodeFrame{duel::NodeKind::kMoveInfluence, 0,
+                        duel::MilitaryTokenNodeSource(0)});
+  CheckRoundTrip(game, *state);
+}
+
+void NeptuneLargeTokenMovesInfluenceGainedDuringRemoval() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  const std::array<duel::MilitaryTokenState, 4> tokens{
+      duel::MilitaryTokenState::kAvailable,
+      duel::MilitaryTokenState::kAvailable,
+      duel::MilitaryTokenState::kAvailable,
+      duel::MilitaryTokenState::kAvailable};
+  auto builder = TurnBuilder(game, 2, 0, 2);
+  builder.SetTracks(Tracks(2, 0, 2, tokens))
+      .SetSenate(0, {0, 0, 0, 0, 0, 0}, 12)
+      .SetSenate(1, {0, 0, 0, 0, 1, 0}, 11)
+      .SetPlacement(
+          {duel::MaterialKind::kDecree, 9},
+          {duel::Zone::kBoard, 51, -1, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp})});
+  PlacePantheonDivinity(builder, 15);
+  auto state = builder.BuildWithChanceLedger();
+
+  state->ApplyAction(Action(generated::ActionKind::kActivateDivinity, {15}));
+  state->ApplyAction(
+      Action(generated::ActionKind::kDiscardMilitaryToken, {2}));
+  state->ApplyAction(
+      Action(generated::ActionKind::kApplyMilitaryToken, {1}));
+  state->ApplyAction(Action(generated::ActionKind::kRemoveInfluence, {5}));
+  state->ApplyAction(Action(generated::ActionKind::kPlaceInfluence, {1}));
+
+  const auto &moving = testing::DuelFixtureBuilder::Data(*state);
+  Check(moving.current ==
+        duel::NodeFrame{duel::NodeKind::kMoveInfluence, 0,
+                        duel::MilitaryTokenNodeSource(0)});
+  Check(state->LegalActions() ==
+        Sorted({Action(generated::ActionKind::kMoveInfluence, {1, 2}),
+                Action(generated::ActionKind::kSkipMoveInfluence)}));
   CheckRoundTrip(game, *state);
 }
 
@@ -1061,7 +1224,9 @@ void GateWithOneNonemptyDeckRevealsAndAppliesItsTopDivinity() {
   state->ApplyAction(Action(generated::ActionKind::kActivateDivinity, {16}));
   const auto &choosing = testing::DuelFixtureBuilder::Data(*state);
   Check(choosing.current ==
-        duel::NodeFrame{duel::NodeKind::kChooseDivinityFromTopCards, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseDivinityFromTopCards, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 16))});
   Check(state->LegalActions() ==
         std::vector<open_spiel::Action>{
             Action(generated::ActionKind::kChooseDivinityFromTopCards, {6})});
@@ -1103,7 +1268,9 @@ void GateWithFiveNonemptyDecksUsesPublicCandidatesAndReturnsEachTop() {
 
   state->ApplyAction(Action(generated::ActionKind::kActivateDivinity, {16}));
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseDivinityFromTopCards, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseDivinityFromTopCards, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 16))});
   Check(
       state->LegalActions() ==
       Sorted(
@@ -1176,7 +1343,9 @@ void GateEnkiUsesFixedPublicChanceTape() {
   CheckRoundTrip(game, *state);
   state->ApplyAction(0);
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseDivinityFromTopCards, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseDivinityFromTopCards, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 16))});
   const auto invocations = state->ChanceInvocationsSince(0);
   Check(invocations.size() == 1);
   Check(invocations[0].scope == duel::ChanceScope::kEnkiBox);
@@ -1209,7 +1378,9 @@ void GateEnkiUsesFixedPublicChanceTape() {
   state->ApplyAction(
       Action(generated::ActionKind::kChooseDivinityFromTopCards, {1}));
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseEnkiProgressToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseEnkiProgressToken, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kDivinity, 1))});
   Check(state->LegalActions() ==
         Sorted({Action(generated::ActionKind::kChooseEnkiProgressToken, {1}),
                 Action(generated::ActionKind::kChooseEnkiProgressToken, {3})}));
@@ -1325,15 +1496,24 @@ EnterDivinity(const std::shared_ptr<const open_spiel::Game> &game, int id,
   if (entry == DivinityEntry::kGate) {
     apply(Action(generated::ActionKind::kActivateDivinity, {16}));
     Check(testing::DuelFixtureBuilder::Data(*state).current ==
-          duel::NodeFrame{duel::NodeKind::kChooseDivinityFromTopCards, 0});
+          duel::NodeFrame{
+              duel::NodeKind::kChooseDivinityFromTopCards, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kDivinity, 16))});
   } else if (entry == DivinityEntry::kDivineTheater) {
     apply(Action(generated::ActionKind::kConstructWonder, {1, 16}));
     Check(testing::DuelFixtureBuilder::Data(*state).current ==
-          duel::NodeFrame{duel::NodeKind::kChooseDivinityDeck, 0});
+          duel::NodeFrame{
+              duel::NodeKind::kChooseDivinityDeck, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kWonder, 16))});
     apply(Action(generated::ActionKind::kChooseDivinityDeck,
                  {generated::kDivinities[id - 1].type}));
     Check(testing::DuelFixtureBuilder::Data(*state).current ==
-          duel::NodeFrame{duel::NodeKind::kChooseDivinityFromDeck, 0});
+          duel::NodeFrame{
+              duel::NodeKind::kChooseDivinityFromDeck, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kWonder, 16))});
   }
 
   const auto &before = testing::DuelFixtureBuilder::Data(*state);
@@ -1467,7 +1647,14 @@ void D01ToD15HaveEquivalentPaidGateAndDivineTheaterEffects() {
         EnterDivinity(game, test.id, DivinityEntry::kDivineTheater)};
     for (const auto &entry : entries) {
       const auto &data = testing::DuelFixtureBuilder::Data(*entry.state);
-      Check(data.current.kind == test.initial_node);
+      Check(data.current ==
+            duel::NodeFrame{
+                test.initial_node,
+                test.initial_node == duel::NodeKind::kPlayerTurn ? 1 : 0,
+                test.initial_node == duel::NodeKind::kPlayerTurn
+                    ? duel::kNoNodeSource
+                    : duel::MaterialNodeSource(
+                          Material(duel::MaterialKind::kDivinity, test.id))});
       Check(Placement(*entry.state, duel::MaterialKind::kDivinity, test.id) ==
             Owned(test.id, 0, false));
       Check(Placement(*entry.state, duel::MaterialKind::kDivinity, 16) ==
@@ -1585,7 +1772,10 @@ void EnkiRewardsReturnToBoxAndSecondPublicRevealReshuffles() {
 void ZeusTakesAttachedOfferingBeforeDraftReveal() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   testing::DuelFixtureBuilder builder(game);
-  builder.SetCurrent({duel::NodeKind::kChooseDivinityFromDeck, 0})
+  builder.SetCurrent(
+             {duel::NodeKind::kChooseDivinityFromDeck, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kWonder, 16))})
       .SetPendingTurn({0, false})
       .SetTracks(Tracks(2))
       .SetTerminal({duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
@@ -1601,6 +1791,7 @@ void ZeusTakesAttachedOfferingBeforeDraftReveal() {
       .SetPlacement({duel::MaterialKind::kDivinity, 9},
                     {duel::Zone::kSelection, 1601, -1, duel::kKnownToBoth,
                      Flags({duel::MaterialFlag::kFaceUp})});
+  PlaceWonder(builder, 16, 0, 16, true);
   auto state = builder.BuildWithChanceLedger();
 
   state->ApplyAction(
@@ -1707,7 +1898,7 @@ void MarsReachesBothCapitalsWithoutMinerva() {
           duel::TerminalResult{duel::TerminalReason::kMilitary, actor});
     Check(data.current == duel::NodeFrame{duel::NodeKind::kTerminal,
                                           open_spiel::kTerminalPlayerId});
-    Check(!data.pending_military.has_value());
+    Check(data.pending.empty());
     Check(!data.pending_turn.has_value());
     Check(state->LegalActions().empty());
     CheckRoundTrip(game, *state);
@@ -1719,8 +1910,8 @@ void NeptuneSkipsUnavailableInfluenceEffects() {
   const std::array<duel::MilitaryTokenState, 4> available{
       duel::MilitaryTokenState::kAvailable,
       duel::MilitaryTokenState::kAvailable,
-      duel::MilitaryTokenState::kDiscarded,
-      duel::MilitaryTokenState::kDiscarded};
+      duel::MilitaryTokenState::kApplied,
+      duel::MilitaryTokenState::kApplied};
   const auto choose = [](duel::DuelState &state, int discarded, int applied) {
     state.ApplyAction(Action(generated::ActionKind::kActivateDivinity, {15}));
     state.ApplyAction(Action(generated::ActionKind::kDiscardMilitaryToken,
@@ -1736,15 +1927,17 @@ void NeptuneSkipsUnavailableInfluenceEffects() {
     auto state = builder.BuildWithChanceLedger();
     choose(*state, 2, 1);
     const auto &moving = testing::DuelFixtureBuilder::Data(*state);
-    Check(moving.current == duel::NodeFrame{duel::NodeKind::kMoveInfluence, 0});
-    Check(moving.pending_military == duel::PendingMilitary{0, 0, 1});
+    Check(moving.current ==
+          duel::NodeFrame{duel::NodeKind::kMoveInfluence, 0,
+                          duel::MilitaryTokenNodeSource(0)});
+    Check(moving.pending.empty());
     Check(state->LegalActions() ==
           Sorted({Action(generated::ActionKind::kMoveInfluence, {1, 2}),
                   Action(generated::ActionKind::kSkipMoveInfluence)}));
     state->ApplyAction(Action(generated::ActionKind::kSkipMoveInfluence));
     const auto &resolved = testing::DuelFixtureBuilder::Data(*state);
     Check(resolved.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
-    Check(!resolved.pending_military.has_value());
+    Check(resolved.pending.empty());
     Check(!resolved.pending_turn.has_value());
     CheckRoundTrip(game, *state);
   }
@@ -1756,7 +1949,7 @@ void NeptuneSkipsUnavailableInfluenceEffects() {
     choose(*state, 2, 1);
     const auto &resolved = testing::DuelFixtureBuilder::Data(*state);
     Check(resolved.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
-    Check(!resolved.pending_military.has_value());
+    Check(resolved.pending.empty());
     Check(!resolved.pending_turn.has_value());
     CheckRoundTrip(game, *state);
   }
@@ -1769,7 +1962,7 @@ void NeptuneSkipsUnavailableInfluenceEffects() {
     choose(*state, 1, 2);
     const auto &resolved = testing::DuelFixtureBuilder::Data(*state);
     Check(resolved.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
-    Check(!resolved.pending_military.has_value());
+    Check(resolved.pending.empty());
     Check(!resolved.pending_turn.has_value());
     CheckRoundTrip(game, *state);
   }
@@ -1823,6 +2016,8 @@ int main() {
   NeptuneWithOneAvailableMilitaryTokenOnlyDiscardsIt();
   NeptuneWithTwoAvailableTokensDiscardsOneAndAppliesSmallAgora();
   NeptuneWithFourAvailableTokensAppliesLargeAgora();
+  NeptuneLargeTokenSurvivesNestedDecreeNineBatch();
+  NeptuneLargeTokenMovesInfluenceGainedDuringRemoval();
   LargeMilitaryTokenForcesRemoveThenOffersMoveBeforeResuming();
   PoliticalVictoryFromMilitaryTokenPrecedesRemainingCapitalMovement();
   MarsPausesAtSmallMilitaryTokenAndForcesInfluencePlacement();

@@ -570,6 +570,64 @@ void PendingSerializationAndTapeRejectionAreAtomic() {
   open_spiel::SetErrorHandler(AbortSpielError);
 }
 
+void GreatLibraryScopesRequireExactWonderContinuation() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  const auto progress = Materials(duel::MaterialKind::kProgress, 1, 4);
+  testing::DuelFixtureBuilder builder(game);
+  auto state = builder.BuildWithChanceLedger();
+  testing::DuelFixtureBuilder::StartGreatLibraryShuffle(
+      *state, 0, progress);
+  const duel::NodeFrame expected{
+      duel::NodeKind::kChooseProgressTokenFromBox, 0,
+      duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 6))};
+  Check(testing::DuelFixtureBuilder::Data(*state)
+            .pending_shuffle->continuation == expected);
+  std::vector<Json> scopes{Json::parse(state->Serialize())};
+  while (state->CurrentChanceDescriptor()->scope == Scope(26)) {
+    state->ApplyAction(0);
+  }
+  Check(state->CurrentChanceDescriptor()->scope == Scope(27));
+  Check(testing::DuelFixtureBuilder::Data(*state)
+            .pending_shuffle->continuation == expected);
+  scopes.push_back(Json::parse(state->Serialize()));
+
+  for (const Json& valid : scopes) {
+    Check(game->DeserializeState(valid.dump()) != nullptr);
+  }
+  open_spiel::SetErrorHandler(ThrowSpielError);
+  for (const Json& scope : scopes) {
+    Json missing_source = scope;
+    missing_source["data"]["pending_shuffle"]["continuation"][2] =
+        duel::kNoNodeSource;
+    ExpectSpielError(
+        [&] { game->DeserializeState(missing_source.dump()); });
+
+    Json conspiracy_source = scope;
+    const duel::MaterialIndex conspiracy =
+        Material(duel::MaterialKind::kConspiracy, 10);
+    conspiracy_source["data"]["materials"][conspiracy] = Json::array(
+        {static_cast<int>(duel::Zone::kPlayerArea), 10, 0,
+         duel::kKnownToBoth,
+         static_cast<int>(duel::MaterialFlag::kFaceUp) |
+             static_cast<int>(duel::MaterialFlag::kTriggered)});
+    conspiracy_source["data"]["pending_shuffle"]["continuation"][2] =
+        duel::MaterialNodeSource(conspiracy);
+    ExpectSpielError(
+        [&] { game->DeserializeState(conspiracy_source.dump()); });
+
+    Json terminal = scope;
+    terminal["data"]["pending_shuffle"]["continuation"] = Json::array(
+        {static_cast<int>(duel::NodeKind::kTerminal),
+         open_spiel::kTerminalPlayerId, duel::kNoNodeSource});
+    terminal["data"]["pending_shuffle"]["continuation_terminal"] =
+        Json::array({static_cast<int>(duel::TerminalReason::kDraw),
+                     open_spiel::kInvalidPlayer});
+    terminal["data"]["pending_turn"] = nullptr;
+    ExpectSpielError([&] { game->DeserializeState(terminal.dump()); });
+  }
+  open_spiel::SetErrorHandler(AbortSpielError);
+}
+
 bool HasFlag(const duel::MaterialPlacement& placement,
              duel::MaterialFlag flag) {
   return (placement.flags & static_cast<duel::MaterialFlags>(flag)) != 0;
@@ -870,6 +928,7 @@ int main() {
   ShuffleNodesAndDeterministicInvocationsAreExact();
   SetupTapeCountsDeterminismAndProjectionBoundaryAreExact();
   PendingSerializationAndTapeRejectionAreAtomic();
+  GreatLibraryScopesRequireExactWonderContinuation();
   DeterministicSetupLayoutAndVisibilityAreExact();
   RuntimeScopesAreDistinctPrivateAndGuarded();
   FixedSeedSetupStressIsDeterministicAndBounded();

@@ -453,7 +453,9 @@ void MausoleumSkipsEmptyDiscardAndBuildsOnePublicCandidateForFree() {
   auto state = builder.Build();
   state->ApplyAction(Action(generated::ActionKind::kConstructWonder, {1, 5}));
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseDiscardedBuilding, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseDiscardedBuilding, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 5))});
   Check(state->LegalActions() ==
         std::vector<open_spiel::Action>(
             {Action(generated::ActionKind::kChooseDiscardedBuilding, {9}),
@@ -500,7 +502,10 @@ void MausoleumFreeBuildingPreservesScientificAndMilitaryChains() {
   science->ApplyAction(
       Action(generated::ActionKind::kChooseDiscardedBuilding, {37}));
   Check(testing::DuelFixtureBuilder::Data(*science).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseProgressToken, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseProgressToken, 0,
+            duel::MaterialNodeSource(
+                Material(duel::MaterialKind::kBuilding, 37))});
 
   auto military_builder = TurnBuilder(game, 0, 1, 8);
   PlaceDraftPair(military_builder);
@@ -609,7 +614,9 @@ void GreatLibraryUsesTwoChanceScopesAndAPrivateExactChoice() {
   Check(ledger[0].scope == duel::ChanceScope::kGreatLibraryBox);
   Check(ledger[1].scope == duel::ChanceScope::kGreatLibrarySelection);
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kChooseProgressTokenFromBox, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseProgressTokenFromBox, 0,
+            duel::MaterialNodeSource(Material(duel::MaterialKind::kWonder, 6))});
   Check(state->LegalActions() ==
         std::vector<open_spiel::Action>(
             {Action(generated::ActionKind::kChooseProgressTokenFromBox, {1}),

@@ -356,7 +356,10 @@ void MythologyTokenResolvesPrivatelyBeforeDraftReveal() {
   state->ApplyAction(Action(generated::ActionKind::kDiscardBuilding, {1}));
   const auto& selecting = testing::DuelFixtureBuilder::Data(*state);
   Check(selecting.current ==
-        duel::NodeFrame{duel::NodeKind::kChooseAndPlaceDivinity, 0});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseAndPlaceDivinity, 0,
+            duel::MaterialNodeSource(
+                Material(duel::MaterialKind::kMythology, 1))});
   Check(selecting.materials[Material(duel::MaterialKind::kMythology, 1)] ==
         duel::MaterialPlacement{duel::Zone::kPlayerArea, 1, 0,
                                 duel::kKnownToBoth, FaceUp()});
@@ -476,8 +479,10 @@ void EveryMythologyTypeSupportsOneAndTwoPrivateCandidates() {
             Action(generated::ActionKind::kDiscardBuilding, {1}));
         const auto& selecting = testing::DuelFixtureBuilder::Data(*state);
         Check(selecting.current ==
-              duel::NodeFrame{duel::NodeKind::kChooseAndPlaceDivinity,
-                              actor});
+              duel::NodeFrame{
+                  duel::NodeKind::kChooseAndPlaceDivinity, actor,
+                  duel::MaterialNodeSource(Material(
+                      duel::MaterialKind::kMythology, token_id))});
         Check(selecting.materials[Material(duel::MaterialKind::kMythology,
                                            token_id)] ==
               duel::MaterialPlacement{
@@ -568,7 +573,10 @@ void MultipleMythologyTokensResolveByIdBeforeAnyReveal() {
   state->ApplyAction(Action(generated::ActionKind::kDiscardBuilding, {3}));
   const auto& first = testing::DuelFixtureBuilder::Data(*state);
   Check(first.current ==
-        duel::NodeFrame{duel::NodeKind::kChooseAndPlaceDivinity, 1});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseAndPlaceDivinity, 1,
+            duel::MaterialNodeSource(
+                Material(duel::MaterialKind::kMythology, 1))});
   Check(first.materials[Material(duel::MaterialKind::kMythology, 1)].owner ==
         1);
   Check(first.materials[Material(duel::MaterialKind::kMythology, 3)].zone ==
@@ -577,7 +585,10 @@ void MultipleMythologyTokensResolveByIdBeforeAnyReveal() {
       Action(generated::ActionKind::kChooseAndPlaceDivinity, {1, 1}));
   const auto& second = testing::DuelFixtureBuilder::Data(*state);
   Check(second.current ==
-        duel::NodeFrame{duel::NodeKind::kChooseAndPlaceDivinity, 1});
+        duel::NodeFrame{
+            duel::NodeKind::kChooseAndPlaceDivinity, 1,
+            duel::MaterialNodeSource(
+                Material(duel::MaterialKind::kMythology, 3))});
   Check(second.materials[Material(duel::MaterialKind::kMythology, 3)].owner ==
         1);
   for (int building_id : {1, 2}) {
@@ -1105,7 +1116,10 @@ void InvalidPantheonActionsAreRejectedAtomically() {
   tracks.age = 1;
   testing::DuelFixtureBuilder choosing_builder(game);
   choosing_builder
-      .SetCurrent({duel::NodeKind::kChooseAndPlaceDivinity, 0})
+      .SetCurrent(
+          {duel::NodeKind::kChooseAndPlaceDivinity, 0,
+           duel::MaterialNodeSource(
+               Material(duel::MaterialKind::kMythology, 1))})
       .SetPendingTurn({0, false})
       .SetTracks(tracks)
       .SetTerminal(
@@ -1113,6 +1127,9 @@ void InvalidPantheonActionsAreRejectedAtomically() {
       .SetPlacement({duel::MaterialKind::kDivinity, 1},
                     {duel::Zone::kSelection, 1701, -1,
                      duel::KnownToPlayer(0), 0})
+      .SetPlacement({duel::MaterialKind::kMythology, 1},
+                    {duel::Zone::kPlayerArea, 1, 0, duel::kKnownToBoth,
+                     FaceUp()})
       .SetPlacement({duel::MaterialKind::kDivinity, 7},
                     {duel::Zone::kPantheon, 1, -1, duel::kKnownToBoth,
                      FaceUp()});
@@ -1142,7 +1159,11 @@ void MixedMythologySelectionIsRejectedAtStateBoundary() {
   tracks.game_start_player = 0;
   tracks.age_start_player = 0;
   testing::DuelFixtureBuilder builder(game);
-  builder.SetCurrent({duel::NodeKind::kChooseAndPlaceDivinity, 0})
+  builder
+      .SetCurrent(
+          {duel::NodeKind::kChooseAndPlaceDivinity, 0,
+           duel::MaterialNodeSource(
+               Material(duel::MaterialKind::kMythology, 1))})
       .SetPendingTurn({0, false})
       .SetTracks(tracks)
       .SetTerminal(
@@ -1152,7 +1173,10 @@ void MixedMythologySelectionIsRejectedAtStateBoundary() {
                      duel::KnownToPlayer(0), 0})
       .SetPlacement({duel::MaterialKind::kDivinity, 4},
                     {duel::Zone::kSelection, 1701, -1,
-                     duel::KnownToPlayer(0), 0});
+                     duel::KnownToPlayer(0), 0})
+      .SetPlacement({duel::MaterialKind::kMythology, 1},
+                    {duel::Zone::kPlayerArea, 1, 0, duel::kKnownToBoth,
+                     FaceUp()});
   open_spiel::SetErrorHandler(ThrowSpielError);
   bool rejected = false;
   try {

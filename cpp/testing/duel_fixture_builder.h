@@ -54,11 +54,6 @@ class DuelFixtureBuilder {
     return *this;
   }
 
-  DuelFixtureBuilder& SetPendingMilitary(PendingMilitary pending_military) {
-    data_.pending_military = pending_military;
-    return *this;
-  }
-
   DuelFixtureBuilder& SetSenate(
       Player player, std::array<std::uint8_t, 6> influence,
       std::uint8_t reserve) {
@@ -111,8 +106,11 @@ class DuelFixtureBuilder {
     if (static_cast<std::size_t>(scope) >= kSetupChanceScopeCount) {
       PrepareProgressBoxFixture(*state, candidates);
     }
-    state->StartShuffle(scope, std::move(candidates), data.current,
-                        data.terminal, 0);
+    if (scope == ChanceScope::kGreatLibraryBox) {
+      PrepareGreatLibraryContinuation(*state, 0);
+    }
+    state->StartShuffle(scope, std::move(candidates), state->data_.current,
+                        state->data_.terminal, 0);
     DuelState::ValidateData(state->data_);
     return state;
   }
@@ -128,6 +126,7 @@ class DuelFixtureBuilder {
       std::vector<MaterialIndex> candidates) {
     PrepareProgressBoxFixture(state, candidates);
     CheckRuntimeCandidates(state, player, candidates);
+    PrepareGreatLibraryContinuation(state, player);
     state.StartShuffle(ChanceScope::kGreatLibraryBox, std::move(candidates),
                        state.data_.current, state.data_.terminal, player);
     DuelState::ValidateData(state.data_);
@@ -171,6 +170,8 @@ class DuelFixtureBuilder {
       std::vector<MaterialIndex> candidates) {
     PrepareProgressBoxFixture(state, candidates);
     CheckRuntimeCandidates(state, player, candidates);
+    PrepareConspiracyContinuation(state, player, 5,
+                                  NodeKind::kLockProgressToken);
     state.StartShuffle(ChanceScope::kObscurantismSelection,
                        std::move(candidates), state.data_.current,
                        state.data_.terminal, player);
@@ -182,6 +183,8 @@ class DuelFixtureBuilder {
       std::vector<MaterialIndex> candidates) {
     PrepareProgressBoxFixture(state, candidates);
     CheckRuntimeCandidates(state, player, candidates);
+    PrepareConspiracyContinuation(
+        state, player, 10, NodeKind::kChooseProgressTokenFromBox);
     state.StartShuffle(ChanceScope::kEspionageSelection,
                        std::move(candidates), state.data_.current,
                        state.data_.terminal, player);
@@ -242,6 +245,37 @@ class DuelFixtureBuilder {
   static bool IsProgress(MaterialIndex material) {
     const auto ref = ToMaterialRef(material);
     return ref.has_value() && ref->kind == MaterialKind::kProgress;
+  }
+
+  static void PrepareGreatLibraryContinuation(DuelState& state,
+                                              Player player) {
+    const auto wonder = ToMaterialIndex({MaterialKind::kWonder, 6});
+    SPIEL_CHECK_TRUE(wonder.has_value());
+    state.data_.materials[*wonder] = {
+        Zone::kPlayerArea, 6, static_cast<std::int8_t>(player), kKnownToBoth,
+        static_cast<MaterialFlags>(MaterialFlag::kFaceUp) |
+            static_cast<MaterialFlags>(MaterialFlag::kConstructed)};
+    state.data_.pending.clear();
+    state.data_.pending_turn = PendingTurn{player, false};
+    state.data_.current = {NodeKind::kChooseProgressTokenFromBox, player,
+                           MaterialNodeSource(*wonder)};
+    state.data_.terminal = {TerminalReason::kNone, kInvalidPlayer};
+  }
+
+  static void PrepareConspiracyContinuation(DuelState& state, Player player,
+                                             std::int16_t id,
+                                             NodeKind kind) {
+    const auto conspiracy =
+        ToMaterialIndex({MaterialKind::kConspiracy, id});
+    SPIEL_CHECK_TRUE(conspiracy.has_value());
+    state.data_.materials[*conspiracy] = {
+        Zone::kPlayerArea, id, static_cast<std::int8_t>(player), kKnownToBoth,
+        static_cast<MaterialFlags>(MaterialFlag::kFaceUp) |
+            static_cast<MaterialFlags>(MaterialFlag::kTriggered)};
+    state.data_.pending.clear();
+    state.data_.pending_turn = PendingTurn{player, false};
+    state.data_.current = {kind, player, MaterialNodeSource(*conspiracy)};
+    state.data_.terminal = {TerminalReason::kNone, kInvalidPlayer};
   }
 
   static void PrepareProgressBoxFixture(

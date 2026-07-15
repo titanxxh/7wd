@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <source_location>
@@ -17,6 +18,7 @@
 #include "open_spiel/spiel_utils.h"
 
 namespace duel = open_spiel::seven_wonders_duel;
+namespace generated = open_spiel::seven_wonders_duel::generated;
 namespace testing = open_spiel::seven_wonders_duel::testing;
 using Json = nlohmann::json;
 
@@ -26,6 +28,20 @@ void Check(bool condition,
     std::fprintf(stderr, "check failed at line %u\n", location.line());
     std::abort();
   }
+}
+
+open_spiel::Action Action(
+    generated::ActionKind kind,
+    std::initializer_list<std::int16_t> arguments = {}) {
+  generated::CanonicalAction canonical{
+      kind,
+      {{generated::kUnusedArgument, generated::kUnusedArgument,
+        generated::kUnusedArgument, generated::kUnusedArgument}},
+      static_cast<std::uint8_t>(arguments.size())};
+  std::copy(arguments.begin(), arguments.end(), canonical.arguments.begin());
+  const auto action = generated::EncodeAction(canonical);
+  Check(action.has_value());
+  return *action;
 }
 
 void CheckPlayerViewsEqual(const duel::DuelState& left,
@@ -51,6 +67,7 @@ void CheckPlayerViewsDifferent(const duel::DuelState& left,
 }
 
 void MaterialRefsUseGeneratedCategoryOffsets() {
+  static_assert(duel::kStateFormatVersion == 8);
   static_assert(duel::kMaxGameLength == 512);
   static_assert(duel::kMaxChanceNodesInHistory == 512);
   static_assert(duel::kMaxVisibleEvents == 1207);
@@ -78,12 +95,46 @@ void MaterialRefsUseGeneratedCategoryOffsets() {
   Check(duel::KnownToPlayer(2) == duel::kKnownToNone);
 }
 
+void NodeSourcesUseOneClosedNumericDomain() {
+  const auto first_material = *duel::ToMaterialIndex(
+      {duel::MaterialKind::kWonder, 1});
+  const auto last_material = *duel::ToMaterialIndex(
+      {duel::MaterialKind::kOffering, 3});
+  Check(duel::MaterialNodeSource(first_material) == 1);
+  Check(duel::MaterialNodeSource(last_material) ==
+        duel::generated::kMaterialCount);
+  Check(duel::DecodeMaterialNodeSource(
+            duel::MaterialNodeSource(first_material)) == first_material);
+  Check(duel::DecodeMaterialNodeSource(
+            duel::MaterialNodeSource(last_material)) == last_material);
+  Check(!duel::DecodeMaterialNodeSource(duel::kNoNodeSource));
+  Check(!duel::DecodeMaterialNodeSource(
+      duel::MilitaryTokenNodeSource(0)));
+
+  Check(duel::MilitaryTokenNodeSource(0) ==
+        duel::generated::kMaterialCount + 1);
+  Check(duel::MilitaryTokenNodeSource(3) == duel::kMaxNodeSource);
+  Check(duel::DecodeMilitaryTokenNodeSource(
+            duel::MilitaryTokenNodeSource(0)) == 0);
+  Check(duel::DecodeMilitaryTokenNodeSource(
+            duel::MilitaryTokenNodeSource(3)) == 3);
+  Check(!duel::DecodeMilitaryTokenNodeSource(duel::kNoNodeSource));
+  Check(!duel::DecodeMilitaryTokenNodeSource(
+      duel::MaterialNodeSource(last_material)));
+  Check(duel::NodeFrame{}.source == duel::kNoNodeSource);
+}
+
 void OpenSpielMetadataAndTensorSchemasAreExact() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   Check(game->MaxGameLength() == 512);
   Check(game->MaxChanceNodesInHistory() == 512);
   Check(game->MaxHistoryLength() == 1024);
   Check(game->MaxChanceOutcomes() == duel::kMaxChanceOutcomes);
+  Check(duel::kObservationHeaderWidth == 137);
+  Check(duel::kObservationTensorSize == 1235);
+  Check(duel::kInformationStateTensorSize == 18133);
+  Check(duel::kStateSchemaSha256 ==
+        "53ddab2d40064a33baa4ca6c38f30e9ba981d1a9ab795d2f9b6144ee30426750");
   Check(game->ObservationTensorShape() ==
         std::vector<int>({duel::kObservationTensorSize}));
   Check(game->InformationStateTensorShape() ==
@@ -242,6 +293,10 @@ void HiddenDecreesPantheonCandidatesAndLockedFlagsStayPrivate() {
 
 void CanonicalSerializationRoundTripsEveryRefereeField() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
+  const auto wonder14 = *duel::ToMaterialIndex(
+      {duel::MaterialKind::kWonder, 14});
+  const duel::NodeSource wonder14_source =
+      duel::MaterialNodeSource(wonder14);
   duel::GlobalTracks tracks;
   tracks.age = 3;
   tracks.game_start_player = 1;
@@ -258,9 +313,13 @@ void CanonicalSerializationRoundTripsEveryRefereeField() {
       {duel::MaterialKind::kProgress, 3});
   testing::DuelFixtureBuilder builder(game);
   builder
-      .SetCurrent({duel::NodeKind::kPlaceInfluence, 1})
+      .SetCurrent({duel::NodeKind::kPlaceInfluence, 1, wonder14_source})
       .SetCoins(0, 23)
       .SetCoins(1, 5)
+      .SetPlacement(
+          {duel::MaterialKind::kWonder, 14},
+          {duel::Zone::kPlayerArea, 14, 1, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp})})
       .SetPlacement(
           {duel::MaterialKind::kWonder, 6},
           {duel::Zone::kPlayerArea, 2, 0, duel::kKnownToBoth,
@@ -299,6 +358,12 @@ void CanonicalSerializationRoundTripsEveryRefereeField() {
   Check(canonical.contains("move_number"));
   Check(canonical.contains("open_spiel_history"));
   Check(canonical.contains("state_schema_hash"));
+  Check(canonical["format"] == duel::kStateFormatVersion);
+  Check(canonical["data"]["current"].size() == 3);
+  Check(canonical["data"]["current"][2] == wonder14_source);
+  Check(canonical["data"]["pending"][0].size() == 3);
+  Check(canonical["data"]["pending"][0][2] == duel::kNoNodeSource);
+  Check(!canonical["data"].contains("pending_military"));
   auto restored_base = game->DeserializeState(serialized);
   auto* restored = dynamic_cast<duel::DuelState*>(restored_base.get());
   Check(restored != nullptr);
@@ -323,11 +388,16 @@ void CanonicalSerializationRoundTripsEveryRefereeField() {
   reordered
       .SetTerminal(
           {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
-      .SetCurrent({duel::NodeKind::kPlaceInfluence, 1})
+      .SetCurrent(
+          {duel::NodeKind::kPlaceInfluence, 1, wonder14_source})
       .SetTracks(tracks)
       .SetSenate(1, {0, 4, 1, 2, 0, 3}, 2)
       .SetSenate(0, {2, 1, 3, 0, 2, 1}, 3)
       .SetPending({{duel::NodeKind::kSelectWonder, 1}})
+      .SetPlacement(
+          {duel::MaterialKind::kWonder, 14},
+          {duel::Zone::kPlayerArea, 14, 1, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp})})
       .SetPlacement(
           {duel::MaterialKind::kConspiracy, 13},
           {duel::Zone::kSelection, 1, 1, duel::KnownToPlayer(1),
@@ -742,13 +812,372 @@ struct ExpectedSpielError {};
 void ThrowSpielError(const std::string&) { throw ExpectedSpielError{}; }
 void AbortSpielError(const std::string&) { std::abort(); }
 
-void ExpectSpielError(const std::function<void()>& operation) {
+void ExpectSpielError(
+    const std::function<void()>& operation,
+    std::source_location location = std::source_location::current()) {
   try {
     operation();
   } catch (const ExpectedSpielError&) {
     return;
   }
-  Check(false);
+  Check(false, location);
+}
+
+void MilitaryPendingFramesHaveStrictStateBoundaries() {
+  static_assert(duel::kMaxPendingNodes == 32);
+  static_assert(duel::kMaxPendingNodes >= 10);
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  const auto material = [](duel::MaterialKind kind, std::int16_t id) {
+    const auto index = duel::ToMaterialIndex({kind, id});
+    Check(index.has_value());
+    return *index;
+  };
+  const auto material_source = [&](duel::MaterialKind kind,
+                                   std::int16_t id) {
+    return duel::MaterialNodeSource(material(kind, id));
+  };
+  const duel::NodeSource conspiracy7 =
+      material_source(duel::MaterialKind::kConspiracy, 7);
+  const duel::NodeSource building48 =
+      material_source(duel::MaterialKind::kBuilding, 48);
+  const duel::NodeSource decree9 =
+      material_source(duel::MaterialKind::kDecree, 9);
+  const duel::NodeSource token3 = duel::MilitaryTokenNodeSource(3);
+  duel::GlobalTracks tracks;
+  tracks.age = 3;
+  tracks.game_start_player = 0;
+  tracks.age_start_player = 0;
+  tracks.conflict_position = 5;
+  tracks.military_tokens[2] = duel::MilitaryTokenState::kApplied;
+  testing::DuelFixtureBuilder builder(game);
+  builder
+      .SetCurrent({duel::NodeKind::kTriggerPreparedConspiracy, 0})
+      .SetPending({{duel::NodeKind::kPlayerTurn, 0}})
+      .SetPlacement(
+          {duel::MaterialKind::kConspiracy, 7},
+          {duel::Zone::kPlayerArea, 7, 0, duel::KnownToPlayer(0),
+           Flags({duel::MaterialFlag::kPrepared})})
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 91},
+          {duel::Zone::kConspiracyFoundation, 7, 0, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp})})
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 48},
+          {duel::Zone::kDraftPool, 3106, -1, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp})})
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 74},
+          {duel::Zone::kDraftPool, 3108, -1, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp})})
+      .SetPlacement(
+          {duel::MaterialKind::kDecree, 9},
+          {duel::Zone::kBoard, 11, -1, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp})})
+      .SetCoins(0, 20)
+      .SetCoins(1, 20)
+      .SetSenate(0, {1, 1, 0, 0, 0, 0}, 10)
+      .SetSenate(1, {2, 0, 0, 0, 0, 0}, 10)
+      .SetTracks(tracks)
+      .SetTerminal({duel::TerminalReason::kNone, open_spiel::kInvalidPlayer});
+  auto state = builder.Build();
+  state->ApplyAction(
+      Action(generated::ActionKind::kTriggerConspiracy, {7}));
+  Check(testing::DuelFixtureBuilder::Data(*state).current ==
+        duel::NodeFrame{duel::NodeKind::kConstructLastRowBuilding, 0,
+                        conspiracy7});
+  state->ApplyAction(
+      Action(generated::ActionKind::kConstructBuilding, {48}));
+  const std::vector<duel::NodeFrame> deepest_pending{
+      {duel::NodeKind::kPlayerTurn, 0},
+      {duel::NodeKind::kRevealDraftAfterConspiracyDiscard, 0, conspiracy7},
+      {duel::NodeKind::kCheckImmediateTerminal, 0, building48},
+      {duel::NodeKind::kEndMilitaryBatch, 0, building48},
+      {duel::NodeKind::kResolveMilitaryStep, 0, building48},
+      {duel::NodeKind::kResolveMilitaryStep, 0, building48},
+      {duel::NodeKind::kMoveInfluence, 0, token3}};
+  Check(testing::DuelFixtureBuilder::Data(*state).current ==
+        duel::NodeFrame{duel::NodeKind::kRemoveInfluence, 0, token3});
+  Check(testing::DuelFixtureBuilder::Data(*state).pending == deepest_pending);
+  Check(testing::DuelFixtureBuilder::Data(*state).tracks.conflict_position ==
+        6);
+  const Json serialized = Json::parse(state->Serialize());
+  Check(serialized["data"]["current"] ==
+        Json::array({static_cast<int>(duel::NodeKind::kRemoveInfluence), 0,
+                     token3}));
+  Check(Json::parse(state->ObservationString(0))["current"] ==
+        serialized["data"]["current"]);
+  Check(state->ObservationTensor(0)[5] == token3);
+  Check(testing::DuelFixtureBuilder::Data(*state).pending.size() == 7);
+
+  auto clone_base = state->Clone();
+  auto* clone = dynamic_cast<duel::DuelState*>(clone_base.get());
+  Check(clone != nullptr);
+  auto restored_base = game->DeserializeState(state->Serialize());
+  auto* restored = dynamic_cast<duel::DuelState*>(restored_base.get());
+  Check(restored != nullptr);
+  Check(clone->Serialize() == state->Serialize());
+  Check(restored->Serialize() == state->Serialize());
+  for (open_spiel::Player player = 0; player < 2; ++player) {
+    CheckPlayerViewsEqual(*state, *clone, player);
+    CheckPlayerViewsEqual(*state, *restored, player);
+  }
+
+  const Json valid = Json::parse(state->Serialize());
+  Json paused_on_token = valid;
+  Json& paused_pending = paused_on_token["data"]["pending"];
+  paused_pending.erase(paused_pending.begin() + 4);
+  paused_pending.erase(paused_pending.begin() + 4);
+  Check(game->DeserializeState(paused_on_token.dump()) != nullptr);
+
+  auto nested_base = state->Clone();
+  auto* nested = dynamic_cast<duel::DuelState*>(nested_base.get());
+  Check(nested != nullptr);
+  nested->ApplyAction(
+      Action(generated::ActionKind::kRemoveInfluence, {1}));
+  const auto& nested_data = testing::DuelFixtureBuilder::Data(*nested);
+  Check(nested_data.tracks.conflict_position == 7);
+  Check(nested_data.current ==
+        duel::NodeFrame{duel::NodeKind::kMoveInfluence, 0, token3});
+  Check(nested_data.pending.size() == 6);
+  Check(game->DeserializeState(nested->Serialize())->Serialize() ==
+        nested->Serialize());
+
+  open_spiel::SetErrorHandler(ThrowSpielError);
+  const auto reject = [&](const std::function<void(Json&)>& mutate,
+                          std::source_location location =
+                              std::source_location::current()) {
+    Json invalid = valid;
+    mutate(invalid);
+    ExpectSpielError([&] { game->DeserializeState(invalid.dump()); },
+                     location);
+  };
+  reject([](Json& json) {
+    json["data"]["current"][2] = duel::kMaxNodeSource + 1;
+  });
+  reject([](Json& json) {
+    json["data"]["current"][2] = duel::MilitaryTokenNodeSource(0);
+  });
+  reject([](Json& json) {
+    json["data"]["tracks"][5][0] =
+        static_cast<int>(duel::MilitaryTokenState::kApplied);
+    json["data"]["current"][2] = duel::MilitaryTokenNodeSource(0);
+    json["data"]["pending"].back()[2] =
+        duel::MilitaryTokenNodeSource(0);
+  });
+  reject([decree9](Json& json) {
+    Json& pending = json["data"]["pending"];
+    pending.erase(pending.begin() + 5);
+    json["data"]["current"][1] = 1;
+    for (std::size_t index = 2; index < pending.size(); ++index) {
+      pending[index][1] = 1;
+    }
+    for (std::size_t index = 2; index <= 4; ++index) {
+      pending[index][2] = decree9;
+    }
+  });
+  reject([building48](Json& json) {
+    const auto material = duel::DecodeMaterialNodeSource(building48);
+    Check(material.has_value());
+    json["data"]["materials"][*material][3] = duel::KnownToPlayer(0);
+  });
+  reject([](Json& json) {
+    json["data"]["pending"].insert(
+        json["data"]["pending"].begin(),
+        Json::array({static_cast<int>(duel::NodeKind::kSenateActionsRight), 0}));
+  });
+  for (duel::NodeKind kind :
+       {duel::NodeKind::kResolveMilitaryStep,
+        duel::NodeKind::kEndMilitaryBatch,
+        duel::NodeKind::kCheckImmediateTerminal,
+        duel::NodeKind::kRevealDraftAfterConspiracyDiscard}) {
+    reject([kind](Json& json) {
+      json["data"]["current"][0] = static_cast<int>(kind);
+    });
+  }
+  reject([](Json& json) {
+    json["data"]["pending"].erase(json["data"]["pending"].begin() + 2);
+  });
+  reject([](Json& json) {
+    json["data"]["pending"].erase(json["data"]["pending"].begin() + 3);
+  });
+  reject([](Json& json) { json["data"]["pending"].back()[1] = 1; });
+  reject([decree9](Json& json) {
+    json["data"]["pending"][2][2] = decree9;
+  });
+  reject([](Json& json) {
+    Json check = json["data"]["pending"][2];
+    json["data"]["pending"][2] = json["data"]["pending"][3];
+    json["data"]["pending"][3] = std::move(check);
+  });
+  reject([decree9](Json& json) {
+    json["data"]["pending"][4][2] = decree9;
+  });
+  reject([](Json& json) {
+    Json& pending = json["data"]["pending"];
+    pending.insert(pending.begin() + 6, pending[5]);
+  });
+  reject([](Json& json) {
+    Json& pending = json["data"]["pending"];
+    pending.push_back(pending.back());
+  });
+  reject([](Json& json) {
+    Json& pending = json["data"]["pending"];
+    Json check = pending[2];
+    Json end = pending[3];
+    Json step_one = pending[4];
+    Json step_two = pending[5];
+    pending.insert(pending.begin() + 6, std::move(check));
+    pending.insert(pending.begin() + 7, std::move(end));
+    pending.insert(pending.begin() + 8, std::move(step_one));
+    pending.insert(pending.begin() + 9, std::move(step_two));
+  });
+  Json invalid_empty_batch = paused_on_token;
+  invalid_empty_batch["data"]["pending"].erase(
+      invalid_empty_batch["data"]["pending"].end() - 1);
+  invalid_empty_batch["data"]["current"] = Json::array(
+      {static_cast<int>(duel::NodeKind::kMoveInfluence), 0, conspiracy7});
+  ExpectSpielError([&] {
+    game->DeserializeState(invalid_empty_batch.dump());
+  });
+  for (duel::NodeKind kind :
+       {duel::NodeKind::kPlaceInfluenceForced,
+        duel::NodeKind::kMoveInfluence, duel::NodeKind::kRemoveInfluence}) {
+    reject([kind](Json& json) {
+      json["data"]["current"] =
+          Json::array({static_cast<int>(kind), 0, duel::kNoNodeSource});
+    });
+  }
+  reject([](Json& json) {
+    json["data"]["tracks"][5][3] =
+        static_cast<int>(duel::MilitaryTokenState::kAvailable);
+  });
+  reject([](Json& json) {
+    json["data"]["current"][0] =
+        static_cast<int>(duel::NodeKind::kPlaceInfluenceForced);
+  });
+  Json too_deep = valid;
+  Json& too_deep_pending = too_deep["data"]["pending"];
+  while (too_deep_pending.size() <= duel::kMaxPendingNodes) {
+    too_deep_pending.push_back(too_deep_pending.front());
+  }
+  ExpectSpielError([&] { game->DeserializeState(too_deep.dump()); });
+  open_spiel::SetErrorHandler(AbortSpielError);
+}
+
+void CoercionCannotPreloadProgressRewardsBeforeSwap() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  const auto material = [](duel::MaterialKind kind, std::int16_t id) {
+    const auto index = duel::ToMaterialIndex({kind, id});
+    Check(index.has_value());
+    return *index;
+  };
+  const duel::NodeSource source = duel::MaterialNodeSource(
+      material(duel::MaterialKind::kConspiracy, 14));
+  const duel::MaterialFlags constructed =
+      static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp) |
+      static_cast<duel::MaterialFlags>(duel::MaterialFlag::kConstructed);
+  const duel::MaterialFlags triggered =
+      static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp) |
+      static_cast<duel::MaterialFlags>(duel::MaterialFlag::kTriggered);
+  testing::DuelFixtureBuilder builder(game);
+  builder
+      .SetCurrent({duel::NodeKind::kSwapBuilding, 0, source})
+      .SetPending({{duel::NodeKind::kMoveInfluence, 0, source}})
+      .SetPendingTurn({0, false})
+      .SetPlacement({duel::MaterialKind::kConspiracy, 14},
+                    {duel::Zone::kPlayerArea, 14, 0, duel::kKnownToBoth,
+                     triggered})
+      .SetPlacement({duel::MaterialKind::kBuilding, 21},
+                    {duel::Zone::kPlayerArea, 21, 0, duel::kKnownToBoth,
+                     constructed})
+      .SetPlacement({duel::MaterialKind::kBuilding, 42},
+                    {duel::Zone::kPlayerArea, 42, 1, duel::kKnownToBoth,
+                     constructed})
+      .SetPlacement({duel::MaterialKind::kProgress, 1},
+                    {duel::Zone::kBoard, 1, -1, duel::kKnownToBoth,
+                     static_cast<duel::MaterialFlags>(
+                         duel::MaterialFlag::kFaceUp)})
+      .SetTerminal(
+          {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer});
+  const Json valid = Json::parse(builder.Build()->Serialize());
+  Check(game->DeserializeState(valid.dump()) != nullptr);
+  Json invalid = valid;
+  invalid["data"]["pending"].push_back(Json::array(
+      {static_cast<int>(duel::NodeKind::kChooseProgressToken), 0, source}));
+  open_spiel::SetErrorHandler(ThrowSpielError);
+  ExpectSpielError([&] { game->DeserializeState(invalid.dump()); });
+  open_spiel::SetErrorHandler(AbortSpielError);
+}
+
+void StaleConspiraciesDoNotOverrideCurrentNodeSources() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  const auto material = [](duel::MaterialKind kind, std::int16_t id) {
+    const auto index = duel::ToMaterialIndex({kind, id});
+    Check(index.has_value());
+    return *index;
+  };
+  const auto source = [&](duel::MaterialKind kind, std::int16_t id) {
+    return duel::MaterialNodeSource(material(kind, id));
+  };
+  const duel::MaterialFlags public_effect =
+      Flags({duel::MaterialFlag::kFaceUp});
+  const duel::MaterialFlags triggered =
+      Flags({duel::MaterialFlag::kFaceUp,
+             duel::MaterialFlag::kTriggered});
+
+  testing::DuelFixtureBuilder ra_builder(game);
+  ra_builder
+      .SetCurrent({duel::NodeKind::kTakeUnconstructedWonder, 0,
+                   source(duel::MaterialKind::kDivinity, 12)})
+      .SetPendingTurn({0, false})
+      .SetPlacement(
+          {duel::MaterialKind::kDivinity, 12},
+          {duel::Zone::kPlayerArea, 12, 0, duel::kKnownToBoth,
+           public_effect})
+      .SetPlacement(
+          {duel::MaterialKind::kConspiracy, 1},
+          {duel::Zone::kPlayerArea, 1, 0, duel::kKnownToBoth, triggered})
+      .SetPlacement(
+          {duel::MaterialKind::kWonder, 1},
+          {duel::Zone::kPlayerArea, 1, 1, duel::kKnownToBoth,
+           public_effect})
+      .SetTerminal(
+          {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer});
+  const Json ra = Json::parse(ra_builder.Build()->Serialize());
+  Check(game->DeserializeState(ra.dump()) != nullptr);
+
+  testing::DuelFixtureBuilder baal_builder(game);
+  baal_builder
+      .SetCurrent({duel::NodeKind::kTakeBuilding, 0,
+                   source(duel::MaterialKind::kDivinity, 5)})
+      .SetPendingTurn({0, false})
+      .SetPlacement(
+          {duel::MaterialKind::kDivinity, 5},
+          {duel::Zone::kPlayerArea, 5, 0, duel::kKnownToBoth,
+           public_effect})
+      .SetPlacement(
+          {duel::MaterialKind::kConspiracy, 13},
+          {duel::Zone::kPlayerArea, 13, 0, duel::kKnownToBoth, triggered})
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 1},
+          {duel::Zone::kPlayerArea, 1, 1, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp,
+                  duel::MaterialFlag::kConstructed})})
+      .SetTerminal(
+          {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer});
+  const Json baal = Json::parse(baal_builder.Build()->Serialize());
+  Check(game->DeserializeState(baal.dump()) != nullptr);
+
+  open_spiel::SetErrorHandler(ThrowSpielError);
+  Json invalid_ra = ra;
+  invalid_ra["data"]["current"][2] =
+      source(duel::MaterialKind::kConspiracy, 1);
+  ExpectSpielError([&] { game->DeserializeState(invalid_ra.dump()); });
+  Json invalid_baal = baal;
+  invalid_baal["data"]["current"][2] =
+      source(duel::MaterialKind::kDivinity, 12);
+  ExpectSpielError([&] { game->DeserializeState(invalid_baal.dump()); });
+  open_spiel::SetErrorHandler(AbortSpielError);
 }
 
 void DeserializeRejectsMalformedOrMismatchedState() {
@@ -809,6 +1238,9 @@ void DeserializeRejectsMalformedOrMismatchedState() {
   reject([](Json& json) { json["data"]["senate_reserve"][0] = 11; });
   reject([](Json& json) {
     json["data"]["current"][0] = static_cast<int>(duel::NodeKind::kCount);
+  });
+  reject([](Json& json) {
+    json["data"]["current"][2] = duel::kMaxNodeSource + 1;
   });
   reject([](Json& json) { json["data"]["current"][1] = 0; });
   reject([](Json& json) {
@@ -877,43 +1309,14 @@ void DeserializeRejectsMalformedOrMismatchedState() {
   reject([](Json& json) {
     json["data"]["current"] = Json::array(
         {static_cast<int>(duel::NodeKind::kRemoveInfluence), 0});
-    json["data"]["pending_turn"] = Json::array({0, 0});
-    json["data"]["senate_influence"][1][0] = 1;
-    json["data"]["senate_reserve"][1] = 11;
     json["data"]["terminal"] =
         Json::array({static_cast<int>(duel::TerminalReason::kNone),
                      open_spiel::kInvalidPlayer});
   });
-  const auto set_pending_military = [](Json& json, duel::NodeKind current,
-                                       int remaining_steps,
-                                       int conflict_position) {
-    json["data"]["current"] =
-        Json::array({static_cast<int>(current), 0});
-    json["data"]["pending_turn"] = Json::array({0, 0});
-    json["data"]["pending_military"] =
-        Json::array({0, remaining_steps, 1});
-    json["data"]["tracks"][1] = 0;
-    json["data"]["tracks"][3] = conflict_position;
-    json["data"]["terminal"] =
-        Json::array({static_cast<int>(duel::TerminalReason::kNone),
-                     open_spiel::kInvalidPlayer});
-  };
-  reject([&](Json& json) {
-    set_pending_military(json, duel::NodeKind::kPlaceInfluence, 0, 0);
-    json["data"]["tracks"][5][0] =
-        static_cast<int>(duel::MilitaryTokenState::kApplied);
-  });
-  reject([&](Json& json) {
-    set_pending_military(json, duel::NodeKind::kRemoveInfluence, 0, 0);
-    json["data"]["tracks"][5][1] =
-        static_cast<int>(duel::MilitaryTokenState::kApplied);
-    json["data"]["senate_influence"][1][0] = 1;
-    json["data"]["senate_reserve"][1] = 11;
-  });
-  reject([&](Json& json) {
-    set_pending_military(json, duel::NodeKind::kPlaceInfluence, 1, 3);
-    json["data"]["tracks"][5][1] =
-        static_cast<int>(duel::MilitaryTokenState::kApplied);
+  reject([](Json& json) { json["data"]["pending_military"] = nullptr; });
+  reject([](Json& json) {
+    json["data"]["pending"] = Json::array({Json::array(
+        {static_cast<int>(duel::NodeKind::kResolveMilitaryStep), 2})});
   });
   reject([](Json& json) {
     json["data"].erase("pending_opponent_building_type");
@@ -928,13 +1331,6 @@ void DeserializeRejectsMalformedOrMismatchedState() {
   reject([](Json& json) {
     json["data"]["pending_opponent_building_type"] =
         static_cast<int>(duel::generated::BuildingType::kBrown);
-  });
-  reject([](Json& json) {
-    json["data"]["pending"] = Json::array();
-    for (std::size_t index = 0; index <= duel::kMaxPendingNodes; ++index) {
-      json["data"]["pending"].push_back(Json::array(
-          {static_cast<int>(duel::NodeKind::kPlayerTurn), 0}));
-    }
   });
   reject([](Json& json) {
     const auto first =
@@ -1069,6 +1465,7 @@ void DeserializeRejectsMalformedOrMismatchedState() {
 
 int main() {
   MaterialRefsUseGeneratedCategoryOffsets();
+  NodeSourcesUseOneClosedNumericDomain();
   OpenSpielMetadataAndTensorSchemasAreExact();
   CloneAndSerializationPreserveIndependentValueState();
   HiddenMaterialIdentityDoesNotLeakThroughProjectionSlots();
@@ -1080,5 +1477,8 @@ int main() {
   BaseHistoryIsNeverInformationAndWonderEventsCanBePublic();
   TensorsAreFixedWidthAndZeroPadded();
   TerminalProjectionAndSingleTensorObserverAreValid();
+  MilitaryPendingFramesHaveStrictStateBoundaries();
+  CoercionCannotPreloadProgressRewardsBeforeSwap();
+  StaleConspiraciesDoNotOverrideCurrentNodeSources();
   DeserializeRejectsMalformedOrMismatchedState();
 }

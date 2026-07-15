@@ -88,3 +88,13 @@ add_duel_test(duel_wonders_13_16_test cpp/tests/duel_wonders_13_16_test.cc)
 add_duel_test(duel_pantheon_flow_test cpp/tests/duel_pantheon_flow_test.cc)
 add_duel_test(duel_divinities_01_08_test cpp/tests/duel_divinities_01_08_test.cc)
 add_duel_test(duel_divinities_09_16_test cpp/tests/duel_divinities_09_16_test.cc)
+add_duel_test(duel_agora_flow_test cpp/tests/duel_agora_flow_test.cc)
+add_duel_test(
+  duel_conspiracies_01_08_test
+  cpp/tests/duel_conspiracies_01_08_test.cc
+)
+add_duel_test(
+  duel_conspiracies_09_16_test
+  cpp/tests/duel_conspiracies_09_16_test.cc
+)
+add_duel_test(duel_decrees_test cpp/tests/duel_decrees_test.cc)
