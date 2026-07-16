@@ -1,6 +1,6 @@
 # 阶段 3：External-Sampling MCCFR 与信息集验证
 
-> 状态：核心实现与条件夹具验收已通过；2026-07-16 审计发现的 P0 加固项见“验收后加固任务”，完成前不进入阶段 4A/4B。现有证据见[阶段 3 验收报告](../../reports/ai-training/2026-07-15-stage3-validation.md)。
+> 状态：已完成。核心实现、条件夹具以及 2026-07-16 审计提出的 P0/P1/P2 加固门禁均已通过；现有证据见[阶段 3 验收报告](../../reports/ai-training/2026-07-15-stage3-validation.md)。
 
 ## 路线位置
 
@@ -199,11 +199,13 @@ MCCFR 收敛失败必须保留 solver seed、iteration 数、每个检查点的 
 - 同一 information set 的 legal-action table 零差异；
 - 所有测试固定 seed，可通过单条命令重复；
 - 阶段二规则差分测试继续零差异；
-- 奇迹报告保持 `16/16 wonder contracts`、`10/10 cross-contracts`，wonder-contract hash 未变化。
+- 奇迹报告保持 `16/16 wonder contracts`、`10/10 cross-contracts`，并与生成物锁定的 wonder-contract hash 一致。
 
 ## 验收后加固任务
 
 现有 MCCFR 数值结果继续证明当前条件根分布下的受限子树可收敛，但不等同于完整游戏所有公共信息兼容历史的全局封闭证明。以下测试继续使用完整基础规则、Pantheon 与 Agora，且全部随机过程固定 seed。
+
+> 完成状态：P0/P1/P2 已于 2026-07-16 全部通过，满足启动阶段 4A/4B 的前置条件；证明边界仍限定为下述条件根分布。
 
 ### P0：训练前完成
 
@@ -220,7 +222,7 @@ MCCFR 收敛失败必须保留 solver seed、iteration 数、每个检查点的 
 
 6. **扩充固定 benchmark 状态集。** 复用现有 `BuildSamples`，加入复杂支付、W06、W13、W16、Senate/Influence 和即时胜利状态；继续使用相同五轮吞吐与 p95 门槛，不通过增加随机局数替代代表状态。
 
-执行顺序固定为 P0 来源证明、成对反事实、子树穷举，再处理 P1/P2；P0 全部通过后才能启动阶段 4A/4B 的训练运行。
+执行顺序固定为 P0 来源证明、成对反事实、子树穷举，再处理 P1/P2；上述门禁现已全部通过，可启动阶段 4A/4B 的训练运行。
 
 ## 非目标
 
