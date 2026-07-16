@@ -24,6 +24,12 @@ namespace duel_testing = open_spiel::seven_wonders_duel::testing;
 namespace generated = open_spiel::seven_wonders_duel::generated;
 namespace rules = open_spiel::seven_wonders_duel::rules;
 
+constexpr std::uint64_t kRootSeedStart = 100000;
+constexpr std::uint64_t kRootSeedEnd = 199999;
+constexpr std::size_t kTrajectoryCount =
+    static_cast<std::size_t>(kRootSeedEnd - kRootSeedStart + 1);
+static_assert(kTrajectoryCount == 100000);
+
 void Check(bool condition,
            std::source_location location = std::source_location::current()) {
   if (!condition) {
@@ -181,6 +187,96 @@ struct InformationAuditRecord {
   std::uint64_t signature;
   std::uint64_t locator;
 };
+
+struct InformationAuditSummary {
+  std::size_t information_record_count;
+  std::size_t information_set_count;
+  std::size_t non_singleton_group_count;
+  std::size_t max_group_size;
+  std::size_t string_sample_count;
+  std::size_t tensor_sample_count;
+};
+
+InformationAuditSummary SummarizeInformationAudit(
+    const std::vector<InformationAuditRecord>& records);
+
+std::string FormatInformationAuditSummary(
+    const InformationAuditSummary& summary, std::uint64_t root_seed_start,
+    std::uint64_t root_seed_end, std::size_t trajectory_count);
+
+void InformationAuditSummaryReportsRequiredFields() {
+  const std::vector<InformationAuditRecord> records{
+      {64, 1, 7, 0}, {64, 1, 7, 1}, {65, 2, 9, 2}};
+  const InformationAuditSummary summary = SummarizeInformationAudit(records);
+  Check(summary.information_record_count == 3);
+  Check(summary.information_set_count == 2);
+  Check(summary.non_singleton_group_count == 1);
+  Check(summary.max_group_size == 2);
+  Check(summary.string_sample_count == 2);
+  Check(summary.tensor_sample_count == 2);
+  const std::string first =
+      FormatInformationAuditSummary(summary, 100000, 199999, 100000);
+  const std::string second =
+      FormatInformationAuditSummary(summary, 100000, 199999, 100000);
+  Check(first == second);
+  Check(first ==
+        R"json({"kind":"duel_trajectory_information_audit","root_seed_start":100000,"root_seed_end":199999,"trajectory_count":100000,"chance_seed_rule":"root_seed","action_seed_rule":"root_seed+1000000","information_record_count":3,"information_set_count":2,"information_set_group_rule":"AuditKey(key_first,key_second)","non_singleton_group_count":1,"max_group_size":2,"string_sample_count":2,"tensor_sample_count":2,"string_sample_rule":"(key_first&63)==0","tensor_sample_rule":"(key_first&63)==0","non_singleton_groups_may_be_zero":true,"proof_scope":"stress_only","replaces_pairwise_or_exhaustive_proof":false})json");
+}
+
+InformationAuditSummary SummarizeInformationAudit(
+    const std::vector<InformationAuditRecord>& records) {
+  InformationAuditSummary summary{records.size(), 0, 0, 0, 0, 0};
+  std::size_t index = 0;
+  while (index < records.size()) {
+    std::size_t next = index + 1;
+    while (next < records.size() &&
+           records[next].key_first == records[index].key_first &&
+           records[next].key_second == records[index].key_second) {
+      ++next;
+    }
+    const std::size_t group_size = next - index;
+    ++summary.information_set_count;
+    if (group_size > 1) ++summary.non_singleton_group_count;
+    summary.max_group_size = std::max(summary.max_group_size, group_size);
+    index = next;
+  }
+  for (const InformationAuditRecord& record : records) {
+    if ((record.key_first & 63U) == 0) {
+      ++summary.string_sample_count;
+      ++summary.tensor_sample_count;
+    }
+  }
+  return summary;
+}
+
+std::string FormatInformationAuditSummary(
+    const InformationAuditSummary& summary, std::uint64_t root_seed_start,
+    std::uint64_t root_seed_end, std::size_t trajectory_count) {
+  std::string result =
+      R"({"kind":"duel_trajectory_information_audit","root_seed_start":)";
+  result += std::to_string(root_seed_start);
+  result += R"(,"root_seed_end":)" + std::to_string(root_seed_end);
+  result += R"(,"trajectory_count":)" + std::to_string(trajectory_count);
+  result += R"(,"chance_seed_rule":"root_seed")";
+  result += R"(,"action_seed_rule":"root_seed+1000000")";
+  result += R"(,"information_record_count":)" +
+            std::to_string(summary.information_record_count);
+  result += R"(,"information_set_count":)" +
+            std::to_string(summary.information_set_count);
+  result +=
+      R"json(,"information_set_group_rule":"AuditKey(key_first,key_second)")json";
+  result += R"(,"non_singleton_group_count":)" +
+            std::to_string(summary.non_singleton_group_count);
+  result += R"(,"max_group_size":)" +
+            std::to_string(summary.max_group_size);
+  result += R"(,"string_sample_count":)" +
+            std::to_string(summary.string_sample_count);
+  result += R"(,"tensor_sample_count":)" +
+            std::to_string(summary.tensor_sample_count);
+  result +=
+      R"(,"string_sample_rule":"(key_first&63)==0","tensor_sample_rule":"(key_first&63)==0","non_singleton_groups_may_be_zero":true,"proof_scope":"stress_only","replaces_pairwise_or_exhaustive_proof":false})";
+  return result;
+}
 
 std::uint64_t Locator(std::uint64_t root_seed, int decision,
                       open_spiel::Player player) {
@@ -605,24 +701,23 @@ void ValidateInformationAudit(
                      std::tie(right.key_first, right.key_second,
                               right.signature);
             });
-  std::size_t unique_information_states = records.empty() ? 0 : 1;
-  std::size_t tensor_samples = 0;
   for (std::size_t index = 0; index < records.size(); ++index) {
-    if ((records[index].key_first & 63U) == 0) ++tensor_samples;
     if (index == 0) continue;
     const bool same_key =
         records[index - 1].key_first == records[index].key_first &&
         records[index - 1].key_second == records[index].key_second;
-    if (!same_key) {
-      ++unique_information_states;
-    } else if (records[index - 1].signature != records[index].signature) {
+    if (same_key &&
+        records[index - 1].signature != records[index].signature) {
       ReportInformationConflict(game, records[index - 1], records[index]);
     }
   }
-  std::printf(
-      "information_records=%zu unique_information_states=%zu "
-      "tensor_samples=%zu\n",
-      records.size(), unique_information_states, tensor_samples);
+  const InformationAuditSummary summary = SummarizeInformationAudit(records);
+  const std::string report = FormatInformationAuditSummary(
+      summary, kRootSeedStart, kRootSeedEnd, kTrajectoryCount);
+  Check(report == FormatInformationAuditSummary(
+                      summary, kRootSeedStart, kRootSeedEnd,
+                      kTrajectoryCount));
+  std::printf("%s\n", report.c_str());
 }
 
 void OpenSpielCommonChecksPass() {
@@ -634,9 +729,10 @@ void OpenSpielCommonChecksPass() {
 
 void OneFixedSeedGameExercisesAllExtensions() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
-  const auto result = Play(*game, 100000, nullptr, true);
-  std::printf("coverage_seed=100000 mask=%u missing=%u\n", result.mechanisms,
-              kAllMechanisms & ~result.mechanisms);
+  const auto result = Play(*game, kRootSeedStart, nullptr, true);
+  std::printf("coverage_seed=%llu mask=%u missing=%u\n",
+              static_cast<unsigned long long>(kRootSeedStart),
+              result.mechanisms, kAllMechanisms & ~result.mechanisms);
   Check(result.mechanisms == kAllMechanisms);
 }
 
@@ -649,21 +745,23 @@ void FixedSeedFullGameStressIsDeterministicAndBounded() {
   std::string first_serialized;
   int maximum_decisions = 0;
   int maximum_history = 0;
-  for (std::uint64_t root_seed = 100000; root_seed <= 199999; ++root_seed) {
+  for (std::uint64_t root_seed = kRootSeedStart; root_seed <= kRootSeedEnd;
+       ++root_seed) {
     const TrajectoryResult result = Play(
-        *game, root_seed, root_seed == 100000 ? &first_serialized : nullptr,
-        false, &information_audit);
+        *game, root_seed,
+        root_seed == kRootSeedStart ? &first_serialized : nullptr, false,
+        &information_audit);
     ++terminal_counts[static_cast<std::size_t>(result.reason)];
     maximum_decisions = std::max(maximum_decisions, result.player_decisions);
     maximum_history = std::max(maximum_history, result.history_length);
   }
   ValidateInformationAudit(*game, information_audit);
   std::string replay_serialized;
-  Play(*game, 100000, &replay_serialized);
+  Play(*game, kRootSeedStart, &replay_serialized);
   Check(replay_serialized == first_serialized);
   int completed = 0;
   for (int count : terminal_counts) completed += count;
-  Check(completed == 100000);
+  Check(completed == static_cast<int>(kTrajectoryCount));
   std::printf(
       "trajectories=100000 military=%d scientific=%d political=%d "
       "civilian=%d draw=%d max_decisions=%d max_history=%d\n",
@@ -678,6 +776,7 @@ void FixedSeedFullGameStressIsDeterministicAndBounded() {
 }
 
 int main() {
+  InformationAuditSummaryReportsRequiredFields();
   OpenSpielCommonChecksPass();
   OneFixedSeedGameExercisesAllExtensions();
   FixedSeedFullGameStressIsDeterministicAndBounded();

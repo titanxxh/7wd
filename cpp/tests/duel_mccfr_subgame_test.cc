@@ -27,6 +27,10 @@ namespace algorithms = open_spiel::algorithms;
 namespace generated = open_spiel::seven_wonders_duel::generated;
 namespace testing = open_spiel::seven_wonders_duel::testing;
 
+constexpr std::array<int, 5> kSolverSeeds{11, 23, 37, 53, 71};
+constexpr int kReplaySeed = 11;
+static_assert(kSolverSeeds[0] == kReplaySeed);
+
 void Check(bool condition,
            std::source_location location = std::source_location::current()) {
   if (!condition) {
@@ -42,6 +46,25 @@ std::uint64_t StableHash(std::string_view value) {
     hash *= 1099511628211ULL;
   }
   return hash;
+}
+
+std::string FormatMccfrSeedSummary() {
+  std::string result =
+      R"({"kind":"duel_mccfr_seed_audit","solver_seeds":[)";
+  for (std::size_t index = 0; index < kSolverSeeds.size(); ++index) {
+    if (index != 0) result += ',';
+    result += std::to_string(kSolverSeeds[index]);
+  }
+  result += R"(],"replay_seeds":[)" + std::to_string(kReplaySeed) + "]}";
+  return result;
+}
+
+void MccfrSeedSummaryReportsOnlyActuallyReplayedSeed() {
+  const std::string first = FormatMccfrSeedSummary();
+  const std::string second = FormatMccfrSeedSummary();
+  Check(first == second);
+  Check(first ==
+        R"({"kind":"duel_mccfr_seed_audit","solver_seeds":[11,23,37,53,71],"replay_seeds":[11]})");
 }
 
 struct SolverResult {
@@ -132,15 +155,16 @@ void WriteArtifacts(const testing::DuelSubgameFixture& fixture,
     policy << results[index].policy;
     Check(policy.good());
   }
-  std::ofstream replay_policy(directory / "seed-11-replay.policy",
-                              std::ios::trunc);
+  std::ofstream replay_policy(
+      directory /
+          ("seed-" + std::to_string(kReplaySeed) + "-replay.policy"),
+      std::ios::trunc);
   replay_policy << replay.policy;
   Check(metrics.good());
   Check(replay_policy.good());
 }
 
 FixtureResult SolveFixture(const testing::DuelSubgameFixture& fixture) {
-  constexpr std::array<int, 5> kSeeds{11, 23, 37, 53, 71};
   open_spiel::UniformPolicy uniform_policy;
   const double uniform_exploitability =
       algorithms::Exploitability(*fixture.game, uniform_policy);
@@ -151,29 +175,28 @@ FixtureResult SolveFixture(const testing::DuelSubgameFixture& fixture) {
       [game = fixture.game] { return SolveCfr(*game); });
 
   std::vector<std::future<SolverResult>> solver_runs;
-  solver_runs.reserve(kSeeds.size());
-  for (const int seed : kSeeds) {
+  solver_runs.reserve(kSolverSeeds.size());
+  for (const int seed : kSolverSeeds) {
     solver_runs.push_back(std::async(
         std::launch::async,
         [game = fixture.game, seed] { return SolveMccfr(*game, seed); }));
   }
-  const int replay_seed = kSeeds[0];
   auto replay_run = std::async(
-      std::launch::async, [game = fixture.game, replay_seed] {
-        return SolveMccfr(*game, replay_seed);
+      std::launch::async, [game = fixture.game] {
+        return SolveMccfr(*game, kReplaySeed);
       });
 
   std::vector<double> exploitabilities;
   std::vector<SolverResult> results;
-  results.reserve(kSeeds.size());
+  results.reserve(kSolverSeeds.size());
   for (std::future<SolverResult>& run : solver_runs) {
     results.push_back(run.get());
   }
   const SolverResult cfr = cfr_run.get();
   const SolverResult replay = replay_run.get();
-  WriteArtifacts(fixture, kSeeds, results, replay);
+  WriteArtifacts(fixture, kSolverSeeds, results, replay);
   Check(results[0].policy == replay.policy);
-  for (std::size_t index = 0; index < kSeeds.size(); ++index) {
+  for (std::size_t index = 0; index < kSolverSeeds.size(); ++index) {
     const SolverResult& result = results[index];
     Check(result.checkpoints.size() == 5);
     for (std::size_t checkpoint = 0; checkpoint < 5; ++checkpoint) {
@@ -205,10 +228,11 @@ FixtureResult SolveFixture(const testing::DuelSubgameFixture& fixture) {
             ? median_exploitability / uniform_exploitability
             : 0,
         cfr.value, cfr.exploitability);
-    for (std::size_t index = 0; index < kSeeds.size(); ++index) {
+    for (std::size_t index = 0; index < kSolverSeeds.size(); ++index) {
       std::fprintf(stderr,
                    "fixture=%s seed=%d value=%.12f exploitability=%.12f\n",
-                   fixture.name.c_str(), kSeeds[index], results[index].value,
+                   fixture.name.c_str(), kSolverSeeds[index],
+                   results[index].value,
                    results[index].exploitability);
     }
   }
@@ -220,7 +244,6 @@ FixtureResult SolveFixture(const testing::DuelSubgameFixture& fixture) {
 }
 
 void PrintResult(const FixtureResult& result) {
-  constexpr std::array<int, 5> kSeeds{11, 23, 37, 53, 71};
   std::printf(
       "fixture=%s worlds=%zu nodes=%zu uniform_exploitability=%.12f "
       "uniform_nash_conv=%.12f cfr_value=%.12f "
@@ -229,12 +252,12 @@ void PrintResult(const FixtureResult& result) {
       result.fixture.node_count, result.uniform_exploitability,
       result.uniform_nash_conv, result.cfr.value,
       result.cfr.exploitability);
-  for (std::size_t index = 0; index < kSeeds.size(); ++index) {
+  for (std::size_t index = 0; index < kSolverSeeds.size(); ++index) {
     const SolverResult& solver = result.mccfr[index];
     std::printf(
         "fixture=%s seed=%d value=%.12f exploitability=%.12f "
         "nash_conv=%.12f policy_hash=%016llx\n",
-        result.fixture.name.c_str(), kSeeds[index], solver.value,
+        result.fixture.name.c_str(), kSolverSeeds[index], solver.value,
         solver.exploitability, solver.nash_conv,
         static_cast<unsigned long long>(StableHash(solver.policy)));
   }
@@ -245,6 +268,8 @@ void PrintResult(const FixtureResult& result) {
 }
 
 int main() {
+  MccfrSeedSummaryReportsOnlyActuallyReplayedSeed();
+  std::printf("%s\n", FormatMccfrSeedSummary().c_str());
   Check(generated::kWonderContractSha256 ==
         "f3f9226a2972e36c1b6f71d7441b3b2830615ed19a6800a2d1c76b22baa7e024");
   std::printf("wonder_contract_sha256=%s\n",
