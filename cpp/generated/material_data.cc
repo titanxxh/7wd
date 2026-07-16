@@ -228,8 +228,8 @@ const std::array<InputFileHash, 20> kMaterialInputFiles{{
     InputFileHash{"sevenwondersduel.game.php", "8a2c8086fb05b4dcce1101c05665d85e27d8bbc06d37ff8f5c7510a4de089f5f"},
     InputFileHash{"tools/ai/action_schema.json", "fe9c4829d3a84edde474561765da7f04f999450bc962fb1c89f5ad1eb3a65f05"},
     InputFileHash{"tools/ai/export_material.php", "0c05c47d36370414f999b8056b5481c7c5947604314a355c898f15af621598d8"},
-    InputFileHash{"tools/ai/generate.py", "31db84aff9d33d33cc008490ea11f01a8b239669d35565aa101dc3d9138e451f"},
-    InputFileHash{"tools/ai/wonder_contracts.json", "9098d391c0371cf13ba178c0d92400ce54ac0992ad3928436fa4ce795627a745"},
+    InputFileHash{"tools/ai/generate.py", "d99951317ca759893b81407ef0cd5429991c381207316dbda2b05699293a304e"},
+    InputFileHash{"tools/ai/wonder_contracts.json", "593e72c504a08ea859e1a9a83f6bff838d7fb20d6f3a196b19c65dd74739cb7b"},
 }};
 
 }

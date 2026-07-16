@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[3]
 EXPORTER = ROOT / "tools/ai/export_material.php"
 GENERATOR = ROOT / "tools/ai/generate.py"
 SCHEMA = ROOT / "tools/ai/action_schema.json"
+WONDER_CONTRACTS = ROOT / "tools/ai/wonder_contracts.json"
+EVIDENCE_FIELDS = ("rule_sources", "php_tests", "cpp_tests", "diff_tests")
 
 EXPECTED_COUNTS = {
     "wonders": 16,
@@ -34,7 +36,7 @@ EXPECTED_CATEGORY_HASHES = {
 }
 EXPECTED_MATERIAL_HASH = "dd15a1e9076ee6dac3e33b43138774c3d7d8117fa551ce3be8a7f1fe61496a1d"
 EXPECTED_ACTION_HASH = "2694baad8e30578ec9bdeb834893d0ea9782eeb771f4f32a2e4ca25bc6e75398"
-EXPECTED_WONDER_CONTRACT_HASH = "f3f9226a2972e36c1b6f71d7441b3b2830615ed19a6800a2d1c76b22baa7e024"
+EXPECTED_WONDER_CONTRACT_HASH = "ad0ef371db4bbcee70a366bca22f68a767c439ffa9835ecbd8f5ef1d8bb08a52"
 COMMON_FIELDS = {
     "id",
     "cost",
@@ -197,6 +199,57 @@ class GenerationTest(unittest.TestCase):
             [sys.executable, str(GENERATOR), "--check"],
             cwd=ROOT,
             check=True,
+        )
+
+    def test_wonder_contract_coverage_is_branch_complete(self):
+        result = subprocess.run(
+            [sys.executable, str(GENERATOR), "--summary"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        summary = json.loads(result.stdout)
+        manifest = json.loads(WONDER_CONTRACTS.read_text())
+        self.assertIn("wonder_contract_coverage", summary)
+
+        def coverage(entries):
+            branches = [branch for entry in entries for branch in entry["branches"]]
+            return {
+                "complete_contracts": sum(
+                    all(all(branch[field] for field in EVIDENCE_FIELDS) for branch in entry["branches"])
+                    for entry in entries
+                ),
+                "total_contracts": len(entries),
+                "complete_branches": sum(
+                    all(branch[field] for field in EVIDENCE_FIELDS) for branch in branches
+                ),
+                "total_branches": len(branches),
+            }
+
+        self.assertEqual(
+            summary["wonder_contract_coverage"],
+            {
+                "wonders": coverage(manifest["contracts"]),
+                "cross_contracts": coverage(manifest["cross_contracts"]),
+            },
+        )
+        self.assertEqual(
+            summary["wonder_contract_coverage"],
+            {
+                "wonders": {
+                    "complete_contracts": 16,
+                    "total_contracts": 16,
+                    "complete_branches": 83,
+                    "total_branches": 83,
+                },
+                "cross_contracts": {
+                    "complete_contracts": 10,
+                    "total_contracts": 10,
+                    "complete_branches": 26,
+                    "total_branches": 26,
+                },
+            },
         )
 
 

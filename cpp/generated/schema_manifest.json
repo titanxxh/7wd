@@ -41,12 +41,26 @@
     "sevenwondersduel.game.php": "8a2c8086fb05b4dcce1101c05665d85e27d8bbc06d37ff8f5c7510a4de089f5f",
     "tools/ai/action_schema.json": "fe9c4829d3a84edde474561765da7f04f999450bc962fb1c89f5ad1eb3a65f05",
     "tools/ai/export_material.php": "0c05c47d36370414f999b8056b5481c7c5947604314a355c898f15af621598d8",
-    "tools/ai/generate.py": "31db84aff9d33d33cc008490ea11f01a8b239669d35565aa101dc3d9138e451f",
-    "tools/ai/wonder_contracts.json": "9098d391c0371cf13ba178c0d92400ce54ac0992ad3928436fa4ce795627a745"
+    "tools/ai/generate.py": "d99951317ca759893b81407ef0cd5429991c381207316dbda2b05699293a304e",
+    "tools/ai/wonder_contracts.json": "593e72c504a08ea859e1a9a83f6bff838d7fb20d6f3a196b19c65dd74739cb7b"
   },
-  "input_sha256": "23e78502814586017747ebb91cce223811474481c7324c8d854a30b3d67ba731",
+  "input_sha256": "c3a5480e56e41826a17232503ee676784774c329582a70507f9757c3f06169bc",
   "material_count": 183,
   "material_sha256": "dd15a1e9076ee6dac3e33b43138774c3d7d8117fa551ce3be8a7f1fe61496a1d",
   "schema_version": 1,
-  "wonder_contract_sha256": "f3f9226a2972e36c1b6f71d7441b3b2830615ed19a6800a2d1c76b22baa7e024"
+  "wonder_contract_coverage": {
+    "cross_contracts": {
+      "complete_branches": 26,
+      "complete_contracts": 10,
+      "total_branches": 26,
+      "total_contracts": 10
+    },
+    "wonders": {
+      "complete_branches": 83,
+      "complete_contracts": 16,
+      "total_branches": 83,
+      "total_contracts": 16
+    }
+  },
+  "wonder_contract_sha256": "ad0ef371db4bbcee70a366bca22f68a767c439ffa9835ecbd8f5ef1d8bb08a52"
 }

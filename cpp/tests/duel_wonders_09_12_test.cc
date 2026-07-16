@@ -432,7 +432,72 @@ void AppianWayChangesOnlyTreasuriesAndKeepsTheExtraTurn() {
   Check(ScoreWithWonder(game, 11) == 3);
 }
 
+void SphinxRemovalAndRebuildRestoreExactlySixPoints() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  auto builder = TurnBuilder(game, 0, 2);
+  builder
+      .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5))
+      .SetPlacement({duel::MaterialKind::kBuilding, 3},
+                    {duel::Zone::kBox, 0, -1, duel::kKnownToNone, 0})
+      .SetPlacement({duel::MaterialKind::kDivinity, 10},
+                    {duel::Zone::kPantheon, 6, -1, duel::kKnownToBoth,
+                     Flags({duel::MaterialFlag::kFaceUp})})
+      .SetPlacement({duel::MaterialKind::kBuilding, 25},
+                    {duel::Zone::kWonderFoundation, 10, 1,
+                     duel::kKnownToBoth,
+                     Flags({duel::MaterialFlag::kFaceUp})});
+  PlaceWonder(builder, 10, 1, true);
+  auto state = builder.BuildWithChanceLedger();
+  Check(rules::ScoreCategories(testing::DuelFixtureBuilder::Data(*state),
+                               1)[5] == 6);
+  state->ApplyAction(Action(generated::ActionKind::kActivateDivinity, {10}));
+  state->ApplyAction(Action(generated::ActionKind::kDeconstructWonder, {10}));
+  Check(rules::ScoreCategories(testing::DuelFixtureBuilder::Data(*state),
+                               1)[5] == 0);
+  state->ApplyAction(Action(generated::ActionKind::kConstructWonder, {1, 10}));
+  Check(rules::ScoreCategories(testing::DuelFixtureBuilder::Data(*state),
+                               1)[5] == 6);
+  CheckRoundTrip(game, *state);
+}
+
+void AppianWayTheologyAndAgeEndNeverStackExtraTurns() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  auto builder = TurnBuilder(game, 0, 1);
+  PlaceDraftPair(builder);
+  builder
+      .SetPlacement({duel::MaterialKind::kBuilding, 5}, Draft(1, 5, 5))
+      .SetPlacement({duel::MaterialKind::kProgress, 9},
+                    {duel::Zone::kPlayerArea, 9, 0, duel::kKnownToBoth,
+                     Flags({duel::MaterialFlag::kFaceUp})});
+  PlaceWonder(builder, 11, 0);
+  auto state = builder.Build();
+  state->ApplyAction(Action(generated::ActionKind::kConstructWonder, {1, 11}));
+  Check(state->CurrentPlayer() == 0);
+  state->ApplyAction(Action(generated::ActionKind::kDiscardBuilding, {3}));
+  Check(state->CurrentPlayer() == 1);
+
+  auto age_end_builder = TurnBuilder(game, 0, 1);
+  age_end_builder
+      .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(1, 5, 1))
+      .SetPlacement({duel::MaterialKind::kBuilding, 24},
+                    {duel::Zone::kDraftPool, DraftPosition(2, 5, 5), -1,
+                     duel::kKnownToNone, 0})
+      .SetPlacement({duel::MaterialKind::kProgress, 9},
+                    {duel::Zone::kPlayerArea, 9, 0, duel::kKnownToBoth,
+                     Flags({duel::MaterialFlag::kFaceUp})});
+  PlaceWonder(age_end_builder, 11, 0);
+  auto age_end = age_end_builder.Build();
+  age_end->ApplyAction(
+      Action(generated::ActionKind::kConstructWonder, {1, 11}));
+  const auto& data = testing::DuelFixtureBuilder::Data(*age_end);
+  Check(data.tracks.age == 2);
+  Check(data.current.kind == duel::NodeKind::kSelectStartPlayer);
+  CheckRoundTrip(game, *age_end);
+}
+
 int main() {
+  SphinxRemovalAndRebuildRestoreExactlySixPoints();
+  AppianWayTheologyAndAgeEndNeverStackExtraTurns();
   AppianWayChangesOnlyTreasuriesAndKeepsTheExtraTurn();
   OpponentBuildingChoicePrecedesMilitaryTokenEffect();
   OpponentBuildingTargetsAreExactPublicAndAtomic();

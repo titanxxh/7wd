@@ -563,6 +563,71 @@ void CheckTurnOfEvents() {
         duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
 }
 
+void CheckTurnOfEventsCuriaResolvesReleasedMythologyBeforeDiscard() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  auto builder = CuriaBuilder(game, 11);
+  builder
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 1},
+          {duel::Zone::kWonderFoundation, 13, 0, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp})})
+      .SetPlacement({duel::MaterialKind::kBuilding, 2},
+                    DraftAt(1, 4, 12, false))
+      .SetPlacement({duel::MaterialKind::kMythology, 1},
+                    {duel::Zone::kBoard, 17, -1, duel::kKnownToBoth,
+                     Flags({duel::MaterialFlag::kFaceUp})})
+      .SetPlacement({duel::MaterialKind::kDivinity, 1},
+                    {duel::Zone::kDeck, 13, -1, duel::kKnownToNone, 0})
+      .SetPlacement({duel::MaterialKind::kDivinity, 2},
+                    {duel::Zone::kDeck, 12, -1, duel::kKnownToNone, 0})
+      .SetPlacement({duel::MaterialKind::kDivinity, 3},
+                    {duel::Zone::kDeck, 11, -1, duel::kKnownToNone, 0});
+  auto state = builder.Build();
+
+  state->ApplyAction(Action(generated::ActionKind::kTriggerConspiracy, {11}));
+  Check(Data(*state).current ==
+        duel::NodeFrame{
+            duel::NodeKind::kChooseAndPlaceDivinity, 0,
+            Source(duel::MaterialKind::kMythology, 1)});
+  Check(Data(*state).pending ==
+        std::vector<duel::NodeFrame>(
+            {{duel::NodeKind::kMoveInfluence, 0,
+              Source(duel::MaterialKind::kConspiracy, 11)},
+             {duel::NodeKind::kDiscardAvailableCardOptional, 0,
+              Source(duel::MaterialKind::kConspiracy, 11)},
+             {duel::NodeKind::kDiscardAvailableCardOptional, 0,
+              Source(duel::MaterialKind::kConspiracy, 11)},
+             {duel::NodeKind::kRevealDraftAfterConspiracyDiscard, 0,
+              Source(duel::MaterialKind::kConspiracy, 11)}}));
+  Check(Placement(*state, duel::MaterialKind::kMythology, 1) ==
+        duel::MaterialPlacement{duel::Zone::kPlayerArea, 1, 0,
+                                duel::kKnownToBoth,
+                                Flags({duel::MaterialFlag::kFaceUp})});
+  for (int id : {1, 2}) {
+    const auto& candidate =
+        Placement(*state, duel::MaterialKind::kDivinity, id);
+    Check(candidate.zone == duel::Zone::kSelection);
+    Check(candidate.known_to == duel::KnownToPlayer(0));
+  }
+  Check(Placement(*state, duel::MaterialKind::kBuilding, 2).known_to ==
+        duel::kKnownToNone);
+  CheckRoundTrip(game, *state);
+
+  state->ApplyAction(
+      Action(generated::ActionKind::kChooseAndPlaceDivinity, {1, 1}));
+  Check(Data(*state).current ==
+        duel::NodeFrame{duel::NodeKind::kDiscardAvailableCardRequired, 0,
+                        Source(duel::MaterialKind::kConspiracy, 11)});
+  Check(Placement(*state, duel::MaterialKind::kBuilding, 2).known_to ==
+        duel::kKnownToBoth);
+  Check(HasFlag(Placement(*state, duel::MaterialKind::kBuilding, 2),
+                duel::MaterialFlag::kFaceUp));
+  Check(state->LegalActions() ==
+        Sorted({Action(generated::ActionKind::kDiscardAvailableCard, {2}),
+                Action(generated::ActionKind::kDiscardAvailableCard, {74})}));
+  CheckRoundTrip(game, *state);
+}
+
 void CheckEmbezzlement() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   auto builder = PreparedBuilder(game, 12);
@@ -964,6 +1029,7 @@ int main() {
   CheckPoliticalManeuver();
   CheckEspionage();
   CheckTurnOfEvents();
+  CheckTurnOfEventsCuriaResolvesReleasedMythologyBeforeDiscard();
   CheckEmbezzlement();
   CheckForeclosure();
   CheckCoercionMembershipAndSnake();

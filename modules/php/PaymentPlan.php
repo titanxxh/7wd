@@ -291,6 +291,7 @@ class PaymentPlan extends Base
                     $this->addStep(COINS, -$offeringToken->discount, 0, null, null, $string);
                 }
             }
+            $cost = max(0, $cost);
             $string = clienttranslate('Pay ${costIcon}');
             $this->addStep(COINS, $cost, $cost, null, null, $string);
         }

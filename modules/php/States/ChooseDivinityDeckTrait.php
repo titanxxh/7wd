@@ -43,7 +43,7 @@ trait ChooseDivinityDeckTrait {
     }
 
     public function shouldSkipChooseDivinityDeck() {
-        return false;
+        return array_sum(Divinities::getDeckCounts()) === 0;
     }
 
 }

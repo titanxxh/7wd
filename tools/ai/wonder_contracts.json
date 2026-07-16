@@ -1,5 +1,295 @@
 {
-  "version": 1,
+  "version": 2,
+  "evidence": {
+    "rule_sources": {
+      "building.construct_effects": ["modules/php/Building.php", "constructEffects"],
+      "conspiracy.is_useful": ["modules/php/Conspiracy.php", "isUsefulToTrigger"],
+      "conspiracy.trigger": ["modules/php/Conspiracy.php", "trigger"],
+      "divinity.activate": ["modules/php/Divinity.php", "activate"],
+      "item.construct_effects": ["modules/php/Item.php", "constructEffects"],
+      "item.deconstruct_effects": ["modules/php/Item.php", "deconstructEffects"],
+      "military.advance": ["modules/php/MilitaryTrack.php", "advancePawn"],
+      "military.move": ["modules/php/MilitaryTrack.php", "movePawn"],
+      "next_turn.enter": ["modules/php/States/NextPlayerTurnTrait.php", "enterStateNextPlayerTurn"],
+      "next_turn.victory": ["modules/php/States/NextPlayerTurnTrait.php", "checkImmediateVictory"],
+      "payment.calculate": ["modules/php/PaymentPlan.php", "calculate"],
+      "payment.resource_cost": ["modules/php/PaymentPlan.php", "resourceCostToPlayer"],
+      "player.coins": ["modules/php/Player.php", "getCoins"],
+      "player.resource_count": ["modules/php/Player.php", "resourceCount"],
+      "player_turn.construct_wonder": ["modules/php/States/PlayerTurnTrait.php", "actionConstructWonder"],
+      "player_turn.transition_building": ["modules/php/States/PlayerTurnTrait.php", "transitionAfterConstructBuilding"],
+      "state.choose_discarded_building": ["modules/php/States/ChooseDiscardedBuildingTrait.php", "actionChooseDiscardedBuilding"],
+      "state.choose_divinity": ["modules/php/States/ChooseDivinityFromDeckTrait.php", "actionChooseDivinityFromDeck"],
+      "state.choose_divinity_deck": ["modules/php/States/ChooseDivinityDeckTrait.php", "actionChooseDivinityDeck"],
+      "state.choose_enki": ["modules/php/States/ChooseEnkiProgressTokenTrait.php", "actionChooseEnkiProgressToken"],
+      "state.choose_opponent_building": ["modules/php/States/ChooseOpponentBuildingTrait.php", "actionChooseOpponentBuilding"],
+      "state.choose_progress_box": ["modules/php/States/ChooseProgressTokenFromBoxTrait.php", "actionChooseProgressTokenFromBox"],
+      "state.conspire": ["modules/php/States/ConspireTrait.php", "actionChooseConspiracy"],
+      "state.conspire_remnant": ["modules/php/States/ChooseConspireRemnantPositionTrait.php", "actionChooseConspireRemnantPosition"],
+      "state.deconstruct_wonder": ["modules/php/States/DeconstructWonderTrait.php", "actionDeconstructWonder"],
+      "state.destroy_wonder": ["modules/php/States/DestroyConstructedWonderTrait.php", "actionDestroyConstructedWonder"],
+      "state.select_wonder": ["modules/php/States/SelectWonderTrait.php", "actionSelectWonder"],
+      "state.select_wonder_effect": ["modules/php/States/SelectWonderTrait.php", "performActionSelectWonder"],
+      "state.senate_move": ["modules/php/States/SenateActionsTrait.php", "actionMoveInfluence"],
+      "state.senate_place": ["modules/php/States/SenateActionsTrait.php", "actionPlaceInfluence"],
+      "state.senate_skip": ["modules/php/States/SenateActionsTrait.php", "actionSkipMoveInfluence"],
+      "state.take_wonder": ["modules/php/States/TakeUnconstructedWonderTrait.php", "actionTakeUnconstructedWonder"],
+      "state.trigger_unprepared_skip": ["modules/php/States/TriggerUnpreparedConspiracyTrait.php", "actionSkipTriggerUnpreparedConspiracy"],
+      "state.wonder_selected": ["modules/php/States/WonderSelectedTrait.php", "enterStateWonderSelected"],
+      "wonder.construct": ["modules/php/Wonder.php", "construct"],
+      "wonder.construct_effects": ["modules/php/Wonder.php", "constructEffects"],
+      "wonder.is_constructed": ["modules/php/Wonder.php", "isConstructed"]
+    },
+    "php_tests": {
+      "php.circus_invalid": ["local/php-runtime.test.mjs", "Circus Maximus rejects opponent buildings that are not grey"],
+      "php.cross_age_end_conspiracy": ["local/wonder-cross-contracts.test.mjs", "W-AGE-END conspiracy resolves before the extra turn expires"],
+      "php.cross_age_end_divinity": ["local/wonder-cross-contracts.test.mjs", "W-AGE-END divinity resolves before the extra turn expires"],
+      "php.cross_age_end_private": ["local/wonder-cross-contracts.test.mjs", "W-AGE-END private choice resolves before the extra turn expires"],
+      "php.cross_age_end_senate": ["local/wonder-cross-contracts.test.mjs", "W-AGE-END senate resolves before the extra turn expires"],
+      "php.cross_decree14_ages": ["local/wonder-cross-contracts.test.mjs", "W-DECREE-14 rewards each Age to either strict controller"],
+      "php.cross_decree14_free_terminal": ["local/wonder-cross-contracts.test.mjs", "W-DECREE-14 rewards free and terminal wonder construction first"],
+      "php.cross_immediate_military": ["local/wonder-cross-contracts.test.mjs", "W-IMMEDIATE-VICTORY military stops before the wonder target choice"],
+      "php.cross_immediate_political": ["local/wonder-cross-contracts.test.mjs", "W-IMMEDIATE-VICTORY political stops before the Senate move"],
+      "php.cross_immediate_scientific": ["local/wonder-cross-contracts.test.mjs", "W-IMMEDIATE-VICTORY scientific stops before the wonder continuation"],
+      "php.cross_payment_architecture": ["local/wonder-cross-contracts.test.mjs", "W-PAYMENT-ENTRY Architecture discount enters the wonder chain"],
+      "php.cross_payment_economy": ["local/wonder-cross-contracts.test.mjs", "W-PAYMENT-ENTRY Economy transfer enters the wonder chain"],
+      "php.cross_payment_isis": ["local/wonder-cross-contracts.test.mjs", "W-PAYMENT-ENTRY Isis free payment enters the wonder chain"],
+      "php.cross_payment_decree8": ["local/wonder-payment-entry-decree8.test.mjs", "Decree 8 equivalent payments normalize before the Wonder effect chain"],
+      "php.cross_payment_decree8_material": ["local/wonder-payment-entry-decree8.test.mjs", "all sixteen Wonders have resource-only printed costs"],
+      "php.cross_removal_anubis": ["local/wonder-cross-contracts.test.mjs", "W-REMOVAL Anubis removes either foundation and permits retriggered rebuild"],
+      "php.cross_removal_eighth": ["local/wonder-cross-contracts.test.mjs", "W-REMOVAL never restores the boxed eighth wonder"],
+      "php.cross_removal_sabotage": ["local/wonder-cross-contracts.test.mjs", "W-REMOVAL Sabotage boxes only an opponent constructed wonder"],
+      "php.cross_theology_grants": ["local/wonder-cross-contracts.test.mjs", "W-THEOLOGY grants one extra turn to a non-extra-turn wonder"],
+      "php.cross_theology_no_stack": ["local/wonder-cross-contracts.test.mjs", "W-THEOLOGY never stacks a second turn on an extra-turn wonder"],
+      "php.cross_transfer_extortion": ["local/wonder-cross-contracts.test.mjs", "W-TRANSFER Extortion takes Knossos without firing selection effects"],
+      "php.cross_transfer_ra": ["local/wonder-cross-contracts.test.mjs", "W-TRANSFER Ra takes Curia without firing selection effects"],
+      "php.cross_seventh_nested": ["local/wonder-seventh-contract.test.mjs", "W-SEVENTH boxes W16 before entering the W05 discarded-building choice"],
+      "php.curia_auto": ["local/php-runtime.test.mjs", "Curia Julia resolves its automatic selection before revealing round two"],
+      "php.curia_invalid": ["local/php-runtime.test.mjs", "Curia Julia rejects a conspiracy outside its private selection"],
+      "php.divine_theater": ["local/php-runtime.test.mjs", "Divine Theater exposes and validates its deck selection"],
+      "php.extra_turn": ["local/php-runtime.test.mjs", "constructing an extra-turn wonder keeps the active player"],
+      "php.great_library_chance": ["local/php-runtime.test.mjs", "chance tape records and replays both Great Library shuffles"],
+      "php.great_library_choice": ["local/php-runtime.test.mjs", "constructing the Great Library exposes its private progress-token choice"],
+      "php.knossos_bounds": ["local/php-runtime.test.mjs", "Knossos place influence enforces chamber bounds and allows skipping"],
+      "php.sacrifice": ["local/php-runtime.test.mjs", "constructing an extra-turn wonder keeps the active player"],
+      "php.snake_draft": ["local/php-runtime.test.mjs", "actionSelectWonder executes the production snake draft"],
+      "php.w01_payment_trade": ["local/wonder-contracts-01-08.test.mjs", "W01 payment and trade cost are exact"],
+      "php.w13_acquisition_modes": ["local/wonder-13-cross-contracts.test.mjs", "W13 selection acquisition modes distinguish draft effects from transfers"],
+      "php.w13_construction_options": ["local/wonder-13-cross-contracts.test.mjs", "W13 construction options cover trigger skip no-target and candidate exclusions"],
+      "php.w13_prepared_then_unprepared": ["local/wonder-13-cross-contracts.test.mjs", "W13 prepared conspiracy can precede Curia unprepared conspiracy in one turn"],
+      "php.w13_usefulness": ["local/wonder-13-cross-contracts.test.mjs", "W13 usefulness adjudication covers every provable predicate boundary"],
+      "php.w01_sacrifice_location": ["local/wonder-contracts-01-08.test.mjs", "W01 sacrificed card moves only to the Pyramids foundation"],
+      "php.w01_score": ["local/wonder-contracts-01-08.test.mjs", "W01 scores exactly nine wonder points"],
+      "php.w01_no_extra_state": ["local/wonder-contracts-01-08.test.mjs", "W01 resolves directly to the opponent turn"],
+      "php.w02_directions": ["local/wonder-contracts-01-08.test.mjs", "W02 moves two spaces in both player directions"],
+      "php.w02_immediate_victory": ["local/wonder-contracts-01-08.test.mjs", "W02 reaches military victory immediately at either capital"],
+      "php.w02_strategy_exclusion": ["local/wonder-contracts-01-08.test.mjs", "W02 ignores Strategy because the Colossus is not a red building"],
+      "php.w04_payment_before_coins": ["local/wonder-contracts-01-08.test.mjs", "W04 pays before granting twelve coins"],
+      "php.w04_age_end": ["local/wonder-contracts-01-08.test.mjs", "W04 loses its extra turn when its foundation empties the age"],
+      "php.w04_theology": ["local/wonder-contracts-01-08.test.mjs", "W04 Theology does not stack a second extra turn"],
+      "php.w05_empty_discard": ["local/wonder-contracts-01-08.test.mjs", "W05 skips only the discarded-building choice when discard is empty"],
+      "php.w05_legal_candidates": ["local/wonder-contracts-01-08.test.mjs", "W05 exposes every discarded building as a legal free candidate"],
+      "php.w05_invalid_candidate": ["local/wonder-contracts-01-08.test.mjs", "W05 rejects a non-discarded candidate atomically"],
+      "php.w06_nested_effect": ["local/wonder-contracts-01-08.test.mjs", "W06 selected Law token resolves its nested scientific victory"],
+      "php.w06_small_box": ["local/wonder-contracts-01-08.test.mjs", "W06 small-box adjudication chooses every available token or skips empty"],
+      "php.w08_rewards_extra_turn": ["local/wonder-contracts-01-08.test.mjs", "W08 grants six coins three points and exactly one extra turn"],
+      "php.w01_removal_rebuild_score": ["local/wonder-contracts-01-08-batch2.test.mjs", "W01 removal subtracts nine points and rebuilding restores them"],
+      "php.w02_military_interruptions": ["local/wonder-contracts-01-08-batch2.test.mjs", "W02 pauses at an Agora military token and resumes its second step"],
+      "php.w02_removal_no_reverse": ["local/wonder-contracts-01-08-batch2.test.mjs", "W02 removal never reverses resolved military movement"],
+      "php.w03_raw_choice": ["local/wonder-contracts-01-08-batch2.test.mjs", "W03 raw-resource choice covers wood clay or stone but only one unit"],
+      "php.w03_excluded_resources_self": ["local/wonder-contracts-01-08-batch2.test.mjs", "W03 excludes manufactured resources and cannot pay for itself"],
+      "php.w03_construction_lifecycle": ["local/wonder-contracts-01-08-batch2.test.mjs", "W03 resource choice follows construction removal and rebuild lifecycle"],
+      "php.w04_removal_coins": ["local/wonder-contracts-01-08-batch2.test.mjs", "W04 removal preserves its resolved twelve-coin reward"],
+      "php.w05_nested_effects": ["local/wonder-contracts-01-08-batch2.test.mjs", "W05 resolves free resource military science politician and conspirator effects"],
+      "php.w07_manufactured_choice": ["local/wonder-contracts-01-08-batch2.test.mjs", "W07 manufactured-resource choice covers papyrus or glass but only one unit"],
+      "php.w07_excluded_resources_self": ["local/wonder-contracts-01-08-batch2.test.mjs", "W07 excludes raw resources and cannot pay for itself"],
+      "php.w07_removal": ["local/wonder-contracts-01-08-batch2.test.mjs", "W07 manufactured choice disappears on removal and returns on rebuild"],
+      "php.w07_theology": ["local/wonder-contracts-01-08-batch2.test.mjs", "W07 Theology does not stack a second extra turn"],
+      "php.w07_age_end": ["local/wonder-contracts-01-08-batch2.test.mjs", "W07 loses its extra turn when its foundation ends the age"],
+      "php.w08_age_end_theology": ["local/wonder-contracts-01-08-batch2.test.mjs", "W08 age end drops its single extra turn even with Theology"],
+      "php.w08_removal_rebuild": ["local/wonder-contracts-01-08-batch2.test.mjs", "W08 removal keeps coins and rebuilding grants six coins and three points again"],
+      "php.w09_contract": ["local/wonder-contracts-09-16.test.mjs", "W09 Statue of Zeus targets, skips, orders, and military victory"],
+      "php.w10_contract": ["local/wonder-contracts-09-16.test.mjs", "W10 Sphinx scores, grants one turn, ends with the Age, and rebuilds"],
+      "php.w11_contract": ["local/wonder-contracts-09-16.test.mjs", "W11 Appian Way treasury bounds, Astarte, reward, and Age end are exact"],
+      "php.w12_contract": ["local/wonder-contracts-09-16.test.mjs", "W12 Circus Maximus targets, skips, orders, and military victory"],
+      "php.w13_contract": ["local/wonder-contracts-09-16.test.mjs", "W13 Curia Julia keeps selection private and construction optional"],
+      "php.w14_contract": ["local/wonder-contracts-09-16.test.mjs", "W14 Knossos selection and construction enforce Place then Move"],
+      "php.w14_control_decree_victory": ["local/wonder-contracts-w14-control.test.mjs", "W14 final Place reveals its Decree publicly and wins before Move"],
+      "php.w15_space_costs": ["local/wonder-contracts-15.test.mjs", "W15 space_costs: all six first/second-player costs and Gate order are exact"],
+      "php.w15_ownership_lifecycle": ["local/wonder-contracts-15.test.mjs", "W15 ownership_lifecycle: only a constructed owner receives the discount"],
+      "php.w15_discount_stack": ["local/wonder-contracts-15.test.mjs", "W15 discount_stack: Offering stacks with Sanctuary to exact zero"],
+      "php.w15_zero_floor": ["local/wonder-contracts-15.test.mjs", "W15 zero_floor: overdiscount clamps public payment and never refunds"],
+      "php.w15_removal": ["local/wonder-contracts-15.test.mjs", "W15 removal: Anubis removal immediately restores undiscounted costs"],
+      "php.w16_contract": ["local/wonder-contracts-09-16.test.mjs", "W16 Divine Theater excludes Gate and activates without coins or Offerings"],
+      "php.w16_empty_deck": ["local/wonder-contracts-w16-evidence.test.mjs", "W16 skips its deck choice when every Mythology deck is empty"],
+      "php.w16_nested_divinities": ["local/wonder-contracts-w16-evidence.test.mjs", "W16 activates all fifteen Mythology Divinities and resolves their nested effects"],
+      "php.w16_nested_scientific_victory": ["local/wonder-contracts-w16-evidence.test.mjs", "W16 resolves scientific victory after a nested Ishtar activation"],
+      "php.wonder_payment": ["local/php-runtime.test.mjs", "constructing an unaffordable wonder returns the unchanged snapshot"]
+    },
+    "cpp_tests": {
+      "cpp.architecture": ["cpp/tests/duel_payment_test.cc", "ArchitectureDiscountsAtMostTwoFutureWonderResources"],
+      "cpp.curia_auto": ["cpp/tests/duel_wonders_13_16_test.cc", "CuriaAutomaticSelectionWaitsForItsPrivateChain"],
+      "cpp.curia_construction": ["cpp/tests/duel_wonders_13_16_test.cc", "CuriaConstructionOffersOnlyOwnedUnpreparedConspiracies"],
+      "cpp.curia_selection": ["cpp/tests/duel_wonders_13_16_test.cc", "CuriaSelectionIsPrivateOrderedAndResumesDraft"],
+      "cpp.decree14_ages": ["cpp/tests/duel_decrees_test.cc", "DecreeFourteenRewardsEveryAgeAndEitherController"],
+      "cpp.decree14_free_terminal": ["cpp/tests/duel_decrees_test.cc", "DecreeFourteenRewardsFreeAndTerminalWonderConstruction"],
+      "cpp.decree8": ["cpp/tests/duel_payment_test.cc", "DecreesFiveThroughEightIgnoreOneAllowedPrintedSymbol"],
+      "cpp.divine_enki": ["cpp/tests/duel_wonders_13_16_test.cc", "DivineTheaterEnkiCandidatesAndRewardArePublic"],
+      "cpp.divine_enki_terminal": ["cpp/tests/duel_wonders_13_16_test.cc", "DivineTheaterReturnsEnkiRewardsBeforeImmediateVictory"],
+      "cpp.divine_empty": ["cpp/tests/duel_wonders_13_16_test.cc", "DivineTheaterSkipsEmptyDecksAndHidesThemUntilReveal"],
+      "cpp.divine_theater": ["cpp/tests/duel_wonders_13_16_test.cc", "DivineTheaterUsesOnlyNonemptyDecksAndPublicOrder"],
+      "cpp.extortion": ["cpp/tests/duel_conspiracies_01_08_test.cc", "CheckExtortion"],
+      "cpp.isis": ["cpp/tests/duel_divinities_09_16_test.cc", "IsisBuildsEveryDiscardAndOwnedWonderPairForFree"],
+      "cpp.knossos_construction": ["cpp/tests/duel_wonders_13_16_test.cc", "KnossosConstructionPlacesThenMovesAdjacentInfluence"],
+      "cpp.knossos_control": ["cpp/tests/duel_wonders_13_16_test.cc", "KnossosControlRevealsTheDecreePublicly"],
+      "cpp.knossos_selection": ["cpp/tests/duel_wonders_13_16_test.cc", "KnossosSelectionSupportsPlaceSkipAndAutomaticAcquisition"],
+      "cpp.knossos_victory": ["cpp/tests/duel_wonders_13_16_test.cc", "KnossosPoliticalVictoryStopsBeforeMove"],
+      "cpp.mausoleum": ["cpp/tests/duel_wonders_01_08_test.cc", "MausoleumSkipsEmptyDiscardAndBuildsOnePublicCandidateForFree"],
+      "cpp.mausoleum_chains": ["cpp/tests/duel_wonders_01_08_test.cc", "MausoleumFreeBuildingPreservesScientificAndMilitaryChains"],
+      "cpp.opponent_auto_skip": ["cpp/tests/duel_wonders_09_12_test.cc", "OpponentBuildingEffectsAutoSkipWithoutATarget"],
+      "cpp.opponent_order": ["cpp/tests/duel_wonders_09_12_test.cc", "OpponentBuildingChoicePrecedesMilitaryTokenEffect"],
+      "cpp.opponent_targets": ["cpp/tests/duel_wonders_09_12_test.cc", "OpponentBuildingTargetsAreExactPublicAndAtomic"],
+      "cpp.opponent_victory": ["cpp/tests/duel_wonders_09_12_test.cc", "OpponentBuildingEffectsShortCircuitOnMilitaryVictory"],
+      "cpp.ra": ["cpp/tests/duel_divinities_09_16_test.cc", "RaTransfersAnOpponentWonderAsTheFifthWithoutSelectionEffects"],
+      "cpp.removal_anubis": ["cpp/tests/duel_divinities_09_16_test.cc", "AnubisDeconstructsEitherPlayersWonderAndAllowsRebuilding"],
+      "cpp.removal_anubis_eighth": ["cpp/tests/duel_divinities_09_16_test.cc", "AnubisDoesNotRestoreTheEighthWonder"],
+      "cpp.removal_sabotage": ["cpp/tests/duel_conspiracies_09_16_test.cc", "CheckSabotage"],
+      "cpp.removal_sabotage_eighth": ["cpp/tests/duel_conspiracies_09_16_test.cc", "CheckSabotageDoesNotRestoreTheEighthWonder"],
+      "cpp.sacrifice": ["cpp/tests/duel_base_game_test.cc", "ThreeMainActionsHaveCanonicalStateChanges"],
+      "cpp.sanctuary": ["cpp/tests/duel_wonders_13_16_test.cc", "SanctuaryCostAppliesGateThenDiscountsThenFloor"],
+      "cpp.seventh": ["cpp/tests/duel_base_game_test.cc", "ThreeMainActionsHaveCanonicalStateChanges"],
+      "cpp.snake_draft": ["cpp/tests/duel_base_game_test.cc", "FixedSetupSelectsEightWondersAndStartsAgeOne"],
+      "cpp.special_draft": ["cpp/tests/duel_wonders_13_16_test.cc", "ConsecutiveSpecialWondersWorkInTheSecondDraftRound"],
+      "cpp.strategy": ["cpp/tests/duel_buildings_progress_test.cc", "StrategyAndPoliorceticsApplyPerFutureRedShield"],
+      "cpp.theology": ["cpp/tests/duel_buildings_progress_test.cc", "TheologyAndUrbanismAffectOnlyFutureMatchingConstruction"],
+      "cpp.w01": ["cpp/tests/duel_wonders_01_08_test.cc", "PyramidsPaymentFoundationAndVictoryPointsAreExact"],
+      "cpp.w02": ["cpp/tests/duel_wonders_01_08_test.cc", "ColossusMovesBothDirectionsAndCanWinImmediately"],
+      "cpp.w03": ["cpp/tests/duel_wonders_01_08_test.cc", "GreatLighthouseProvidesOneRawResourceOnlyAfterConstruction"],
+      "cpp.w04": ["cpp/tests/duel_wonders_01_08_test.cc", "TempleOfArtemisPaysThenGrantsCoinsAndOneExtraTurn"],
+      "cpp.w06": ["cpp/tests/duel_wonders_01_08_test.cc", "GreatLibraryUsesTwoChanceScopesAndAPrivateExactChoice"],
+      "cpp.w06_nested": ["cpp/tests/duel_wonders_01_08_test.cc", "GreatLibraryProgressScienceCanWinImmediately"],
+      "cpp.w06_small": ["cpp/tests/duel_wonders_01_08_test.cc", "GreatLibraryHandlesSmallAndEmptyBoxesWithoutADeadEnd"],
+      "cpp.w07": ["cpp/tests/duel_wonders_01_08_test.cc", "PiraeusProvidesManufacturedGoodsAndOneExtraTurn"],
+      "cpp.w08": ["cpp/tests/duel_wonders_01_08_test.cc", "HangingGardensGrantsCoinsPointsAndOneExtraTurn"],
+      "cpp.w01_removal": ["cpp/tests/duel_wonder_contracts_01_08_test.cc", "W01RemovalSubtractsAndRebuildRestoresNinePoints"],
+      "cpp.w02_interruptions": ["cpp/tests/duel_wonder_contracts_01_08_test.cc", "W02ColossusPausesForAgoraMilitaryTokenBeforeResuming"],
+      "cpp.w02_removal": ["cpp/tests/duel_wonder_contracts_01_08_test.cc", "W02RemovalDoesNotReverseResolvedMilitaryMovement"],
+      "cpp.w03_lifecycle": ["cpp/tests/duel_wonder_contracts_01_08_test.cc", "W03RemovalDisablesAndRebuildRestoresRawChoice"],
+      "cpp.w04_removal": ["cpp/tests/duel_wonder_contracts_01_08_test.cc", "W04RemovalKeepsCoinsAndRebuildGrantsTwelveAgain"],
+      "cpp.w05_nested": ["cpp/tests/duel_wonder_contracts_01_08_test.cc", "W05FreeDiscardedBuildingsResolveEveryNestedFamily"],
+      "cpp.w07_removal": ["cpp/tests/duel_wonder_contracts_01_08_test.cc", "W07RemovalDisablesManufacturedChoiceUntilRebuild"],
+      "cpp.w08_removal": ["cpp/tests/duel_wonder_contracts_01_08_test.cc", "W08RemovalKeepsCoinsAndRebuildRestoresThreePointsAndSixCoins"],
+      "cpp.w10": ["cpp/tests/duel_wonders_09_12_test.cc", "SphinxGrantsSixPointsAndExactlyOneUsableExtraTurn"],
+      "cpp.w10_removal_rebuild": ["cpp/tests/duel_wonders_09_12_test.cc", "SphinxRemovalAndRebuildRestoreExactlySixPoints"],
+      "cpp.w11": ["cpp/tests/duel_wonders_09_12_test.cc", "AppianWayChangesOnlyTreasuriesAndKeepsTheExtraTurn"],
+      "cpp.w11_theology_age_end": ["cpp/tests/duel_wonders_09_12_test.cc", "AppianWayTheologyAndAgeEndNeverStackExtraTurns"],
+      "cpp.w13_usefulness": ["cpp/tests/duel_wonders_13_16_test.cc", "CuriaUsefulnessAdjudicationKeepsNoTargetConspiraciesOptional"],
+      "cpp.w16_nested": ["cpp/tests/duel_wonders_13_16_test.cc", "DivineTheaterActivatesEveryMythologyDivinityForFree"],
+      "cpp.cross_age_end_private": ["cpp/tests/duel_wonders_13_16_test.cc", "AgeEndPrivateChoiceCompletesBeforeExtraTurnExpires"],
+      "cpp.cross_age_end_conspiracy": ["cpp/tests/duel_wonders_13_16_test.cc", "AgeEndConspiracyCompletesBeforeExtraTurnExpires"],
+      "cpp.cross_age_end_divinity": ["cpp/tests/duel_wonders_13_16_test.cc", "AgeEndDivinityCompletesBeforeExtraTurnExpires"],
+      "cpp.cross_age_end_senate": ["cpp/tests/duel_wonders_13_16_test.cc", "AgeEndSenateCompletesBeforeExtraTurnExpires"],
+      "cpp.cross_payment_economy": ["cpp/tests/duel_wonder_contracts_01_08_test.cc", "EconomyWonderPaymentEntersConstructionChain"]
+    },
+    "diff_tests": {
+      "diff.auto_wonder": ["tools/ai/tests/test_rule_diff.py", "test_automatically_assigned_wonders_stay_public"],
+      "diff.cross_age_end_conspiracy": ["tools/ai/tests/test_wonder_cross_contracts_diff.py", "test_age_end_waits_for_conspiracy_then_drops_extra_turn"],
+      "diff.cross_age_end_divinity": ["tools/ai/tests/test_wonder_cross_contracts_diff.py", "test_age_end_waits_for_divinity_then_drops_extra_turn"],
+      "diff.cross_age_end_private": ["tools/ai/tests/test_wonder_cross_contracts_diff.py", "test_age_end_waits_for_private_choice_then_drops_extra_turn"],
+      "diff.cross_age_end_senate": ["tools/ai/tests/test_wonder_cross_contracts_diff_batch2.py", "test_age_end_waits_for_senate_then_drops_extra_turn"],
+      "diff.cross_immediate_military": ["tools/ai/tests/test_wonder_contracts_diff_09_12_edges.py", "test_W09_W12_immediate_military_victories_stop_before_target_choices"],
+      "diff.cross_immediate_political": ["tools/ai/tests/test_w14_legal_contract_diff.py", "test_w14_final_place_reveals_decree_and_wins_before_move"],
+      "diff.cross_immediate_scientific": ["tools/ai/tests/test_wonder_cross_immediate_victory_diff.py", "test_scientific_victory_stops_the_great_library_continuation"],
+      "diff.cross_decree14_ages": ["tools/ai/tests/test_wonder_decree14_contract_diff.py", "test_decree14_rewards_all_ages_and_either_controller"],
+      "diff.cross_decree14_free_terminal": ["tools/ai/tests/test_wonder_decree14_contract_diff.py", "test_decree14_rewards_free_and_terminal_construction_first"],
+      "diff.cross_payment_architecture": ["tools/ai/tests/test_wonder_cross_contracts_diff.py", "test_architecture_discounted_payment_enters_wonder_effect_chain"],
+      "diff.cross_payment_economy": ["tools/ai/tests/test_wonder_cross_contracts_diff.py", "test_economy_trade_transfer_enters_wonder_effect_chain"],
+      "diff.cross_payment_isis": ["tools/ai/tests/test_wonder_cross_contracts_diff_batch2.py", "test_isis_free_payment_enters_wonder_effect_chain"],
+      "diff.cross_payment_decree8": ["tools/ai/tests/test_wonder_payment_entry_decree8_diff.py", "test_seed36_decree8_equivalent_payment_enters_wonder_chain_without_choice"],
+      "diff.cross_removal_anubis": ["tools/ai/tests/test_wonder_cross_contracts_diff.py", "test_anubis_removes_only_foundation_and_allows_rebuild"],
+      "diff.cross_removal_eighth": ["tools/ai/tests/test_wonder_cross_contracts_diff.py", "test_removal_never_restores_the_eighth_wonder"],
+      "diff.cross_removal_sabotage": ["tools/ai/tests/test_wonder_cross_contracts_diff.py", "test_sabotage_boxes_wonder_and_prevents_rebuild"],
+      "diff.cross_seventh_nested": ["tools/ai/tests/test_wonder_seventh_contract_diff.py", "test_W_SEVENTH_boxes_eighth_before_mausoleum_choice"],
+      "diff.cross_theology_grants": ["tools/ai/tests/test_wonder_cross_contracts_diff.py", "test_theology_grants_one_extra_turn_to_non_extra_wonder"],
+      "diff.cross_theology_no_stack": ["tools/ai/tests/test_wonder_cross_contracts_diff.py", "test_theology_does_not_stack_a_second_extra_turn"],
+      "diff.select_wonder": ["tools/ai/tests/test_rule_diff.py", "test_simple_wonder_selection_matches"],
+      "diff.w01": ["tools/ai/tests/test_rule_diff.py", "test_W01_pyramids_contract_matches"],
+      "diff.w02": ["tools/ai/tests/test_rule_diff.py", "test_W02_colossus_contract_matches"],
+      "diff.w02_directions": ["tools/ai/tests/test_wonder_contracts_diff_01_08.py", "test_W02_directions_match_from_legal_fixed_seeds"],
+      "diff.w02_interruptions": ["tools/ai/tests/test_wonder_contracts_diff_01_08.py", "test_W02_military_interruptions_match_from_legal_profile"],
+      "diff.w02_immediate_victory": ["tools/ai/tests/test_wonder_contracts_diff_01_08.py", "test_W02_immediate_victory_matches_from_legal_fixed_prefix"],
+      "diff.w02_strategy_exclusion": ["tools/ai/tests/test_wonder_contracts_diff_01_08.py", "test_W02_strategy_exclusion_matches_from_legal_fixed_prefix"],
+      "diff.w02_removal": ["tools/ai/tests/test_wonder_contracts_diff_01_08.py", "test_W02_removal_does_not_reverse_military_from_legal_fixed_prefix"],
+      "diff.w01_removal_rebuild_score": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W01_removal_rebuild_score_matches_from_legal_fixed_prefix"],
+      "diff.w03_raw_choice": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W03_raw_choice_matches_for_each_resource_and_one_unit_limit"],
+      "diff.w03_excluded_resources_self": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W03_excluded_resources_and_self_payment_match"],
+      "diff.w03_construction_lifecycle": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W03_construction_lifecycle_matches_legal_anubis_trace"],
+      "diff.w04_age_end": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W04_age_end_drops_extra_turn_on_legal_last_card"],
+      "diff.w04_theology": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W04_theology_does_not_stack_on_legal_science_prefix"],
+      "diff.w04_removal_coins": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W04_removal_preserves_coins_on_legal_anubis_trace"],
+      "diff.w05_empty_discard": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W05_empty_discard_skips_choice_from_legal_build_only_prefix"],
+      "diff.w05_invalid_candidate": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W05_invalid_candidate_rejects_atomically_from_legal_choice"],
+      "diff.w05_nested_effects": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W05_nested_effect_families_match_from_legal_discard_choices"],
+      "diff.w06_invalid_candidate": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W06_invalid_candidate_rejects_atomically_from_legal_choice"],
+      "diff.w06_nested_effect": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W06_law_nested_effect_matches_from_legal_choice"],
+      "diff.w06_small_invariant": ["tools/ai/tests/test_wonder_contracts_diff_w06_invariant.py", "test_W06_small_box_is_unreachable_from_the_locked_material_flow"],
+      "diff.w07_manufactured_choice": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W07_manufactured_choice_matches_and_covers_only_one_unit"],
+      "diff.w07_excluded_resources_self": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W07_excluded_raw_resources_and_self_payment_match"],
+      "diff.w07_removal": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W07_removal_and_rebuild_match_legal_anubis_trace"],
+      "diff.w07_theology": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W07_theology_does_not_stack_from_legal_box_choice"],
+      "diff.w07_age_end": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W07_age_end_drops_extra_turn_on_legal_last_card"],
+      "diff.w08_age_end_theology": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W08_age_end_and_theology_match_on_legal_fixed_prefixes"],
+      "diff.w08_removal_rebuild": ["tools/ai/tests/test_wonder_contracts_diff_01_08_batch2.py", "test_W08_removal_rebuild_reapplies_coins_and_points_on_legal_trace"],
+      "diff.w03": ["tools/ai/tests/test_rule_diff.py", "test_W03_great_lighthouse_contract_matches"],
+      "diff.w04": ["tools/ai/tests/test_rule_diff.py", "test_W04_temple_of_artemis_contract_matches"],
+      "diff.w05": ["tools/ai/tests/test_rule_diff.py", "test_W05_mausoleum_contract_matches"],
+      "diff.w06": ["tools/ai/tests/test_rule_diff.py", "test_W06_great_library_contract_matches"],
+      "diff.w07": ["tools/ai/tests/test_rule_diff.py", "test_W07_piraeus_contract_matches"],
+      "diff.w08": ["tools/ai/tests/test_rule_diff.py", "test_W08_hanging_gardens_contract_matches"],
+      "diff.w09": ["tools/ai/tests/test_rule_diff.py", "test_W09_statue_of_zeus_contract_matches"],
+      "diff.w09_w12_no_target": ["tools/ai/tests/test_wonder_contracts_diff_09_16.py", "test_w09_w12_no_target_paths_match_without_a_choice_state"],
+      "diff.w09_w12_targets": ["tools/ai/tests/test_wonder_contracts_diff_09_16.py", "test_seed_10005_w09_w12_targets_and_military_interruptions_match"],
+      "diff.w09_w12_invalid_targets": ["tools/ai/tests/test_wonder_contracts_diff_09_12_edges.py", "test_W09_W12_invalid_target_domains_reject_atomically_from_legal_choices"],
+      "diff.w09_w12_immediate_victory": ["tools/ai/tests/test_wonder_contracts_diff_09_12_edges.py", "test_W09_W12_immediate_military_victories_stop_before_target_choices"],
+      "diff.w10": ["tools/ai/tests/test_rule_diff.py", "test_W10_sphinx_contract_matches"],
+      "diff.w10_age_end": ["tools/ai/tests/test_wonder_contracts_diff_10_11.py", "test_W10_age_end_drops_extra_turn_on_legal_last_card"],
+      "diff.w10_removal_rebuild": ["tools/ai/tests/test_wonder_contracts_diff_09_16.py", "test_seed_10007_w10_removal_rebuild_and_w16_two_card_choice_match"],
+      "diff.w10_theology": ["tools/ai/tests/test_wonder_contracts_diff_10_11.py", "test_W10_theology_grants_only_one_usable_extra_turn"],
+      "diff.w11": ["tools/ai/tests/test_rule_diff.py", "test_W11_appian_way_contract_matches"],
+      "diff.w11_age_end": ["tools/ai/tests/test_wonder_contracts_diff_10_11.py", "test_W11_age_end_drops_extra_turn_on_legal_last_card"],
+      "diff.w11_astarte": ["tools/ai/tests/test_wonder_contracts_diff_10_11.py", "test_W11_astarte_keeps_protected_coins_while_treasury_is_lost"],
+      "diff.w11_theology": ["tools/ai/tests/test_wonder_contracts_diff_10_11.py", "test_W11_theology_grants_only_one_usable_extra_turn"],
+      "diff.w11_treasury_one": ["tools/ai/tests/test_wonder_contracts_diff_10_11.py", "test_W11_treasury_bounds_one_from_legal_fixed_prefix"],
+      "diff.w11_treasury_three_plus": ["tools/ai/tests/test_wonder_contracts_diff_10_11.py", "test_W11_treasury_bounds_three_plus_from_legal_fixed_prefix"],
+      "diff.w11_treasury_two": ["tools/ai/tests/test_wonder_contracts_diff_10_11.py", "test_W11_treasury_bounds_two_from_legal_fixed_prefix"],
+      "diff.w11_treasury_zero": ["tools/ai/tests/test_wonder_contracts_diff_10_11.py", "test_W11_treasury_bounds_zero_from_legal_fixed_prefix"],
+      "diff.w12": ["tools/ai/tests/test_rule_diff.py", "test_W12_circus_maximus_contract_matches"],
+      "diff.w13": ["tools/ai/tests/test_rule_diff.py", "test_W13_curia_julia_contract_matches"],
+      "diff.w13_acquisition_modes": ["tools/ai/tests/test_wonder_13_cross_contracts_diff.py", "test_W13_selection_acquisition_modes_match"],
+      "diff.w13_construction_options": ["tools/ai/tests/test_wonder_13_cross_contracts_diff.py", "test_W13_construction_options_match"],
+      "diff.w13_invalid_candidate": ["tools/ai/tests/test_wonder_contracts_diff_09_16.py", "test_w13_invalid_private_candidate_rejects_atomically"],
+      "diff.w13_prepared_then_unprepared": ["tools/ai/tests/test_wonder_13_cross_contracts_diff.py", "test_W13_prepared_then_unprepared_match"],
+      "diff.w13_transfer": ["tools/ai/tests/test_wonder_13_cross_contracts_diff.py", "test_W13_selection_acquisition_modes_match"],
+      "diff.w13_usefulness": ["tools/ai/tests/test_wonder_13_cross_contracts_diff.py", "test_W13_usefulness_adjudication_match"],
+      "diff.w13_w14_segments": ["tools/ai/tests/test_wonder_contracts_diff_09_16.py", "test_w13_w14_selection_and_construction_segments_match"],
+      "diff.w14": ["tools/ai/tests/test_rule_diff.py", "test_W14_knossos_contract_matches"],
+      "diff.w14_chamber_bounds": ["tools/ai/tests/test_wonder_contracts_diff_09_16.py", "test_w14_out_of_range_chambers_reject_from_a_reachable_selection"],
+      "diff.w14_control_decree_victory": ["tools/ai/tests/test_w14_legal_contract_diff.py", "test_w14_final_place_reveals_decree_and_wins_before_move"],
+      "diff.w14_empty_reserve": ["tools/ai/tests/test_w14_legal_contract_diff.py", "test_w14_empty_reserve_skips_place_on_a_legal_seeded_path"],
+      "diff.w14_optional_shared_skip": ["tools/ai/tests/test_w14_legal_contract_diff.py", "test_w14_place_and_move_share_the_legal_optional_skip_action"],
+      "diff.w15": ["tools/ai/tests/test_rule_diff.py", "test_W15_sanctuary_contract_matches"],
+      "diff.w15_space_costs": ["tools/ai/tests/test_wonder_contracts_diff_15.py", "test_space_costs_match_for_all_six_spaces_and_both_players"],
+      "diff.w15_discount_stack": ["tools/ai/tests/test_wonder_contracts_diff_15.py", "test_gate_sanctuary_and_offering_discounts_stack_in_engine_order"],
+      "diff.w15_zero_floor": ["tools/ai/tests/test_wonder_contracts_diff_15.py", "test_zero_cost_and_overdiscount_never_change_treasury"],
+      "diff.w15_removal": ["tools/ai/tests/test_wonder_contracts_diff_15.py", "test_removal_loses_the_discount_on_the_next_legal_activation"],
+      "diff.w16": ["tools/ai/tests/test_rule_diff.py", "test_W16_divine_theater_contract_matches"],
+      "diff.w16_candidate_counts_gate": ["tools/ai/tests/test_w16_evidence_diff.py", "test_w16_candidate_counts_order_and_gate_exclusion_match"],
+      "diff.w16_choice": ["tools/ai/tests/test_wonder_contracts_diff_09_16.py", "test_w16_three_card_free_choice_and_invalid_candidates_match"],
+      "diff.w16_empty_invariant": ["tools/ai/tests/test_w16_evidence_diff.py", "test_w16_all_empty_decks_are_unreachable_under_material_budget"],
+      "diff.w16_enki": ["tools/ai/tests/test_w16_evidence_diff.py", "test_w16_enki_selected_unselected_and_reward_return_match"],
+      "diff.w16_nested_divinities": ["tools/ai/tests/test_w16_evidence_diff.py", "test_w16_all_mythology_divinity_nested_chains_match"]
+    }
+  },
   "contracts": [
     {
       "id": "W01",
@@ -11,9 +301,13 @@
       "military": 0,
       "extra_turn": false,
       "special": "none",
-      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
-      "cpp_tests": ["PyramidsPaymentFoundationAndVictoryPointsAreExact"],
-      "diff_test": "test_W01_pyramids_contract_matches"
+      "branches": [
+        {"id": "payment_trade", "requirement": "精确支付和贸易费用", "rule_sources": ["payment.calculate", "payment.resource_cost"], "php_tests": ["php.w01_payment_trade"], "cpp_tests": ["cpp.w01"], "diff_tests": ["diff.w01"]},
+        {"id": "sacrifice_location", "requirement": "牺牲牌进入 wonder1", "rule_sources": ["wonder.construct"], "php_tests": ["php.w01_sacrifice_location"], "cpp_tests": ["cpp.w01"], "diff_tests": ["diff.w01"]},
+        {"id": "score", "requirement": "Wonder 得分精确增加 9", "rule_sources": ["item.construct_effects"], "php_tests": ["php.w01_score"], "cpp_tests": ["cpp.w01"], "diff_tests": ["diff.w01"]},
+        {"id": "no_extra_state", "requirement": "结算后不进入额外状态", "rule_sources": ["player_turn.construct_wonder"], "php_tests": ["php.w01_no_extra_state"], "cpp_tests": ["cpp.w01"], "diff_tests": ["diff.w01"]},
+        {"id": "removal_rebuild_score", "requirement": "拆除扣回 9 分且重建再增加 9 分", "rule_sources": ["item.deconstruct_effects", "wonder.construct_effects"], "php_tests": ["php.w01_removal_rebuild_score"], "cpp_tests": ["cpp.w01_removal"], "diff_tests": ["diff.w01_removal_rebuild_score"]}
+      ]
     },
     {
       "id": "W02",
@@ -25,9 +319,13 @@
       "military": 2,
       "extra_turn": false,
       "special": "conflict_movement",
-      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
-      "cpp_tests": ["ColossusMovesBothDirectionsAndCanWinImmediately"],
-      "diff_test": "test_W02_colossus_contract_matches"
+      "branches": [
+        {"id": "directions", "requirement": "两位玩家的军事移动方向正确", "rule_sources": ["military.move"], "php_tests": ["php.w02_directions"], "cpp_tests": ["cpp.w02"], "diff_tests": ["diff.w02_directions"]},
+        {"id": "military_interruptions", "requirement": "逐格处理 Military Token、Minerva 和 Agora Senate 状态", "rule_sources": ["military.advance"], "php_tests": ["php.w02_military_interruptions"], "cpp_tests": ["cpp.w02_interruptions"], "diff_tests": ["diff.w02_interruptions"]},
+        {"id": "immediate_victory", "requirement": "到达首都立即军事胜利", "rule_sources": ["military.move", "next_turn.victory"], "php_tests": ["php.w02_immediate_victory"], "cpp_tests": ["cpp.w02"], "diff_tests": ["diff.w02_immediate_victory"]},
+        {"id": "strategy_exclusion", "requirement": "Strategy 不增加奇迹盾", "rule_sources": ["wonder.construct_effects"], "php_tests": ["php.w02_strategy_exclusion"], "cpp_tests": ["cpp.strategy"], "diff_tests": ["diff.w02_strategy_exclusion"]},
+        {"id": "removal_no_reverse", "requirement": "拆除后不倒转既往军事移动", "rule_sources": ["item.deconstruct_effects"], "php_tests": ["php.w02_removal_no_reverse"], "cpp_tests": ["cpp.w02_removal"], "diff_tests": ["diff.w02_removal"]}
+      ]
     },
     {
       "id": "W03",
@@ -39,9 +337,11 @@
       "military": 0,
       "extra_turn": false,
       "special": "raw_resource_choice",
-      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
-      "cpp_tests": ["GreatLighthouseProvidesOneRawResourceOnlyAfterConstruction"],
-      "diff_test": "test_W03_great_lighthouse_contract_matches"
+      "branches": [
+        {"id": "raw_choice", "requirement": "木材、石材、黏土分别参与后续最低费用且每次最多一个", "rule_sources": ["player.resource_count", "payment.calculate"], "php_tests": ["php.w03_raw_choice"], "cpp_tests": ["cpp.w03"], "diff_tests": ["diff.w03_raw_choice"]},
+        {"id": "excluded_resources_self", "requirement": "不能提供纸草或玻璃且不能支付自身", "rule_sources": ["player.resource_count", "payment.calculate"], "php_tests": ["php.w03_excluded_resources_self"], "cpp_tests": ["cpp.w03"], "diff_tests": ["diff.w03_excluded_resources_self"]},
+        {"id": "construction_lifecycle", "requirement": "未建或拆除后失效且重建恢复", "rule_sources": ["wonder.is_constructed", "player.resource_count"], "php_tests": ["php.w03_construction_lifecycle"], "cpp_tests": ["cpp.w03_lifecycle"], "diff_tests": ["diff.w03_construction_lifecycle"]}
+      ]
     },
     {
       "id": "W04",
@@ -53,9 +353,13 @@
       "military": 0,
       "extra_turn": true,
       "special": "coin_reward",
-      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
-      "cpp_tests": ["TempleOfArtemisPaysThenGrantsCoinsAndOneExtraTurn"],
-      "diff_test": "test_W04_temple_of_artemis_contract_matches"
+      "branches": [
+        {"id": "payment_before_coins", "requirement": "先支付再获得 12 金币", "rule_sources": ["wonder.construct", "wonder.construct_effects"], "php_tests": ["php.w04_payment_before_coins"], "cpp_tests": ["cpp.w04"], "diff_tests": ["diff.w04"]},
+        {"id": "extra_turn", "requirement": "仍有牌时当前玩家继续", "rule_sources": ["wonder.construct_effects", "next_turn.enter"], "php_tests": ["php.extra_turn"], "cpp_tests": ["cpp.w04"], "diff_tests": ["diff.w04"]},
+        {"id": "age_end", "requirement": "时代结束时额外回合丢失", "rule_sources": ["next_turn.enter"], "php_tests": ["php.w04_age_end"], "cpp_tests": ["cpp.w04"], "diff_tests": ["diff.w04_age_end"]},
+        {"id": "theology", "requirement": "Theology 不叠加第二个额外回合", "rule_sources": ["wonder.construct_effects", "next_turn.enter"], "php_tests": ["php.w04_theology"], "cpp_tests": ["cpp.theology"], "diff_tests": ["diff.w04_theology"]},
+        {"id": "removal_coins", "requirement": "拆除不追回已经获得的金币", "rule_sources": ["item.deconstruct_effects"], "php_tests": ["php.w04_removal_coins"], "cpp_tests": ["cpp.w04_removal"], "diff_tests": ["diff.w04_removal_coins"]}
+      ]
     },
     {
       "id": "W05",
@@ -67,13 +371,12 @@
       "military": 0,
       "extra_turn": false,
       "special": "construct_discarded_building",
-      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
-      "cpp_tests": [
-        "MausoleumSkipsEmptyDiscardAndBuildsOnePublicCandidateForFree",
-        "MausoleumFreeBuildingPreservesScientificAndMilitaryChains",
-        "MausoleumCoinBoundClosesAfterBuildingADiscardedYellowCard"
-      ],
-      "diff_test": "test_W05_mausoleum_contract_matches"
+      "branches": [
+        {"id": "empty_discard", "requirement": "弃牌堆为空时跳过嵌套选牌但仍结算牺牲、2 VP 和通用效果", "rule_sources": ["player_turn.construct_wonder", "state.choose_discarded_building"], "php_tests": ["php.w05_empty_discard"], "cpp_tests": ["cpp.mausoleum"], "diff_tests": ["diff.w05_empty_discard"]},
+        {"id": "legal_candidates", "requirement": "弃牌堆有一张或多张时合法集精确", "rule_sources": ["state.choose_discarded_building"], "php_tests": ["php.w05_legal_candidates"], "cpp_tests": ["cpp.mausoleum"], "diff_tests": ["diff.w05"]},
+        {"id": "invalid_candidate", "requirement": "非弃牌 ID 原子拒绝", "rule_sources": ["state.choose_discarded_building"], "php_tests": ["php.w05_invalid_candidate"], "cpp_tests": ["cpp.mausoleum"], "diff_tests": ["diff.w05_invalid_candidate"]},
+        {"id": "nested_effects", "requirement": "资源、军事即时胜利、科学对子、Politician 与 Conspirator 嵌套效果均以零费用完整结算", "rule_sources": ["building.construct_effects", "player_turn.transition_building"], "php_tests": ["php.w05_nested_effects"], "cpp_tests": ["cpp.w05_nested"], "diff_tests": ["diff.w05_nested_effects"]}
+      ]
     },
     {
       "id": "W06",
@@ -85,14 +388,13 @@
       "military": 0,
       "extra_turn": false,
       "special": "progress_token_from_box",
-      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
-      "cpp_tests": [
-        "GreatLibraryUsesTwoChanceScopesAndAPrivateExactChoice",
-        "GreatLibraryHandlesSmallAndEmptyBoxesWithoutADeadEnd",
-        "GreatLibraryProgressScienceCanWinImmediately",
-        "GreatLibraryPrivateCandidatesRemainInPerfectRecall"
-      ],
-      "diff_test": "test_W06_great_library_contract_matches"
+      "branches": [
+        {"id": "chance_tape", "requirement": "box 与 selection 两次洗牌都进入 chance tape", "rule_sources": ["player_turn.construct_wonder"], "php_tests": ["php.great_library_chance"], "cpp_tests": ["cpp.w06"], "diff_tests": ["diff.w06"]},
+        {"id": "private_candidates", "requirement": "候选仅对当前玩家可见", "rule_sources": ["state.choose_progress_box"], "php_tests": ["php.great_library_choice"], "cpp_tests": ["cpp.w06"], "diff_tests": ["diff.w06"]},
+        {"id": "invalid_candidate", "requirement": "非候选 Progress Token ID 原子拒绝", "rule_sources": ["state.choose_progress_box"], "php_tests": ["php.great_library_choice"], "cpp_tests": ["cpp.w06"], "diff_tests": ["diff.w06_invalid_candidate"]},
+        {"id": "nested_effect", "requirement": "所选 Progress Token 的嵌套效果完整结算", "rule_sources": ["state.choose_progress_box"], "php_tests": ["php.w06_nested_effect"], "cpp_tests": ["cpp.w06_nested"], "diff_tests": ["diff.w06_nested_effect"]},
+        {"id": "small_box", "requirement": "合法物料流下 box 初始为 10 且最坏至少为 5，故少于 3 不可达；防御裁决为 1–2 枚全部列为候选、0 枚自动跳过且不死锁", "rule_sources": ["player_turn.construct_wonder", "state.choose_progress_box"], "php_tests": ["php.w06_small_box"], "cpp_tests": ["cpp.w06_small"], "diff_tests": ["diff.w06_small_invariant"]}
+      ]
     },
     {
       "id": "W07",
@@ -104,9 +406,13 @@
       "military": 0,
       "extra_turn": true,
       "special": "manufactured_resource_choice",
-      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
-      "cpp_tests": ["PiraeusProvidesManufacturedGoodsAndOneExtraTurn"],
-      "diff_test": "test_W07_piraeus_contract_matches"
+      "branches": [
+        {"id": "manufactured_choice", "requirement": "纸草与玻璃分别参与后续支付且每次最多一个", "rule_sources": ["player.resource_count", "payment.calculate"], "php_tests": ["php.w07_manufactured_choice"], "cpp_tests": ["cpp.w07"], "diff_tests": ["diff.w07_manufactured_choice"]},
+        {"id": "excluded_resources_self", "requirement": "不能提供原料且不能支付自身", "rule_sources": ["player.resource_count", "payment.calculate"], "php_tests": ["php.w07_excluded_resources_self"], "cpp_tests": ["cpp.w07"], "diff_tests": ["diff.w07_excluded_resources_self"]},
+        {"id": "removal", "requirement": "拆除后制造品能力失效", "rule_sources": ["wonder.is_constructed", "player.resource_count"], "php_tests": ["php.w07_removal"], "cpp_tests": ["cpp.w07_removal"], "diff_tests": ["diff.w07_removal"]},
+        {"id": "theology", "requirement": "Theology 不叠加第二个额外回合", "rule_sources": ["wonder.construct_effects", "next_turn.enter"], "php_tests": ["php.w07_theology"], "cpp_tests": ["cpp.theology"], "diff_tests": ["diff.w07_theology"]},
+        {"id": "age_end", "requirement": "时代结束时额外回合丢失", "rule_sources": ["next_turn.enter"], "php_tests": ["php.w07_age_end"], "cpp_tests": ["cpp.w07"], "diff_tests": ["diff.w07_age_end"]}
+      ]
     },
     {
       "id": "W08",
@@ -118,9 +424,11 @@
       "military": 0,
       "extra_turn": true,
       "special": "coin_reward",
-      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
-      "cpp_tests": ["HangingGardensGrantsCoinsPointsAndOneExtraTurn"],
-      "diff_test": "test_W08_hanging_gardens_contract_matches"
+      "branches": [
+        {"id": "rewards_extra_turn", "requirement": "金币、VP 与当前玩家分别正确结算", "rule_sources": ["wonder.construct_effects", "next_turn.enter"], "php_tests": ["php.w08_rewards_extra_turn"], "cpp_tests": ["cpp.w08"], "diff_tests": ["diff.w08"]},
+        {"id": "age_end_theology", "requirement": "时代结束丢失额外回合且 Theology 不叠加", "rule_sources": ["wonder.construct_effects", "next_turn.enter"], "php_tests": ["php.w08_age_end_theology"], "cpp_tests": ["cpp.w08", "cpp.theology"], "diff_tests": ["diff.w08_age_end_theology"]},
+        {"id": "removal_rebuild", "requirement": "拆除不追回金币且重建重新结算", "rule_sources": ["item.deconstruct_effects", "wonder.construct_effects"], "php_tests": ["php.w08_removal_rebuild"], "cpp_tests": ["cpp.w08_removal"], "diff_tests": ["diff.w08_removal_rebuild"]}
+      ]
     },
     {
       "id": "W09",
@@ -132,13 +440,13 @@
       "military": 1,
       "extra_turn": false,
       "special": "discard_opponent_brown_building",
-      "cpp_file": "cpp/tests/duel_wonders_09_12_test.cc",
-      "cpp_tests": [
-        "OpponentBuildingTargetsAreExactPublicAndAtomic",
-        "OpponentBuildingEffectsAutoSkipWithoutATarget",
-        "OpponentBuildingEffectsShortCircuitOnMilitaryVictory"
-      ],
-      "diff_test": "test_W09_statue_of_zeus_contract_matches"
+      "branches": [
+        {"id": "legal_target", "requirement": "仅对手棕色 Building 合法", "rule_sources": ["state.choose_opponent_building"], "php_tests": ["php.w09_contract"], "cpp_tests": ["cpp.opponent_targets"], "diff_tests": ["diff.w09", "diff.w09_w12_targets"]},
+        {"id": "invalid_targets", "requirement": "错误颜色、非对手与不存在 ID 原子拒绝", "rule_sources": ["state.choose_opponent_building"], "php_tests": ["php.w09_contract"], "cpp_tests": ["cpp.opponent_targets"], "diff_tests": ["diff.w09_w12_invalid_targets"]},
+        {"id": "no_target", "requirement": "无棕色牌时按裁决跳过目标步骤", "rule_sources": ["player_turn.construct_wonder"], "php_tests": ["php.w09_contract"], "cpp_tests": ["cpp.opponent_auto_skip"], "diff_tests": ["diff.w09_w12_no_target"]},
+        {"id": "effect_order", "requirement": "先弃牌再进入军事移动及其 Military Token 或 Senate 插入状态", "rule_sources": ["state.choose_opponent_building", "military.advance"], "php_tests": ["php.w09_contract"], "cpp_tests": ["cpp.opponent_order"], "diff_tests": ["diff.w09_w12_targets"]},
+        {"id": "immediate_victory", "requirement": "军事即时胜利时不进入选牌状态", "rule_sources": ["player_turn.construct_wonder", "next_turn.victory"], "php_tests": ["php.w09_contract"], "cpp_tests": ["cpp.opponent_victory"], "diff_tests": ["diff.w09_w12_immediate_victory"]}
+      ]
     },
     {
       "id": "W10",
@@ -150,9 +458,12 @@
       "military": 0,
       "extra_turn": true,
       "special": "none",
-      "cpp_file": "cpp/tests/duel_wonders_09_12_test.cc",
-      "cpp_tests": ["SphinxGrantsSixPointsAndExactlyOneUsableExtraTurn"],
-      "diff_test": "test_W10_sphinx_contract_matches"
+      "branches": [
+        {"id": "score_extra_turn", "requirement": "6 VP 与当前玩家分别正确结算", "rule_sources": ["item.construct_effects", "next_turn.enter"], "php_tests": ["php.w10_contract"], "cpp_tests": ["cpp.w10"], "diff_tests": ["diff.w10"]},
+        {"id": "theology", "requirement": "Theology 不叠加第二个额外回合", "rule_sources": ["wonder.construct_effects", "next_turn.enter"], "php_tests": ["php.w10_contract"], "cpp_tests": ["cpp.theology"], "diff_tests": ["diff.w10_theology"]},
+        {"id": "age_end", "requirement": "时代结束时额外回合丢失", "rule_sources": ["next_turn.enter"], "php_tests": ["php.w10_contract"], "cpp_tests": ["cpp.w10"], "diff_tests": ["diff.w10_age_end"]},
+        {"id": "removal_rebuild", "requirement": "拆除扣回分数且重建恢复分数", "rule_sources": ["item.deconstruct_effects", "wonder.construct_effects"], "php_tests": ["php.w10_contract"], "cpp_tests": ["cpp.w10_removal_rebuild"], "diff_tests": ["diff.w10_removal_rebuild"]}
+      ]
     },
     {
       "id": "W11",
@@ -164,9 +475,12 @@
       "military": 0,
       "extra_turn": true,
       "special": "opponent_coin_loss",
-      "cpp_file": "cpp/tests/duel_wonders_09_12_test.cc",
-      "cpp_tests": ["AppianWayChangesOnlyTreasuriesAndKeepsTheExtraTurn"],
-      "diff_test": "test_W11_appian_way_contract_matches"
+      "branches": [
+        {"id": "treasury_bounds", "requirement": "对手 Treasury 为 0、1、2、3 及以上时至多损失 3", "rule_sources": ["wonder.construct_effects", "player.coins"], "php_tests": ["php.w11_contract"], "cpp_tests": ["cpp.w11"], "diff_tests": ["diff.w11_treasury_zero", "diff.w11_treasury_one", "diff.w11_treasury_two", "diff.w11_treasury_three_plus"]},
+        {"id": "astarte", "requirement": "Astarte 保护币不损失", "rule_sources": ["player.coins", "wonder.construct_effects"], "php_tests": ["php.w11_contract"], "cpp_tests": ["cpp.w11"], "diff_tests": ["diff.w11_astarte"]},
+        {"id": "bank_and_reward", "requirement": "损失回银行且建造者只固定获得 3 金币", "rule_sources": ["wonder.construct_effects"], "php_tests": ["php.w11_contract"], "cpp_tests": ["cpp.w11"], "diff_tests": ["diff.w11"]},
+        {"id": "theology_age_end", "requirement": "Theology 不叠加且时代结束丢失额外回合", "rule_sources": ["wonder.construct_effects", "next_turn.enter"], "php_tests": ["php.w11_contract"], "cpp_tests": ["cpp.w11_theology_age_end"], "diff_tests": ["diff.w11_theology", "diff.w11_age_end"]}
+      ]
     },
     {
       "id": "W12",
@@ -178,13 +492,13 @@
       "military": 1,
       "extra_turn": false,
       "special": "discard_opponent_grey_building",
-      "cpp_file": "cpp/tests/duel_wonders_09_12_test.cc",
-      "cpp_tests": [
-        "OpponentBuildingTargetsAreExactPublicAndAtomic",
-        "OpponentBuildingEffectsAutoSkipWithoutATarget",
-        "OpponentBuildingEffectsShortCircuitOnMilitaryVictory"
-      ],
-      "diff_test": "test_W12_circus_maximus_contract_matches"
+      "branches": [
+        {"id": "legal_target", "requirement": "仅对手灰色 Building 合法", "rule_sources": ["state.choose_opponent_building"], "php_tests": ["php.circus_invalid", "php.w12_contract"], "cpp_tests": ["cpp.opponent_targets"], "diff_tests": ["diff.w12", "diff.w09_w12_targets"]},
+        {"id": "invalid_targets", "requirement": "错误颜色、非对手与不存在 ID 原子拒绝", "rule_sources": ["state.choose_opponent_building"], "php_tests": ["php.circus_invalid", "php.w12_contract"], "cpp_tests": ["cpp.opponent_targets"], "diff_tests": ["diff.w09_w12_invalid_targets"]},
+        {"id": "no_target", "requirement": "无灰色牌时按裁决跳过目标步骤", "rule_sources": ["player_turn.construct_wonder"], "php_tests": ["php.w12_contract"], "cpp_tests": ["cpp.opponent_auto_skip"], "diff_tests": ["diff.w09_w12_no_target"]},
+        {"id": "effect_order", "requirement": "先弃牌再进入军事移动及其 Military Token 或 Senate 插入状态", "rule_sources": ["state.choose_opponent_building", "military.advance"], "php_tests": ["php.w12_contract"], "cpp_tests": ["cpp.opponent_order"], "diff_tests": ["diff.w09_w12_targets"]},
+        {"id": "immediate_victory", "requirement": "军事即时胜利时不进入选牌状态", "rule_sources": ["player_turn.construct_wonder", "next_turn.victory"], "php_tests": ["php.w12_contract"], "cpp_tests": ["cpp.opponent_victory"], "diff_tests": ["diff.w09_w12_immediate_victory"]}
+      ]
     },
     {
       "id": "W13",
@@ -196,13 +510,16 @@
       "military": 0,
       "extra_turn": true,
       "special": "trigger_unprepared_conspiracy",
-      "cpp_file": "cpp/tests/duel_wonders_13_16_test.cc",
-      "cpp_tests": [
-        "CuriaSelectionIsPrivateOrderedAndResumesDraft",
-        "CuriaAutomaticSelectionWaitsForItsPrivateChain",
-        "CuriaConstructionOffersOnlyOwnedUnpreparedConspiracies"
-      ],
-      "diff_test": "test_W13_curia_julia_contract_matches"
+      "branches": [
+        {"id": "selection_construction_segments", "requirement": "选择与建造是两个独立 contract 段", "rule_sources": ["state.select_wonder_effect", "player_turn.construct_wonder"], "php_tests": ["php.w13_contract"], "cpp_tests": ["cpp.curia_selection", "cpp.curia_construction"], "diff_tests": ["diff.w13", "diff.w13_w14_segments"]},
+        {"id": "selection_acquisition_modes", "requirement": "手动选择与自动获得均触发选择效果而 Ra 或 Extortion 转移不触发", "rule_sources": ["state.select_wonder_effect", "state.take_wonder"], "php_tests": ["php.w13_acquisition_modes"], "cpp_tests": ["cpp.curia_auto", "cpp.ra", "cpp.extortion"], "diff_tests": ["diff.w13_acquisition_modes"]},
+        {"id": "invalid_selection_candidate", "requirement": "选择阶段非候选 Conspiracy 原子拒绝", "rule_sources": ["state.conspire"], "php_tests": ["php.curia_invalid", "php.w13_contract"], "cpp_tests": ["cpp.curia_selection"], "diff_tests": ["diff.w13_invalid_candidate"]},
+        {"id": "selection_visibility", "requirement": "top 动作公开而候选与剩余 card ID 只对选择者可见", "rule_sources": ["state.conspire", "state.conspire_remnant"], "php_tests": ["php.w13_contract"], "cpp_tests": ["cpp.curia_selection"], "diff_tests": ["diff.w13", "diff.w13_w14_segments"]},
+        {"id": "resume_draft", "requirement": "选择链完成后恢复蛇形 draft", "rule_sources": ["state.wonder_selected"], "php_tests": ["php.curia_auto", "php.w13_contract"], "cpp_tests": ["cpp.curia_selection", "cpp.curia_auto"], "diff_tests": ["diff.w13", "diff.w13_w14_segments"]},
+        {"id": "construction_options", "requirement": "建造时覆盖触发、主动跳过、无目标、prepared 或 triggered 排除及完整状态链", "rule_sources": ["state.trigger_unprepared_skip", "conspiracy.trigger"], "php_tests": ["php.w13_construction_options"], "cpp_tests": ["cpp.curia_construction"], "diff_tests": ["diff.w13_construction_options"]},
+        {"id": "prepared_then_unprepared", "requirement": "同回合可先触发 prepared Conspiracy 再由 Curia 触发 unprepared Conspiracy", "rule_sources": ["conspiracy.trigger", "state.trigger_unprepared_skip"], "php_tests": ["php.w13_prepared_then_unprepared"], "cpp_tests": ["cpp.curia_construction"], "diff_tests": ["diff.w13_prepared_then_unprepared"]},
+        {"id": "usefulness_adjudication", "requirement": "isUsefulToTrigger 自动跳过按具体 Conspiracy 效果裁决", "rule_sources": ["conspiracy.is_useful", "state.trigger_unprepared_skip"], "php_tests": ["php.w13_usefulness"], "cpp_tests": ["cpp.w13_usefulness"], "diff_tests": ["diff.w13_usefulness"]}
+      ]
     },
     {
       "id": "W14",
@@ -214,14 +531,16 @@
       "military": 0,
       "extra_turn": false,
       "special": "place_and_move_influence",
-      "cpp_file": "cpp/tests/duel_wonders_13_16_test.cc",
-      "cpp_tests": [
-        "KnossosSelectionSupportsPlaceSkipAndAutomaticAcquisition",
-        "KnossosConstructionPlacesThenMovesAdjacentInfluence",
-        "KnossosControlRevealsTheDecreePublicly",
-        "KnossosPoliticalVictoryStopsBeforeMove"
-      ],
-      "diff_test": "test_W14_knossos_contract_matches"
+      "branches": [
+        {"id": "optional_place_move", "requirement": "Place 与 Move 都可主动放弃", "rule_sources": ["state.senate_skip"], "php_tests": ["php.knossos_bounds", "php.w14_contract"], "cpp_tests": ["cpp.knossos_selection", "cpp.knossos_construction"], "diff_tests": ["diff.w14_optional_shared_skip"]},
+        {"id": "selection_construction_segments", "requirement": "选择与建造阶段分别执行各自影响力效果", "rule_sources": ["state.select_wonder_effect", "player_turn.construct_wonder"], "php_tests": ["php.w14_contract"], "cpp_tests": ["cpp.knossos_selection", "cpp.knossos_construction"], "diff_tests": ["diff.w14", "diff.w13_w14_segments"]},
+        {"id": "chamber_bounds", "requirement": "chamber 仅允许 1 至 6", "rule_sources": ["state.senate_place"], "php_tests": ["php.knossos_bounds", "php.w14_contract"], "cpp_tests": ["cpp.knossos_selection"], "diff_tests": ["diff.w14_chamber_bounds"]},
+        {"id": "empty_reserve", "requirement": "无剩余 cube 时自动跳过 Place", "rule_sources": ["state.senate_place"], "php_tests": ["php.w14_contract"], "cpp_tests": ["cpp.knossos_selection"], "diff_tests": ["diff.w14_empty_reserve"]},
+        {"id": "place_then_move", "requirement": "Place 成功或跳过后除政治胜利外仍进入 Move", "rule_sources": ["state.senate_place", "state.senate_move"], "php_tests": ["php.w14_contract"], "cpp_tests": ["cpp.knossos_construction"], "diff_tests": ["diff.w14", "diff.w13_w14_segments"]},
+        {"id": "strict_order", "requirement": "严格 Place 后 Move 且两步分别可跳过", "rule_sources": ["state.senate_place", "state.senate_move", "state.senate_skip"], "php_tests": ["php.w14_contract"], "cpp_tests": ["cpp.knossos_construction"], "diff_tests": ["diff.w14", "diff.w13_w14_segments"]},
+        {"id": "control_decree_victory", "requirement": "逐步断言控制权、Decree 与政治即时胜利", "rule_sources": ["state.senate_place", "next_turn.victory"], "php_tests": ["php.w14_control_decree_victory"], "cpp_tests": ["cpp.knossos_control", "cpp.knossos_victory"], "diff_tests": ["diff.w14_control_decree_victory"]},
+        {"id": "shared_skip_action", "requirement": "共用 actionSkipMoveInfluence 保持状态栈与计数语义", "rule_sources": ["state.senate_skip"], "php_tests": ["php.knossos_bounds", "php.w14_contract"], "cpp_tests": ["cpp.knossos_selection", "cpp.knossos_construction"], "diff_tests": ["diff.w14_optional_shared_skip"]}
+      ]
     },
     {
       "id": "W15",
@@ -233,9 +552,13 @@
       "military": 0,
       "extra_turn": true,
       "special": "pantheon_discount",
-      "cpp_file": "cpp/tests/duel_wonders_13_16_test.cc",
-      "cpp_tests": ["SanctuaryCostAppliesGateThenDiscountsThenFloor"],
-      "diff_test": "test_W15_sanctuary_contract_matches"
+      "branches": [
+        {"id": "space_costs", "requirement": "六个空间及先后手激活费用正确", "rule_sources": ["payment.calculate"], "php_tests": ["php.w15_space_costs"], "cpp_tests": ["cpp.sanctuary"], "diff_tests": ["diff.w15_space_costs"]},
+        {"id": "discount_stack", "requirement": "普通 Divinity、Gate 先翻倍后减 2 且 Offering Token 可叠加", "rule_sources": ["payment.calculate"], "php_tests": ["php.w15_space_costs", "php.w15_discount_stack"], "cpp_tests": ["cpp.sanctuary"], "diff_tests": ["diff.w15_discount_stack", "diff.w15_zero_floor"]},
+        {"id": "zero_floor", "requirement": "最终费用在 0 截断且不返还金币或产生负支付", "rule_sources": ["payment.calculate"], "php_tests": ["php.w15_zero_floor"], "cpp_tests": ["cpp.sanctuary"], "diff_tests": ["diff.w15_zero_floor"]},
+        {"id": "ownership_lifecycle", "requirement": "折扣只影响所有者且仅在已建状态生效", "rule_sources": ["payment.calculate", "wonder.is_constructed"], "php_tests": ["php.w15_ownership_lifecycle"], "cpp_tests": ["cpp.sanctuary"], "diff_tests": ["diff.w15_space_costs", "diff.w15_removal"]},
+        {"id": "removal", "requirement": "拆除后折扣消失", "rule_sources": ["payment.calculate", "wonder.is_constructed"], "php_tests": ["php.w15_removal"], "cpp_tests": ["cpp.sanctuary"], "diff_tests": ["diff.w15_removal"]}
+      ]
     },
     {
       "id": "W16",
@@ -247,86 +570,94 @@
       "military": 0,
       "extra_turn": false,
       "special": "activate_divinity",
-      "cpp_file": "cpp/tests/duel_wonders_13_16_test.cc",
-      "cpp_tests": [
-        "DivineTheaterUsesOnlyNonemptyDecksAndPublicOrder",
-        "DivineTheaterSkipsEmptyDecksAndHidesThemUntilReveal",
-        "DivineTheaterEnkiCandidatesAndRewardArePublic",
-        "DivineTheaterReturnsEnkiRewardsBeforeImmediateVictory",
-        "DivineTheaterPreservesRewardsFromPreviouslyRevealedEnki"
-      ],
-      "diff_test": "test_W16_divine_theater_contract_matches"
+      "branches": [
+        {"id": "public_candidates", "requirement": "选定 deck 后全部候选 Divinity 与 Enki token 对双方公开", "rule_sources": ["state.choose_divinity_deck", "state.choose_enki"], "php_tests": ["php.divine_theater"], "cpp_tests": ["cpp.divine_theater", "cpp.divine_enki"], "diff_tests": ["diff.w16"]},
+        {"id": "candidate_counts_order", "requirement": "覆盖一、二、三张候选及余牌顺序", "rule_sources": ["state.choose_divinity"], "php_tests": ["php.divine_theater"], "cpp_tests": ["cpp.divine_theater"], "diff_tests": ["diff.w16_candidate_counts_gate"]},
+        {"id": "invalid_candidates", "requirement": "非候选 Divinity、重排 ID 与 Enki token 原子拒绝", "rule_sources": ["state.choose_divinity", "state.choose_enki"], "php_tests": ["php.divine_theater"], "cpp_tests": ["cpp.divine_theater", "cpp.divine_enki"], "diff_tests": ["diff.w16_choice"]},
+        {"id": "free_no_offering", "requirement": "Divinity 免费激活且不消耗 Offering Token", "rule_sources": ["divinity.activate", "state.choose_divinity"], "php_tests": ["php.w16_contract"], "cpp_tests": ["cpp.divine_theater"], "diff_tests": ["diff.w16", "diff.w16_choice"]},
+        {"id": "nested_divinities", "requirement": "十五张 Mythology Divinity 的嵌套效果与即时胜利完整结算", "rule_sources": ["divinity.activate", "state.choose_divinity"], "php_tests": ["php.w16_nested_divinities", "php.w16_nested_scientific_victory"], "cpp_tests": ["cpp.w16_nested"], "diff_tests": ["diff.w16_nested_divinities"]},
+        {"id": "gate_excluded", "requirement": "Gate 不属于可选 deck 或候选 Divinity", "rule_sources": ["state.choose_divinity_deck"], "php_tests": ["php.w16_contract"], "cpp_tests": ["cpp.divine_theater"], "diff_tests": ["diff.w16_candidate_counts_gate"]},
+        {"id": "enki", "requirement": "覆盖 Enki 被选中与未选中的候选和奖励返回", "rule_sources": ["state.choose_divinity", "state.choose_enki"], "php_tests": ["php.divine_theater"], "cpp_tests": ["cpp.divine_enki", "cpp.divine_enki_terminal"], "diff_tests": ["diff.w16_enki"]},
+        {"id": "php_visibility", "requirement": "PHP 对双方公开候选 card、token ID 与余牌顺序", "rule_sources": ["state.choose_divinity", "state.choose_enki"], "php_tests": ["php.divine_theater"], "cpp_tests": ["cpp.divine_theater", "cpp.divine_enki"], "diff_tests": ["diff.w16"]},
+        {"id": "empty_deck", "requirement": "官方物料预算保证至少九张 Mythology Divinity 留在五堆；防御性空堆状态自动跳过且不死锁", "rule_sources": ["state.choose_divinity_deck"], "php_tests": ["php.w16_empty_deck"], "cpp_tests": ["cpp.divine_empty"], "diff_tests": ["diff.w16_empty_invariant"]}
+      ]
     }
   ],
   "cross_contracts": [
     {
       "id": "W-SEVENTH",
-      "evidence": [
-        ["cpp/tests/duel_base_game_test.cc", "ThreeMainActionsHaveCanonicalStateChanges"]
+      "branches": [
+        {"id": "box_eighth_before_nested", "requirement": "第七座建成后在专用选择状态前将唯一第八座移入 box 且此后不再合法", "rule_sources": ["wonder.construct", "player_turn.construct_wonder"], "php_tests": ["php.cross_seventh_nested"], "cpp_tests": ["cpp.seventh"], "diff_tests": ["diff.cross_seventh_nested"]}
       ]
     },
     {
       "id": "W-THEOLOGY",
-      "evidence": [
-        ["cpp/tests/duel_buildings_progress_test.cc", "TheologyAndUrbanismAffectOnlyFutureMatchingConstruction"]
+      "branches": [
+        {"id": "grants_non_extra", "requirement": "不自带额外回合的奇迹获得恰好一次额外回合", "rule_sources": ["wonder.construct_effects", "next_turn.enter"], "php_tests": ["php.cross_theology_grants"], "cpp_tests": ["cpp.theology"], "diff_tests": ["diff.cross_theology_grants"]},
+        {"id": "no_double_extra", "requirement": "自带额外回合的奇迹不能叠成两次", "rule_sources": ["wonder.construct_effects", "next_turn.enter"], "php_tests": ["php.cross_theology_no_stack"], "cpp_tests": ["cpp.theology"], "diff_tests": ["diff.cross_theology_no_stack"]}
       ]
     },
     {
       "id": "W-AGE-END",
-      "evidence": [
-        ["cpp/tests/duel_buildings_progress_test.cc", "TheologyAndUrbanismAffectOnlyFutureMatchingConstruction"],
-        ["cpp/tests/duel_wonders_13_16_test.cc", "CuriaConstructionOffersOnlyOwnedUnpreparedConspiracies"]
+      "branches": [
+        {"id": "private_choice", "requirement": "先完成奇迹插入的私密选择再在牌阵为空时丢弃额外回合", "rule_sources": ["next_turn.enter", "state.choose_progress_box"], "php_tests": ["php.cross_age_end_private"], "cpp_tests": ["cpp.cross_age_end_private"], "diff_tests": ["diff.cross_age_end_private"]},
+        {"id": "conspiracy", "requirement": "先完成 Conspiracy 状态链再在牌阵为空时丢弃额外回合", "rule_sources": ["next_turn.enter", "state.trigger_unprepared_skip"], "php_tests": ["php.cross_age_end_conspiracy"], "cpp_tests": ["cpp.cross_age_end_conspiracy"], "diff_tests": ["diff.cross_age_end_conspiracy"]},
+        {"id": "divinity", "requirement": "先完成 Divinity 状态链再在牌阵为空时丢弃额外回合", "rule_sources": ["next_turn.enter", "state.choose_divinity"], "php_tests": ["php.cross_age_end_divinity"], "cpp_tests": ["cpp.cross_age_end_divinity"], "diff_tests": ["diff.cross_age_end_divinity"]},
+        {"id": "senate", "requirement": "先完成 Senate 状态链再在牌阵为空时丢弃额外回合", "rule_sources": ["next_turn.enter", "state.senate_place", "state.senate_move"], "php_tests": ["php.cross_age_end_senate"], "cpp_tests": ["cpp.cross_age_end_senate"], "diff_tests": ["diff.cross_age_end_senate"]}
       ]
     },
     {
       "id": "W-DECREE-14",
-      "evidence": [
-        ["cpp/tests/duel_decrees_test.cc", "DecreeFourteenRewardsEveryAgeAndEitherController"],
-        ["cpp/tests/duel_decrees_test.cc", "DecreeFourteenRewardsFreeAndTerminalWonderConstruction"]
+      "branches": [
+        {"id": "ages_and_controller", "requirement": "控制者按当前 Age 获得一、二、三金币且可与建造者不同", "rule_sources": ["wonder.construct_effects"], "php_tests": ["php.cross_decree14_ages"], "cpp_tests": ["cpp.decree14_ages"], "diff_tests": ["diff.cross_decree14_ages"]},
+        {"id": "free_and_terminal", "requirement": "免费建造与即时终局时仍先正确发放 Decree 14 金币", "rule_sources": ["wonder.construct_effects", "next_turn.victory"], "php_tests": ["php.cross_decree14_free_terminal"], "cpp_tests": ["cpp.decree14_free_terminal"], "diff_tests": ["diff.cross_decree14_free_terminal"]}
       ]
     },
     {
       "id": "W-IMMEDIATE-VICTORY",
-      "evidence": [
-        ["cpp/tests/duel_wonders_09_12_test.cc", "OpponentBuildingEffectsShortCircuitOnMilitaryVictory"],
-        ["cpp/tests/duel_wonders_13_16_test.cc", "KnossosPoliticalVictoryStopsBeforeMove"]
+      "branches": [
+        {"id": "military", "requirement": "军事即时胜利后不继续尚未执行的奇迹选择状态", "rule_sources": ["player_turn.construct_wonder", "next_turn.victory"], "php_tests": ["php.cross_immediate_military"], "cpp_tests": ["cpp.opponent_victory"], "diff_tests": ["diff.cross_immediate_military"]},
+        {"id": "scientific", "requirement": "科学即时胜利后不继续尚未执行的奇迹选择状态", "rule_sources": ["next_turn.victory", "state.choose_divinity"], "php_tests": ["php.cross_immediate_scientific"], "cpp_tests": ["cpp.divine_enki_terminal"], "diff_tests": ["diff.cross_immediate_scientific"]},
+        {"id": "political", "requirement": "政治即时胜利后不继续尚未执行的奇迹选择状态", "rule_sources": ["next_turn.victory", "state.senate_place"], "php_tests": ["php.cross_immediate_political"], "cpp_tests": ["cpp.knossos_victory"], "diff_tests": ["diff.cross_immediate_political"]}
       ]
     },
     {
       "id": "W-REMOVAL",
-      "evidence": [
-        ["cpp/tests/duel_divinities_09_16_test.cc", "AnubisDeconstructsEitherPlayersWonderAndAllowsRebuilding"],
-        ["cpp/tests/duel_divinities_09_16_test.cc", "AnubisDoesNotRestoreTheEighthWonder"],
-        ["cpp/tests/duel_conspiracies_09_16_test.cc", "CheckSabotage"],
-        ["cpp/tests/duel_conspiracies_09_16_test.cc", "CheckSabotageDoesNotRestoreTheEighthWonder"]
+      "branches": [
+        {"id": "anubis", "requirement": "Anubis 可拆自己或对手已建奇迹，仅移除 foundation，奇迹可重建且一次性效果重触发", "rule_sources": ["state.deconstruct_wonder", "item.deconstruct_effects"], "php_tests": ["php.cross_removal_anubis"], "cpp_tests": ["cpp.removal_anubis"], "diff_tests": ["diff.cross_removal_anubis"]},
+        {"id": "sabotage", "requirement": "Sabotage 仅能选对手已建奇迹并将整座移入 box 且不可重建", "rule_sources": ["state.destroy_wonder", "item.deconstruct_effects"], "php_tests": ["php.cross_removal_sabotage"], "cpp_tests": ["cpp.removal_sabotage"], "diff_tests": ["diff.cross_removal_sabotage"]},
+        {"id": "eighth_not_restored", "requirement": "Anubis 或 Sabotage 后第八座奇迹都不会重新入场", "rule_sources": ["state.deconstruct_wonder", "state.destroy_wonder"], "php_tests": ["php.cross_removal_eighth"], "cpp_tests": ["cpp.removal_anubis_eighth", "cpp.removal_sabotage_eighth"], "diff_tests": ["diff.cross_removal_eighth"]}
       ]
     },
     {
       "id": "W-SACRIFICE",
-      "evidence": [
-        ["cpp/tests/duel_base_game_test.cc", "ThreeMainActionsHaveCanonicalStateChanges"]
+      "branches": [
+        {"id": "foundation_reveal_atomic", "requirement": "牺牲 Building 移入对应 wonder location、正确揭牌且不能同时建造或弃掉", "rule_sources": ["wonder.construct"], "php_tests": ["php.sacrifice"], "cpp_tests": ["cpp.sacrifice"], "diff_tests": ["diff.w01"]}
       ]
     },
     {
       "id": "W-DRAFT",
-      "evidence": [
-        ["cpp/tests/duel_base_game_test.cc", "FixedSetupSelectsEightWondersAndStartsAgeOne"],
-        ["cpp/tests/duel_wonders_13_16_test.cc", "CuriaAutomaticSelectionWaitsForItsPrivateChain"],
-        ["cpp/tests/duel_wonders_13_16_test.cc", "ConsecutiveSpecialWondersWorkInTheSecondDraftRound"]
+      "branches": [
+        {"id": "snake_auto_last", "requirement": "两轮 A-B-B-A 与 B-A-A-B 且自动获得每轮最后一个奇迹", "rule_sources": ["state.select_wonder", "state.select_wonder_effect"], "php_tests": ["php.snake_draft"], "cpp_tests": ["cpp.snake_draft"], "diff_tests": ["diff.select_wonder", "diff.auto_wonder"]},
+        {"id": "curia_resume", "requirement": "Curia Julia 插入状态后恢复正确 draft 玩家顺序", "rule_sources": ["state.select_wonder_effect", "state.wonder_selected"], "php_tests": ["php.curia_auto"], "cpp_tests": ["cpp.curia_auto"], "diff_tests": ["diff.w13"]},
+        {"id": "knossos_resume", "requirement": "Knossos 插入状态后恢复正确 draft 玩家顺序", "rule_sources": ["state.select_wonder_effect", "state.wonder_selected"], "php_tests": ["php.knossos_bounds"], "cpp_tests": ["cpp.knossos_selection", "cpp.special_draft"], "diff_tests": ["diff.w14"]}
       ]
     },
     {
       "id": "W-PAYMENT-ENTRY",
-      "evidence": [
-        ["cpp/tests/duel_wonders_01_08_test.cc", "PyramidsPaymentFoundationAndVictoryPointsAreExact"],
-        ["cpp/tests/duel_payment_test.cc", "ArchitectureDiscountsAtMostTwoFutureWonderResources"]
+      "branches": [
+        {"id": "normal", "requirement": "普通支付进入同一奇迹效果链", "rule_sources": ["payment.calculate", "player_turn.construct_wonder"], "php_tests": ["php.wonder_payment"], "cpp_tests": ["cpp.w01"], "diff_tests": ["diff.w01"]},
+        {"id": "architecture", "requirement": "Architecture 折扣进入同一奇迹效果链", "rule_sources": ["payment.calculate", "player_turn.construct_wonder"], "php_tests": ["php.cross_payment_architecture"], "cpp_tests": ["cpp.architecture"], "diff_tests": ["diff.cross_payment_architecture"]},
+        {"id": "economy", "requirement": "Economy 金币转移进入同一奇迹效果链", "rule_sources": ["payment.calculate", "player_turn.construct_wonder"], "php_tests": ["php.cross_payment_economy"], "cpp_tests": ["cpp.cross_payment_economy"], "diff_tests": ["diff.cross_payment_economy"]},
+        {"id": "decree8", "requirement": "全部奇迹均无印刷金币成本；Decree 8 的等最低 ignored-resource 方案因 totalCost 等于 tradeCost 而规范化为单一不可区分支付，并进入同一奇迹效果链", "rule_sources": ["payment.calculate", "player_turn.construct_wonder"], "php_tests": ["php.cross_payment_decree8_material", "php.cross_payment_decree8"], "cpp_tests": ["cpp.decree8"], "diff_tests": ["diff.cross_payment_decree8"]},
+        {"id": "isis", "requirement": "Isis 免费建造进入同一奇迹效果链", "rule_sources": ["player_turn.construct_wonder", "divinity.activate"], "php_tests": ["php.cross_payment_isis"], "cpp_tests": ["cpp.isis"], "diff_tests": ["diff.cross_payment_isis"]}
       ]
     },
     {
       "id": "W-TRANSFER",
-      "evidence": [
-        ["cpp/tests/duel_divinities_09_16_test.cc", "RaTransfersAnOpponentWonderAsTheFifthWithoutSelectionEffects"],
-        ["cpp/tests/duel_conspiracies_01_08_test.cc", "CheckExtortion"]
+      "branches": [
+        {"id": "ra", "requirement": "Ra 取得奇迹时不触发 Curia 或 Knossos 选择效果且保持未建可建", "rule_sources": ["state.take_wonder"], "php_tests": ["php.cross_transfer_ra"], "cpp_tests": ["cpp.ra"], "diff_tests": ["diff.w13_transfer"]},
+        {"id": "extortion", "requirement": "Extortion 转移奇迹时不触发 Curia 或 Knossos 选择效果且保持未建可建", "rule_sources": ["state.take_wonder"], "php_tests": ["php.cross_transfer_extortion"], "cpp_tests": ["cpp.extortion"], "diff_tests": ["diff.w13_transfer"]}
       ]
     }
   ]

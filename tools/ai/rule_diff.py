@@ -850,6 +850,8 @@ class PhpAdapter:
 
     def _pending(self):
         snapshot = self.response["snapshot"]
+        if snapshot["stateId"] == 99:
+            return []
         stack = json.loads(snapshot["globalVarchars"].get("36", "[]"))
         globals_ = snapshot["globals"]
         senate_phase = {

@@ -925,6 +925,20 @@ void ContinuePending(DuelStateData& data) {
       }
       data.pending.pop_back();
       RevealAvailableDraft(data);
+      if (data.pending.size() >= 2) {
+        const NodeFrame first = data.pending.back();
+        const NodeFrame second = data.pending[data.pending.size() - 2];
+        if (first.kind == NodeKind::kDiscardAvailableCardOptional &&
+            second.kind == NodeKind::kDiscardAvailableCardOptional &&
+            first.actor == second.actor && first.source == second.source &&
+            !ConspiracyDiscardCandidates(data).empty()) {
+          data.pending.pop_back();
+          data.current = {NodeKind::kDiscardAvailableCardRequired, first.actor,
+                          first.source};
+          data.terminal = {TerminalReason::kNone, kInvalidPlayer};
+          return;
+        }
+      }
       continue;
     }
     if (next.kind == NodeKind::kChooseProgressToken &&
@@ -2932,12 +2946,11 @@ void BeginConspiracyEffect(
     data.pending.push_back({NodeKind::kMoveInfluence, actor, source});
     data.pending.push_back(
         {NodeKind::kDiscardAvailableCardOptional, actor, source});
-    if (ConspiracyDiscardCandidates(data).empty()) {
-      ContinuePending(data);
-    } else {
-      data.current = {
-          NodeKind::kDiscardAvailableCardRequired, actor, source};
-    }
+    data.pending.push_back(
+        {NodeKind::kDiscardAvailableCardOptional, actor, source});
+    data.pending.push_back(
+        {NodeKind::kRevealDraftAfterConspiracyDiscard, actor, source});
+    ContinuePending(data);
     return;
   }
   if (id == 12) {
@@ -4251,6 +4264,19 @@ void ValidateContinuationMultiplicity(const DuelStateData& data) {
     const int count = static_cast<int>(
         std::count(frames.begin(), frames.end(), frame));
     if (!IsSenateActionNode(frame.kind)) {
+      if (frame.kind == NodeKind::kDiscardAvailableCardOptional &&
+          NodeSourceIs(frame.source, MaterialKind::kConspiracy, 11) &&
+          count == 2) {
+        SPIEL_CHECK_TRUE(data.current != frame);
+        SPIEL_CHECK_EQ(
+            std::count(data.pending.begin(), data.pending.end(), frame), 2);
+        SPIEL_CHECK_EQ(
+            std::count(data.pending.begin(), data.pending.end(),
+                       NodeFrame{NodeKind::kRevealDraftAfterConspiracyDiscard,
+                                 frame.actor, frame.source}),
+            1);
+        continue;
+      }
       SPIEL_CHECK_EQ(count, 1);
       continue;
     }

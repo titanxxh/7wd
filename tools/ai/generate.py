@@ -39,6 +39,7 @@ MATERIAL_CATEGORIES = (
     "offering_tokens",
 )
 RESOURCE_NAMES = ["coin", "clay", "wood", "stone", "glass", "papyrus"]
+WONDER_EVIDENCE_FIELDS = ("rule_sources", "php_tests", "cpp_tests", "diff_tests")
 BUILDING_TYPES = {
     None: "kNone",
     "Brown": "kBrown",
@@ -678,10 +679,28 @@ std::optional<ActionId> ParseAction(std::string_view text) {{
 '''
 
 
+def wonder_contract_coverage(entries):
+    branches = [branch for entry in entries for branch in entry["branches"]]
+    return {
+        "complete_contracts": sum(
+            all(
+                all(branch[field] for field in WONDER_EVIDENCE_FIELDS)
+                for branch in entry["branches"]
+            )
+            for entry in entries
+        ),
+        "total_contracts": len(entries),
+        "complete_branches": sum(
+            all(branch[field] for field in WONDER_EVIDENCE_FIELDS)
+            for branch in branches
+        ),
+        "total_branches": len(branches),
+    }
+
+
 def build_outputs(material, schema, actions):
-    wonder_contract_sha256 = sha256_value(
-        json.loads(WONDER_CONTRACTS_PATH.read_text())
-    )
+    wonder_contracts = json.loads(WONDER_CONTRACTS_PATH.read_text())
+    wonder_contract_sha256 = sha256_value(wonder_contracts)
     input_hashes = dict(material["source_sha256"])
     input_hashes["sevenwondersduel.action.php"] = sha256_bytes(ACTION_SOURCE.read_bytes())
     input_hashes["tools/ai/action_schema.json"] = sha256_bytes(SCHEMA_PATH.read_bytes())
@@ -709,6 +728,12 @@ def build_outputs(material, schema, actions):
         "action_sha256": action_sha256,
         "material_sha256": material["material_sha256"],
         "wonder_contract_sha256": wonder_contract_sha256,
+        "wonder_contract_coverage": {
+            "wonders": wonder_contract_coverage(wonder_contracts["contracts"]),
+            "cross_contracts": wonder_contract_coverage(
+                wonder_contracts["cross_contracts"]
+            ),
+        },
         "input_sha256": input_sha256,
         "category_counts": {
             category: len(items) for category, items in material["categories"].items()

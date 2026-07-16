@@ -271,7 +271,7 @@ int main() {
   MccfrSeedSummaryReportsOnlyActuallyReplayedSeed();
   std::printf("%s\n", FormatMccfrSeedSummary().c_str());
   Check(generated::kWonderContractSha256 ==
-        "f3f9226a2972e36c1b6f71d7441b3b2830615ed19a6800a2d1c76b22baa7e024");
+        "ad0ef371db4bbcee70a366bca22f68a767c439ffa9835ecbd8f5ef1d8bb08a52");
   std::printf("wonder_contract_sha256=%s\n",
               std::string(generated::kWonderContractSha256).c_str());
   const auto underlying = open_spiel::LoadGame("seven_wonders_duel");

@@ -1153,7 +1153,212 @@ void DivineTheaterPreservesRewardsFromPreviouslyRevealedEnki() {
   CheckRoundTrip(game, *state);
 }
 
+void CuriaUsefulnessAdjudicationKeepsNoTargetConspiraciesOptional() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  auto builder = TurnBuilder(game);
+  PlaceWonder(builder, 13, 0, 13, false);
+  PlaceConspiracy(builder, 13, 0);
+  PlaceConspiracy(builder, 16, 0);
+  auto state = builder.Build();
+  state->ApplyAction(
+      Action(generated::ActionKind::kConstructWonder, {1, 13}));
+  Check(state->LegalActions() ==
+        Sorted({Action(generated::ActionKind::kTriggerConspiracy, {13}),
+                Action(generated::ActionKind::kTriggerConspiracy, {16}),
+                Action(generated::ActionKind::kSkipTriggerUnpreparedConspiracy)}));
+  for (int id : {13, 16}) {
+    auto child_base = state->Clone();
+    auto& child = AsDuel(*child_base);
+    child.ApplyAction(Action(generated::ActionKind::kTriggerConspiracy,
+                             {static_cast<std::int16_t>(id)}));
+    Check(HasFlag(Placement(child, duel::MaterialKind::kConspiracy, id),
+                  duel::MaterialFlag::kTriggered));
+    CheckRoundTrip(game, child);
+  }
+}
+
+void DivineTheaterActivatesEveryMythologyDivinityForFree() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  const std::array<duel::NodeKind, 16> expected{{
+      duel::NodeKind::kPlayerTurn,
+      duel::NodeKind::kChooseEnkiProgressToken,
+      duel::NodeKind::kPlayerTurn,
+      duel::NodeKind::kPlaceSnakeToken,
+      duel::NodeKind::kPlayerTurn,
+      duel::NodeKind::kTakeBuilding,
+      duel::NodeKind::kPlayerTurn,
+      duel::NodeKind::kPlayerTurn,
+      duel::NodeKind::kChooseDiscardedBuilding,
+      duel::NodeKind::kDiscardAgeCard,
+      duel::NodeKind::kDeconstructWonder,
+      duel::NodeKind::kConstructWonderWithDiscardedBuilding,
+      duel::NodeKind::kTakeUnconstructedWonder,
+      duel::NodeKind::kPlayerTurn,
+      duel::NodeKind::kPlaceMinervaToken,
+      duel::NodeKind::kDiscardMilitaryToken,
+  }};
+  for (int id = 1; id <= 15; ++id) {
+    auto builder = TurnBuilder(game);
+    PlaceWonder(builder, 16, 0, 16, false);
+    PlaceWonder(builder, 10, 1, 10, true);
+    PlaceWonder(builder, 11, 0, 11, false);
+    PlaceWonder(builder, 12, 1, 12, false);
+    PlaceDivinityDeck(builder, (id - 1) / 3 + 1, {id});
+    PlaceConstructedBuilding(builder, 2, 1, 2);
+    PlaceConstructedBuilding(builder, 13, 1, 13);
+    builder
+        .SetPlacement({duel::MaterialKind::kBuilding, 24},
+                      {duel::Zone::kDiscard, 24, -1, duel::kKnownToBoth,
+                       Flags({duel::MaterialFlag::kFaceUp})})
+        .SetPlacement({duel::MaterialKind::kBuilding, 25},
+                      {duel::Zone::kWonderFoundation, 10, 1,
+                       duel::kKnownToBoth,
+                       Flags({duel::MaterialFlag::kFaceUp})});
+    for (int offering = 1; offering <= 3; ++offering) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kOffering,
+           static_cast<std::int16_t>(offering)},
+          {duel::Zone::kPlayerArea, static_cast<std::int16_t>(offering), 0,
+           duel::kKnownToBoth, Flags({duel::MaterialFlag::kFaceUp})});
+    }
+    if (id == 1) PlaceProgressBox(builder, {1, 2});
+    auto state = id == 1 ? builder.BuildWithChanceLedger() : builder.Build();
+    state->ApplyAction(
+        Action(generated::ActionKind::kConstructWonder, {1, 16}));
+    state->ApplyAction(Action(generated::ActionKind::kChooseDivinityDeck,
+                              {static_cast<std::int16_t>((id - 1) / 3 + 1)}));
+    while (state->CurrentPlayer() == open_spiel::kChancePlayerId) {
+      state->ApplyAction(0);
+    }
+    const int coins = testing::DuelFixtureBuilder::Data(*state).players[0].coins;
+    const std::array<duel::MaterialPlacement, 3> offerings{{
+        Placement(*state, duel::MaterialKind::kOffering, 1),
+        Placement(*state, duel::MaterialKind::kOffering, 2),
+        Placement(*state, duel::MaterialKind::kOffering, 3),
+    }};
+    state->ApplyAction(Action(generated::ActionKind::kChooseDivinityFromDeck,
+                              {static_cast<std::int16_t>(id)}));
+    const auto& data = testing::DuelFixtureBuilder::Data(*state);
+    Check(Placement(*state, duel::MaterialKind::kDivinity, id).owner == 0);
+    Check(data.players[0].coins == coins + (id == 6 ? 12 : 0));
+    for (int offering = 1; offering <= 3; ++offering) {
+      Check(Placement(*state, duel::MaterialKind::kOffering, offering) ==
+            offerings[offering - 1]);
+    }
+    Check(data.current.kind == expected[id]);
+    if (id == 2) Check(rules::DistinctScientificSymbols(data, 0) == 1);
+    if (id == 4) Check(data.players[0].astarte_coins == 7);
+    if (id == 7) {
+      Check(rules::ScoreCategories(data, 0)[4] == 9);
+    }
+    if (id == 13) Check(data.tracks.conflict_position == 2);
+    CheckRoundTrip(game, *state);
+  }
+
+  auto terminal_builder = TurnBuilder(game);
+  PlaceWonder(terminal_builder, 16, 0, 16, false);
+  PlaceDivinityDeck(terminal_builder, 1, {2});
+  for (int id : {13, 14, 15, 16, 52}) {
+    PlaceConstructedBuilding(terminal_builder, id, 0, id);
+  }
+  auto terminal = terminal_builder.Build();
+  terminal->ApplyAction(
+      Action(generated::ActionKind::kConstructWonder, {1, 16}));
+  terminal->ApplyAction(
+      Action(generated::ActionKind::kChooseDivinityDeck, {1}));
+  terminal->ApplyAction(
+      Action(generated::ActionKind::kChooseDivinityFromDeck, {2}));
+  Check(terminal->IsTerminal());
+  Check(testing::DuelFixtureBuilder::Data(*terminal).terminal ==
+        duel::TerminalResult{duel::TerminalReason::kScientific, 0});
+}
+
+testing::DuelFixtureBuilder
+AgeEndWonderBuilder(const std::shared_ptr<const open_spiel::Game>& game,
+                    int wonder_id) {
+  auto builder = TurnBuilder(game);
+  builder
+      .SetPlacement({duel::MaterialKind::kBuilding, 3},
+                    {duel::Zone::kBox, 0, -1, duel::kKnownToNone, 0})
+      .SetPlacement({duel::MaterialKind::kBuilding, 24}, Draft(2, 5, 5))
+      .SetPlacement({duel::MaterialKind::kProgress, 9},
+                    {duel::Zone::kPlayerArea, 9, 0, duel::kKnownToBoth,
+                     Flags({duel::MaterialFlag::kFaceUp})});
+  PlaceWonder(builder, wonder_id, 0, wonder_id, false);
+  return builder;
+}
+
+void CheckAgeEndSelection(const duel::DuelState& state) {
+  const auto& data = testing::DuelFixtureBuilder::Data(state);
+  Check(data.tracks.age == 2);
+  Check(data.current == duel::NodeFrame{duel::NodeKind::kSelectStartPlayer, 0});
+  Check(!data.pending_turn.has_value());
+}
+
+void AgeEndPrivateChoiceCompletesBeforeExtraTurnExpires() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  auto builder = AgeEndWonderBuilder(game, 6);
+  PlaceProgressBox(builder, {1});
+  auto state = builder.Build();
+  state->ApplyAction(Action(generated::ActionKind::kConstructWonder, {1, 6}));
+  Check(testing::DuelFixtureBuilder::Data(*state).current.kind ==
+        duel::NodeKind::kChooseProgressTokenFromBox);
+  state->ApplyAction(
+      Action(generated::ActionKind::kChooseProgressTokenFromBox, {1}));
+  CheckAgeEndSelection(*state);
+}
+
+void AgeEndConspiracyCompletesBeforeExtraTurnExpires() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  auto builder = AgeEndWonderBuilder(game, 13);
+  PlaceConspiracy(builder, 1, 0);
+  auto state = builder.Build();
+  state->ApplyAction(Action(generated::ActionKind::kConstructWonder, {1, 13}));
+  Check(testing::DuelFixtureBuilder::Data(*state).current.kind ==
+        duel::NodeKind::kTriggerUnpreparedConspiracy);
+  state->ApplyAction(
+      Action(generated::ActionKind::kSkipTriggerUnpreparedConspiracy));
+  CheckAgeEndSelection(*state);
+}
+
+void AgeEndDivinityCompletesBeforeExtraTurnExpires() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  auto builder = AgeEndWonderBuilder(game, 16);
+  PlaceDivinityDeck(builder, 2, {4});
+  auto state = builder.Build();
+  state->ApplyAction(Action(generated::ActionKind::kConstructWonder, {1, 16}));
+  Check(testing::DuelFixtureBuilder::Data(*state).current.kind ==
+        duel::NodeKind::kChooseDivinityDeck);
+  state->ApplyAction(Action(generated::ActionKind::kChooseDivinityDeck, {2}));
+  Check(testing::DuelFixtureBuilder::Data(*state).current.kind ==
+        duel::NodeKind::kChooseDivinityFromDeck);
+  state->ApplyAction(
+      Action(generated::ActionKind::kChooseDivinityFromDeck, {4}));
+  CheckAgeEndSelection(*state);
+}
+
+void AgeEndSenateCompletesBeforeExtraTurnExpires() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  auto builder = AgeEndWonderBuilder(game, 14);
+  builder.SetSenate(0, {1, 0, 0, 0, 0, 0}, 11);
+  auto state = builder.Build();
+  state->ApplyAction(Action(generated::ActionKind::kConstructWonder, {1, 14}));
+  Check(testing::DuelFixtureBuilder::Data(*state).current.kind ==
+        duel::NodeKind::kPlaceInfluence);
+  state->ApplyAction(Action(generated::ActionKind::kSkipMoveInfluence));
+  Check(testing::DuelFixtureBuilder::Data(*state).current.kind ==
+        duel::NodeKind::kMoveInfluence);
+  state->ApplyAction(Action(generated::ActionKind::kSkipMoveInfluence));
+  CheckAgeEndSelection(*state);
+}
+
 int main() {
+  CuriaUsefulnessAdjudicationKeepsNoTargetConspiraciesOptional();
+  DivineTheaterActivatesEveryMythologyDivinityForFree();
+  AgeEndPrivateChoiceCompletesBeforeExtraTurnExpires();
+  AgeEndConspiracyCompletesBeforeExtraTurnExpires();
+  AgeEndDivinityCompletesBeforeExtraTurnExpires();
+  AgeEndSenateCompletesBeforeExtraTurnExpires();
   CuriaSelectionIsPrivateOrderedAndResumesDraft();
   SelectionContinuationsRequireTheSameActor();
   CuriaAutomaticSelectionWaitsForItsPrivateChain();
