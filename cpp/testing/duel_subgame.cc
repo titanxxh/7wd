@@ -2,14 +2,20 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <iomanip>
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "cpp/generated/action_registry.h"
+#include "open_spiel/policy.h"
 #include "open_spiel/spiel.h"
 #include "open_spiel/spiel_utils.h"
 
@@ -36,6 +42,89 @@ const GameType kSubgameType = [] {
   type.is_concrete = false;
   return type;
 }();
+
+std::string StableHash(std::string_view value) {
+  std::uint64_t hash = 1469598103934665603ULL;
+  for (unsigned char byte : value) {
+    hash ^= byte;
+    hash *= 1099511628211ULL;
+  }
+  std::ostringstream output;
+  output << std::hex << std::setfill('0') << std::setw(16) << hash;
+  return output.str();
+}
+
+std::vector<std::string> CanonicalMeanings(const DuelSubgameCachedNode& node) {
+  std::vector<std::string> meanings;
+  meanings.reserve(node.legal_actions.size());
+  for (Action action : node.legal_actions) {
+    const generated::CanonicalAction* canonical =
+        generated::DecodeAction(action);
+    if (canonical == nullptr) {
+      meanings.push_back(
+          node.prototype->ActionToString(node.current_player, action));
+    } else {
+      meanings.emplace_back(generated::ActionToString(action));
+    }
+  }
+  return meanings;
+}
+
+std::string RevealWitnessFromPair(const DuelSubgame& game, std::size_t left,
+                                  std::size_t right, Player player,
+                                  std::size_t depth) {
+  const DuelSubgameCachedNode& left_node = game.CachedNode(left);
+  const DuelSubgameCachedNode& right_node = game.CachedNode(right);
+  const std::string left_information =
+      left_node.prototype->InformationStateString(player);
+  const std::string right_information =
+      right_node.prototype->InformationStateString(player);
+  if (left_information != right_information) {
+    return "player=" + std::to_string(player) +
+           ",depth=" + std::to_string(depth) +
+           ",left=" + StableHash(left_information) +
+           ",right=" + StableHash(right_information);
+  }
+  if (left_node.current_player == kTerminalPlayerId ||
+      right_node.current_player == kTerminalPlayerId) {
+    return {};
+  }
+  SPIEL_CHECK_EQ(left_node.current_player, right_node.current_player);
+  SPIEL_CHECK_EQ(left_node.legal_actions, right_node.legal_actions);
+  for (std::size_t action_index = 0;
+       action_index < left_node.legal_actions.size(); ++action_index) {
+    const std::string witness = RevealWitnessFromPair(
+        game, left_node.children[action_index],
+        right_node.children[action_index], player, depth + 1);
+    if (!witness.empty()) {
+      if (witness.find(",via=") != std::string::npos) return witness;
+      return witness + ",via=" +
+             left_node.prototype->ActionToString(
+                 left_node.current_player,
+                 left_node.legal_actions[action_index]);
+    }
+  }
+  return {};
+}
+
+std::string FindRevealWitness(const DuelSubgame& game,
+                              const std::vector<std::size_t>& group,
+                              Player player) {
+  for (std::size_t left = 0; left < group.size(); ++left) {
+    const DuelSubgameCachedNode& left_node = game.CachedNode(group[left]);
+    for (std::size_t right = left + 1; right < group.size(); ++right) {
+      const DuelSubgameCachedNode& right_node = game.CachedNode(group[right]);
+      if (left_node.prototype->Serialize() ==
+          right_node.prototype->Serialize()) {
+        continue;
+      }
+      const std::string witness =
+          RevealWitnessFromPair(game, group[left], group[right], player, 0);
+      if (!witness.empty()) return witness;
+    }
+  }
+  return {};
+}
 
 class DuelSubgameState final : public State {
  public:
@@ -139,12 +228,15 @@ class DuelSubgameState final : public State {
 }
 
 DuelSubgame::DuelSubgame(std::shared_ptr<const Game> underlying,
-                         std::vector<DuelSubgameWorld> worlds)
+                         std::vector<DuelSubgameWorld> worlds,
+                         std::string conditional_root)
     : Game(kSubgameType, {}),
       underlying_(std::move(underlying)),
-      worlds_(std::move(worlds)) {
+      worlds_(std::move(worlds)),
+      conditional_root_(std::move(conditional_root)) {
   SPIEL_CHECK_TRUE(underlying_ != nullptr);
   SPIEL_CHECK_GE(worlds_.size(), 2);
+  SPIEL_CHECK_FALSE(conditional_root_.empty());
   double probability_sum = 0;
   std::unordered_map<std::string, std::vector<Action>> legal_actions;
   std::optional<Player> current_player;
@@ -297,6 +389,53 @@ const DuelSubgameCachedNode& DuelSubgame::CachedNode(
 
 std::size_t DuelSubgame::CachedNodeCount() const {
   return cached_nodes_.size();
+}
+
+const std::string& DuelSubgame::ConditionalRoot() const {
+  return conditional_root_;
+}
+
+DuelInformationSetAudit DuelSubgame::AuditInformationSets() const {
+  DuelInformationSetAudit audit;
+  audit.conditional_root = conditional_root_;
+  std::unordered_map<std::string, std::vector<std::size_t>> groups;
+  for (std::size_t index = 1; index < cached_nodes_.size(); ++index) {
+    const DuelSubgameCachedNode& node = cached_nodes_[index];
+    if (node.current_player < 0) continue;
+    ++audit.player_decision_nodes;
+    const std::string information =
+        node.prototype->InformationStateString(node.current_player);
+    groups[std::to_string(node.current_player) + "\n" + information].push_back(
+        index);
+  }
+  audit.information_sets = groups.size();
+  UniformPolicy state_policy;
+  for (const auto& [key, group] : groups) {
+    static_cast<void>(key);
+    audit.max_group_size = std::max(audit.max_group_size, group.size());
+    if (group.size() < 2) continue;
+    ++audit.non_singleton_information_sets;
+    const DuelSubgameCachedNode& expected = cached_nodes_[group.front()];
+    const Player player = expected.current_player;
+    const std::vector<std::string> meanings = CanonicalMeanings(expected);
+    const std::vector<float> tensor =
+        expected.prototype->InformationStateTensor(player);
+    const ActionsAndProbs policy =
+        state_policy.GetStatePolicy(*expected.prototype, player);
+    for (std::size_t index : group) {
+      const DuelSubgameCachedNode& node = cached_nodes_[index];
+      SPIEL_CHECK_EQ(node.current_player, player);
+      SPIEL_CHECK_EQ(node.legal_actions, expected.legal_actions);
+      SPIEL_CHECK_EQ(CanonicalMeanings(node), meanings);
+      SPIEL_CHECK_EQ(node.prototype->InformationStateTensor(player), tensor);
+      SPIEL_CHECK_EQ(state_policy.GetStatePolicy(*node.prototype, player),
+                     policy);
+    }
+    if (audit.reveal_witness.empty()) {
+      audit.reveal_witness = FindRevealWitness(*this, group, player);
+    }
+  }
+  return audit;
 }
 
 }

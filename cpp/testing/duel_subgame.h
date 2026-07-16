@@ -28,10 +28,20 @@ struct DuelSubgameCachedNode {
   std::shared_ptr<const State> prototype;
 };
 
+struct DuelInformationSetAudit {
+  std::string conditional_root;
+  std::size_t player_decision_nodes = 0;
+  std::size_t information_sets = 0;
+  std::size_t non_singleton_information_sets = 0;
+  std::size_t max_group_size = 0;
+  std::string reveal_witness;
+};
+
 class DuelSubgame final : public Game {
  public:
   DuelSubgame(std::shared_ptr<const Game> underlying,
-              std::vector<DuelSubgameWorld> worlds);
+              std::vector<DuelSubgameWorld> worlds,
+              std::string conditional_root);
 
   int NumDistinctActions() const override;
   std::unique_ptr<State> NewInitialState() const override;
@@ -53,6 +63,8 @@ class DuelSubgame final : public Game {
                                            Player player) const;
   const DuelSubgameCachedNode& CachedNode(std::size_t index) const;
   std::size_t CachedNodeCount() const;
+  const std::string& ConditionalRoot() const;
+  DuelInformationSetAudit AuditInformationSets() const;
 
  private:
   std::size_t BuildCachedTree(std::shared_ptr<const State> state);
@@ -61,6 +73,7 @@ class DuelSubgame final : public Game {
 
   std::shared_ptr<const Game> underlying_;
   std::vector<DuelSubgameWorld> worlds_;
+  std::string conditional_root_;
   std::vector<std::shared_ptr<const State>> world_prototypes_;
   std::vector<std::array<std::string, 2>> world_information_states_;
   std::vector<DuelSubgameCachedNode> cached_nodes_;
