@@ -1,6 +1,6 @@
 # 阶段 3：External-Sampling MCCFR 与信息集验证
 
-> 状态：2026-07-16 已验收通过，见[阶段 3 验收报告](../../reports/ai-training/2026-07-15-stage3-validation.md)。
+> 状态：核心实现与条件夹具验收已通过；2026-07-16 审计发现的 P0 加固项见“验收后加固任务”，完成前不进入阶段 4A/4B。现有证据见[阶段 3 验收报告](../../reports/ai-training/2026-07-15-stage3-validation.md)。
 
 ## 路线位置
 
@@ -200,6 +200,27 @@ MCCFR 收敛失败必须保留 solver seed、iteration 数、每个检查点的 
 - 所有测试固定 seed，可通过单条命令重复；
 - 阶段二规则差分测试继续零差异；
 - 奇迹报告保持 `16/16 wonder contracts`、`10/10 cross-contracts`，wonder-contract hash 未变化。
+
+## 验收后加固任务
+
+现有 MCCFR 数值结果继续证明当前条件根分布下的受限子树可收敛，但不等同于完整游戏所有公共信息兼容历史的全局封闭证明。以下测试继续使用完整基础规则、Pantheon 与 Agora，且全部随机过程固定 seed。
+
+### P0：训练前完成
+
+1. **恢复夹具来源证明。** 每个 `DuelSubgameFixture` 保存或派生公共 action 前缀、chance 前缀、版本化 public-state hash、条件变量和未归一化 chance reach weight。四类子树必须能从 `NewInitialState()` 或阶段二 contract 前缀重放到相同序列化状态；Agora 不再直接构造终局状态，W06、W13、W16 复用阶段二前缀。验收要求重放状态逐字节一致，归一化概率和误差不超过 `1e-12`。
+2. **让信息集审计产生有效等价类。** 为未公开 Building、Decree、对手 Conspiracy、Pantheon 私有候选和未来牌序分别生成固定 seed 的成对反事实 chance tape。每类至少形成一个包含两个不同裁判状态的 information set，并断言隐藏时 observation、information state、legal actions 和策略概率相同，公开后 information state 分叉。100,000 条独立轨迹只保留为压力测试，不单独承担封闭性证明。
+3. **穷举条件子树不变量。** 按 information-state key 分组四个子树的全部缓存节点，逐组校验 legal-action ID、顺序、canonical 含义、tensor 和 state-based policy 概率一致；同时记录非单例 information set 数量、最大组大小和公开后的分叉见证。封闭性结论必须明确限定到夹具声明的条件根分布。
+
+### P1：证据加固
+
+4. **细化奇迹证据账本。** 将 W01–W16 及 10 个跨奇迹 contract 拆成 spec 中的必测分支，为每个分支记录规则来源、PHP 定向测试、C++ 定向测试和真实可达差分测试符号。只有所有必测分支的证据均存在且实际执行时，报告才显示 `16/16 + 10/10`。
+5. **明确确定性和抽样范围。** 报告固定写明 Duel 重放使用的 seed；若只重放 seed 11，不表述为五个 seed 全部重放。完整轨迹报告同时输出 information-state 总数、非单例组数、string/tensor 抽样数及抽样规则。
+
+### P2：性能代表性
+
+6. **扩充固定 benchmark 状态集。** 复用现有 `BuildSamples`，加入复杂支付、W06、W13、W16、Senate/Influence 和即时胜利状态；继续使用相同五轮吞吐与 p95 门槛，不通过增加随机局数替代代表状态。
+
+执行顺序固定为 P0 来源证明、成对反事实、子树穷举，再处理 P1/P2；P0 全部通过后才能启动阶段 4A/4B 的训练运行。
 
 ## 非目标
 

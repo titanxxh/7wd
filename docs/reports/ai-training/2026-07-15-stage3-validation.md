@@ -2,9 +2,15 @@
 
 ## 结论
 
-截至 2026-07-16，Duel 的信息集封闭性、perfect recall 审计和 OpenSpiel 原生 C++ External-Sampling MCCFR 收敛门禁均已通过。基础规则、Pantheon 与 Agora 始终同时启用；阶段 2 的 `16/16` Wonder contract、`10/10` 跨奇迹 contract 及 canonical hash `f3f9226a2972e36c1b6f71d7441b3b2830615ed19a6800a2d1c76b22baa7e024` 保持不变。
+截至 2026-07-16，Duel 的条件子博弈、perfect recall 抽样审计和 OpenSpiel 原生 C++ External-Sampling MCCFR 数值门禁均已通过。基础规则、Pantheon 与 Agora 始终同时启用；阶段 2 的 `16/16` Wonder contract、`10/10` 跨奇迹 contract 及 canonical hash `f3f9226a2972e36c1b6f71d7441b3b2830615ed19a6800a2d1c76b22baa7e024` 保持不变。
 
 本阶段只证明规则表示和小型真实子博弈求解正确，不把 tabular 子树策略作为完整游戏 AI。
+
+## 已知证明边界
+
+当前四个根分布分别枚举 4 或 11 个条件世界，只证明夹具限定条件下的信息集封闭，不证明完整游戏全部公共信息兼容历史已全局枚举。100,000 条独立轨迹负责压力、泄漏和边界抽查；独立采样没有稳定产生非单例 information set，因此不能单独证明同信息集合法动作一致。实际 information-state string/tensor 按确定性规则抽样，报告中的总记录数不等于完整 tensor 检查数。
+
+真实可达前缀、原始 chance reach probability、成对反事实等价类、条件子树全节点审计和奇迹分支证据账本已记录在[阶段 3 验收后加固任务](../../specs/ai-training/2026-07-14-03-mccfr-information-set-validation.md#验收后加固任务)；其中 P0 完成前不启动阶段 4A/4B 训练。
 
 ## 环境与固定参数
 
