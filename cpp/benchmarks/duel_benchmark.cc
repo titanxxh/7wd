@@ -1,23 +1,39 @@
 #include <algorithm>
+#include <array>
 #include <barrier>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <thread>
 #include <vector>
 
 #include "cpp/game/seven_wonders_duel.h"
+#include "cpp/testing/duel_fixture_builder.h"
 #include "open_spiel/spiel.h"
 
 namespace duel = open_spiel::seven_wonders_duel;
+namespace generated = open_spiel::seven_wonders_duel::generated;
 using Clock = std::chrono::steady_clock;
+
+enum class SampleCategory : std::uint8_t {
+  kBaseline,
+  kComplexPayment,
+  kW06,
+  kW13,
+  kW16,
+  kSenateInfluence,
+  kImmediateVictory,
+  kCount,
+};
 
 struct Sample {
   std::unique_ptr<open_spiel::State> state;
   open_spiel::Action action;
+  SampleCategory category;
 };
 
 struct SingleResult {
@@ -39,6 +55,235 @@ std::uint64_t Next(std::uint64_t& value) {
   return result ^ (result >> 31);
 }
 
+duel::MaterialIndex Material(duel::MaterialKind kind, std::int16_t id) {
+  const auto material = duel::ToMaterialIndex({kind, id});
+  if (!material) std::abort();
+  return *material;
+}
+
+std::optional<open_spiel::Action> FindAction(
+    const std::vector<open_spiel::Action>& actions,
+    generated::ActionKind kind, int argument_index = -1,
+    std::int16_t argument = 0) {
+  for (open_spiel::Action action : actions) {
+    const generated::CanonicalAction* canonical =
+        generated::DecodeAction(action);
+    if (canonical != nullptr && canonical->kind == kind &&
+        (argument_index < 0 ||
+         canonical->arguments[argument_index] == argument)) {
+      return action;
+    }
+  }
+  return std::nullopt;
+}
+
+open_spiel::Action ChanceAction(const duel::ChanceDescriptor& descriptor,
+                                duel::MaterialIndex material) {
+  const auto position =
+      std::find(descriptor.sorted_material_ids.begin(),
+                descriptor.sorted_material_ids.end(), material);
+  if (position == descriptor.sorted_material_ids.end()) std::abort();
+  return static_cast<open_spiel::Action>(
+      position - descriptor.sorted_material_ids.begin());
+}
+
+Sample BuildComplexPaymentSample(const open_spiel::Game& game) {
+  const duel::MaterialIndex w06 =
+      Material(duel::MaterialKind::kWonder, 6);
+  const duel::MaterialIndex w14 =
+      Material(duel::MaterialKind::kWonder, 14);
+  const duel::MaterialIndex building03 =
+      Material(duel::MaterialKind::kBuilding, 3);
+  const duel::MaterialIndex building39 =
+      Material(duel::MaterialKind::kBuilding, 39);
+  const duel::MaterialIndex progress03 =
+      Material(duel::MaterialKind::kProgress, 3);
+  const duel::MaterialIndex decree05 =
+      Material(duel::MaterialKind::kDecree, 5);
+  std::array<std::size_t, duel::kChanceScopeCount> chance_steps{};
+  std::uint64_t chance_seed = 100000;
+  auto state = game.NewInitialState();
+  for (int step = 0; step < 700 && !state->IsTerminal(); ++step) {
+    open_spiel::Action action;
+    if (state->IsChanceNode()) {
+      const auto& duel_state = static_cast<const duel::DuelState&>(*state);
+      const auto descriptor = duel_state.CurrentChanceDescriptor();
+      if (!descriptor) std::abort();
+      const std::size_t scope = static_cast<std::size_t>(descriptor->scope);
+      const std::size_t chance_step = chance_steps[scope]++;
+      const auto outcomes = state->ChanceOutcomes();
+      action = outcomes[Next(chance_seed) % outcomes.size()].first;
+      std::optional<duel::MaterialIndex> forced;
+      switch (descriptor->scope) {
+        case duel::ChanceScope::kSetupWonderInitialPool:
+          if (chance_step == 0) forced = w14;
+          if (chance_step == 1) forced = w06;
+          break;
+        case duel::ChanceScope::kSetupAge1Base:
+          if (chance_step == 3) forced = building03;
+          break;
+        case duel::ChanceScope::kSetupAge2Base:
+          if (chance_step == 3) forced = building39;
+          break;
+        case duel::ChanceScope::kSetupProgressInitialPool:
+          if (chance_step == 5) forced = progress03;
+          break;
+        case duel::ChanceScope::kSetupDecreeInitialPool:
+        case duel::ChanceScope::kSetupDecreeBoard:
+          if (chance_step == 0) forced = decree05;
+          break;
+        case duel::ChanceScope::kGreatLibraryBox:
+          if (chance_step == 0) forced = progress03;
+          break;
+        default:
+          break;
+      }
+      if (forced &&
+          std::find(descriptor->sorted_material_ids.begin(),
+                    descriptor->sorted_material_ids.end(), *forced) !=
+              descriptor->sorted_material_ids.end()) {
+        action = ChanceAction(*descriptor, *forced);
+      }
+    } else {
+      const auto actions = state->LegalActions();
+      const open_spiel::Player player = state->CurrentPlayer();
+      std::optional<open_spiel::Action> selected;
+      if (player == 1) {
+        selected = FindAction(actions, generated::ActionKind::kSelectWonder,
+                              0, 14);
+      } else if (player == 0) {
+        selected = FindAction(actions, generated::ActionKind::kSelectWonder,
+                              0, 6);
+      }
+      if (!selected) {
+        for (open_spiel::Action candidate : actions) {
+          const generated::CanonicalAction* canonical =
+              generated::DecodeAction(candidate);
+          if (canonical != nullptr &&
+              canonical->kind == generated::ActionKind::kSelectWonder &&
+              canonical->arguments[0] != 6 &&
+              canonical->arguments[0] != 14) {
+            selected = candidate;
+            break;
+          }
+        }
+      }
+      if (!selected) {
+        selected = FindAction(actions, generated::ActionKind::kPlaceInfluence,
+                              0, 6);
+      }
+      if (!selected && player == 0) {
+        selected = FindAction(actions,
+                              generated::ActionKind::kConstructBuilding, 0,
+                              3);
+      }
+      if (!selected && player == 0) {
+        for (open_spiel::Action candidate : actions) {
+          const generated::CanonicalAction* canonical =
+              generated::DecodeAction(candidate);
+          if (canonical != nullptr &&
+              canonical->kind == generated::ActionKind::kConstructWonder &&
+              canonical->arguments[1] == 6 &&
+              canonical->arguments[0] != 3 &&
+              canonical->arguments[0] != 39) {
+            selected = candidate;
+            break;
+          }
+        }
+      }
+      if (!selected && player == 0) {
+        selected = FindAction(
+            actions, generated::ActionKind::kChooseProgressTokenFromBox, 0,
+            3);
+      }
+      if (!selected && player == 1) {
+        const auto construct39 = FindAction(
+            actions, generated::ActionKind::kConstructBuilding, 0, 39);
+        if (construct39) {
+          auto payment_state = state->Clone();
+          payment_state->ApplyAction(*construct39);
+          const auto payment_actions = payment_state->LegalActions();
+          const auto payment = std::find_if(
+              payment_actions.begin(), payment_actions.end(),
+              [](open_spiel::Action candidate) {
+                return duel::DecodePaymentAction(candidate).has_value();
+              });
+          if (payment != payment_actions.end() &&
+              std::count_if(payment_actions.begin(), payment_actions.end(),
+                            [](open_spiel::Action candidate) {
+                              return duel::DecodePaymentAction(candidate)
+                                  .has_value();
+                            }) >= 2) {
+            return {std::move(payment_state), *payment,
+                    SampleCategory::kComplexPayment};
+          }
+        }
+      }
+      if (!selected) {
+        for (open_spiel::Action candidate : actions) {
+          const generated::CanonicalAction* canonical =
+              generated::DecodeAction(candidate);
+          if (canonical != nullptr &&
+              canonical->kind == generated::ActionKind::kDiscardBuilding &&
+              canonical->arguments[0] != 3 &&
+              canonical->arguments[0] != 39) {
+            selected = candidate;
+            break;
+          }
+        }
+      }
+      action = selected.value_or(actions.front());
+    }
+    state->ApplyAction(action);
+  }
+  std::abort();
+}
+
+Sample BuildImmediateVictorySample(const open_spiel::Game& game) {
+  std::uint64_t chance_seed = 100003;
+  std::uint64_t action_seed = 1100003;
+  auto state = game.NewInitialState();
+  while (!state->IsTerminal()) {
+    open_spiel::Action action;
+    if (state->IsChanceNode()) {
+      const auto outcomes = state->ChanceOutcomes();
+      action = outcomes[Next(chance_seed) % outcomes.size()].first;
+    } else {
+      const auto actions = state->LegalActions();
+      action = actions[Next(action_seed) % actions.size()];
+      const generated::CanonicalAction* canonical =
+          generated::DecodeAction(action);
+      if (canonical != nullptr &&
+          canonical->kind == generated::ActionKind::kConstructBuilding &&
+          canonical->arguments[0] == 33) {
+        auto child = state->Clone();
+        child->ApplyAction(action);
+        if (child->IsTerminal()) {
+          return {state->Clone(), action, SampleCategory::kImmediateVictory};
+        }
+      }
+    }
+    state->ApplyAction(action);
+  }
+  std::abort();
+}
+
+void AppendRepresentativeSample(std::vector<Sample>& samples,
+                                std::size_t baseline_count,
+                                generated::ActionKind kind,
+                                SampleCategory category) {
+  for (std::size_t index = 0; index < baseline_count; ++index) {
+    const generated::CanonicalAction* canonical =
+        generated::DecodeAction(samples[index].action);
+    if (canonical != nullptr && canonical->kind == kind) {
+      samples.push_back(
+          {samples[index].state->Clone(), samples[index].action, category});
+      return;
+    }
+  }
+  std::abort();
+}
+
 std::vector<Sample> BuildSamples(const open_spiel::Game& game) {
   std::uint64_t chance_seed = 100000;
   std::uint64_t action_seed = 1100000;
@@ -52,12 +297,110 @@ std::vector<Sample> BuildSamples(const open_spiel::Game& game) {
     } else {
       const auto actions = state->LegalActions();
       action = actions[Next(action_seed) % actions.size()];
-      samples.push_back({state->Clone(), action});
+      samples.push_back({state->Clone(), action, SampleCategory::kBaseline});
     }
     state->ApplyAction(action);
   }
   if (samples.empty()) std::abort();
+  const std::size_t baseline_count = samples.size();
+  AppendRepresentativeSample(
+      samples, baseline_count,
+      generated::ActionKind::kChooseProgressTokenFromBox,
+      SampleCategory::kW06);
+  AppendRepresentativeSample(samples, baseline_count,
+                             generated::ActionKind::kChooseConspiracy,
+                             SampleCategory::kW13);
+  AppendRepresentativeSample(samples, baseline_count,
+                             generated::ActionKind::kChooseDivinityDeck,
+                             SampleCategory::kW16);
+  AppendRepresentativeSample(samples, baseline_count,
+                             generated::ActionKind::kPlaceInfluence,
+                             SampleCategory::kSenateInfluence);
+  samples.push_back(BuildComplexPaymentSample(game));
+  samples.push_back(BuildImmediateVictorySample(game));
   return samples;
+}
+
+bool SampleMatchesCategory(const Sample& sample) {
+  const generated::CanonicalAction* canonical =
+      generated::DecodeAction(sample.action);
+  switch (sample.category) {
+    case SampleCategory::kBaseline:
+      return true;
+    case SampleCategory::kComplexPayment: {
+      const auto actions = sample.state->LegalActions();
+      return duel::DecodePaymentAction(sample.action).has_value() &&
+             std::count_if(actions.begin(), actions.end(),
+                           [](open_spiel::Action action) {
+                             return duel::DecodePaymentAction(action)
+                                 .has_value();
+                           }) >= 2;
+    }
+    case SampleCategory::kW06:
+      return canonical != nullptr &&
+             canonical->kind ==
+                 generated::ActionKind::kChooseProgressTokenFromBox;
+    case SampleCategory::kW13:
+      return canonical != nullptr &&
+             canonical->kind == generated::ActionKind::kChooseConspiracy;
+    case SampleCategory::kW16:
+      return canonical != nullptr &&
+             canonical->kind == generated::ActionKind::kChooseDivinityDeck;
+    case SampleCategory::kSenateInfluence:
+      return canonical != nullptr &&
+             (canonical->kind == generated::ActionKind::kPlaceInfluence ||
+              canonical->kind == generated::ActionKind::kMoveInfluence);
+    case SampleCategory::kImmediateVictory: {
+      if (canonical == nullptr ||
+          canonical->kind != generated::ActionKind::kConstructBuilding ||
+          canonical->arguments[0] < 1 || canonical->arguments[0] > 91 ||
+          generated::kBuildings[canonical->arguments[0] - 1].item.military ==
+              0) {
+        return false;
+      }
+      const auto actions = sample.state->LegalActions();
+      const std::size_t available_buildings =
+          std::count_if(actions.begin(), actions.end(),
+                        [](open_spiel::Action action) {
+                          const generated::CanonicalAction* decoded =
+                              generated::DecodeAction(action);
+                          return decoded != nullptr &&
+                                 decoded->kind == generated::ActionKind::
+                                                      kDiscardBuilding;
+                        });
+      auto child = sample.state->Clone();
+      child->ApplyAction(sample.action);
+      const auto& duel_child = static_cast<const duel::DuelState&>(*child);
+      return available_buildings > 1 && child->IsTerminal() &&
+             duel::testing::DuelFixtureBuilder::Data(duel_child)
+                     .terminal.reason == duel::TerminalReason::kMilitary;
+    }
+    case SampleCategory::kCount:
+      return false;
+  }
+  return false;
+}
+
+bool CheckSampleInventory(const std::vector<Sample>& samples) {
+  std::array<std::size_t, static_cast<std::size_t>(SampleCategory::kCount)>
+      counts{};
+  bool valid = true;
+  for (const Sample& sample : samples) {
+    ++counts[static_cast<std::size_t>(sample.category)];
+    const auto actions = sample.state->LegalActions();
+    valid &= std::find(actions.begin(), actions.end(), sample.action) !=
+             actions.end();
+    valid &= SampleMatchesCategory(sample);
+  }
+  std::printf(
+      "sample_categories baseline=%zu complex_payment=%zu w06=%zu w13=%zu "
+      "w16=%zu senate_influence=%zu immediate_victory=%zu total=%zu\n",
+      counts[0], counts[1], counts[2], counts[3], counts[4], counts[5],
+      counts[6], samples.size());
+  for (std::size_t category = 1; category < counts.size(); ++category) {
+    valid &= counts[category] == 1;
+  }
+  return valid;
 }
 
 std::uint64_t Apply(const Sample& sample) {
@@ -133,12 +476,16 @@ double Median(std::vector<double> values) {
 
 int main(int argc, char** argv) {
   const bool smoke = argc == 2 && std::string_view(argv[1]) == "--smoke";
-  if (argc != 1 && !smoke) return EXIT_FAILURE;
+  const bool check_samples =
+      argc == 2 && std::string_view(argv[1]) == "--check-samples";
+  if (argc != 1 && !smoke && !check_samples) return EXIT_FAILURE;
   const int rounds = smoke ? 1 : 5;
   const int workers = 32;
   const std::chrono::seconds duration(smoke ? 1 : 30);
   const auto game = open_spiel::LoadGame("seven_wonders_duel");
   const auto samples = BuildSamples(*game);
+  if (!CheckSampleInventory(samples)) return EXIT_FAILURE;
+  if (check_samples) return EXIT_SUCCESS;
   std::vector<double> single_rates;
   std::vector<double> p95_values;
   std::vector<double> multi_rates;
