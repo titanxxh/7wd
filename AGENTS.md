@@ -14,6 +14,8 @@ The BGA server entry points are `sevenwondersduel.game.php`, `sevenwondersduel.a
 - `npm run smoke:local` and `npm run smoke:browser` exercise server and browser flows.
 - `CC=clang-17 CXX=clang++-17 cmake -S . -B /tmp/seven-wonders-duel-clang -DCMAKE_BUILD_TYPE=Release` configures the only supported C++ toolchain.
 - `cmake --build /tmp/seven-wonders-duel-clang --parallel && ctest --test-dir /tmp/seven-wonders-duel-clang --output-on-failure` builds and tests the engine.
+- CMake `FetchContent` pins OpenSpiel and Abseil source revisions. Do not describe intentionally disabled upstream OpenSpiel tests as missing dependencies.
+- Before long Python or differential gates, run `PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python python3 -c 'import pyspiel'`; use that same `PYTHONPATH` for the gates.
 - `python3 tools/ai/generate.py --check && python3 -m unittest tools/ai/tests/test_generation.py` checks generated materials and action tables.
 
 ## Coding Style & Naming Conventions
@@ -33,6 +35,10 @@ The supported ruleset is always the base game plus Pantheon and Agora. Fixed see
 For information-set fixtures, document the conditioned public boundary and prove the enumerated hidden worlds are complete for that boundary. Do not describe a selected subset as globally information-set closed.
 
 Run focused tests while iterating, then each expensive full gate once. Update `docs/reports/` only from fresh results, including commands, counts, timings, and schema/contract hashes. Retain failures under ignored `artifacts/`; never commit them.
+
+Run performance benchmarks only while other CPU-intensive gates are idle. Correctness suites may run concurrently, but loaded benchmark results are not acceptance evidence.
+
+Keep version domains distinct: `schema_manifest.json` schema version 1 and `kGameActionRegistryVersion` 1 are training contracts; `kStateFormatVersion` 11 independently versions serialized game state.
 
 Stop after each stage at a reviewable checkpoint. Commit, merge, or create a worktree only when explicitly requested.
 
