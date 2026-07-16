@@ -26,8 +26,12 @@ trait ChooseDivinityDeckTrait {
     public function actionChooseDivinityDeck($type) {
         $this->checkAction("actionChooseDivinityDeck");
 
+        $deckCounts = Divinities::getDeckCounts();
+        if (!isset($deckCounts[$type]) || $deckCounts[$type] == 0) {
+            throw new \BgaUserException( clienttranslate("The Mythology deck you selected is not available.") );
+        }
         // Preserve card order
-        $deckCount = count(Divinities::getDeckCardsSorted("mythology{$type}"));
+        $deckCount = $deckCounts[$type];
         for ($i = 0; $i < $deckCount; $i++) {
             $this->divinityDeck->pickCardsForLocation(1, "mythology{$type}", 'selection', $i);
         }

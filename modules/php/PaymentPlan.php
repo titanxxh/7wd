@@ -8,6 +8,7 @@ class PaymentPlan extends Base
 {
 
     private static $maskCombinations = null; // To prevent passing an array.
+    private static $forcedDecreeIgnoredResource = null;
     private $item = null; // Private so it's not included to javascript.
     /**
      * @var PaymentPlanStep[] array
@@ -16,6 +17,18 @@ class PaymentPlan extends Base
 
     public function __construct($item = null) {
         $this->item = $item;
+    }
+
+    public static function forceDecreeIgnoredResource($resource, $item = null, $playerId = null): void {
+        if (!is_null($resource) && !in_array($resource, [COINS, CLAY, WOOD, STONE, GLASS, PAPYRUS], true)) {
+            throw new \InvalidArgumentException('Invalid Decree payment symbol');
+        }
+        self::$forcedDecreeIgnoredResource = is_null($resource) ? null : [
+            'resource' => $resource,
+            'class' => is_null($item) ? null : get_class($item),
+            'id' => $item->id ?? null,
+            'playerId' => $playerId,
+        ];
     }
 
     public function addStep($resource, $amount, $cost, $itemType, $itemId, $string, $args=[]) {
@@ -217,6 +230,17 @@ class PaymentPlan extends Base
      * @param OfferingTokens $offeringTokens
      */
     public function calculate(Player $player, $print = false, $printChoices = false, $offeringTokens = null) {
+        $forcedDecreeIgnoredResource = null;
+        if (!is_null(self::$forcedDecreeIgnoredResource)
+            && (is_null(self::$forcedDecreeIgnoredResource['class'])
+                || !is_null($this->item)
+                    && self::$forcedDecreeIgnoredResource['class'] === get_class($this->item)
+                    && self::$forcedDecreeIgnoredResource['id'] === $this->item->id)
+            && (is_null(self::$forcedDecreeIgnoredResource['playerId'])
+                || self::$forcedDecreeIgnoredResource['playerId'] === $player->id)
+        ) {
+            $forcedDecreeIgnoredResource = self::$forcedDecreeIgnoredResource['resource'];
+        }
         if($print) print "<PRE>Calculate cost for player to buy “{$this->item->name}\" card.</PRE>";
 
         $opponent = $player->getOpponent();
@@ -339,9 +363,19 @@ class PaymentPlan extends Base
                 $relevantDecree = $player->hasDecree(8) ? 8 : null;
             }
 
+            if (!$relevantDecree && !is_null($forcedDecreeIgnoredResource)) {
+                throw new \BgaUserException('No Decree payment choice is available');
+            }
+
             if ($relevantDecree) {
                 // Let's consider all combinations leaving out 1 cost symbol every time.
                 $resourcesTypes = array_unique(array_keys($costLeft));
+                if (!is_null($forcedDecreeIgnoredResource)) {
+                    if (!in_array($forcedDecreeIgnoredResource, $resourcesTypes, true)) {
+                        throw new \BgaUserException('The selected Decree payment symbol is unavailable');
+                    }
+                    $resourcesTypes = [$forcedDecreeIgnoredResource];
+                }
 
                 $cheapestdecreeIgnoreSymbolIndex = null;
                 $cheapestdecreeIgnoreSymbolSteps = [];

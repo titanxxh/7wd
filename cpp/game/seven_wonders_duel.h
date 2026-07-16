@@ -2,6 +2,7 @@
 #define SEVEN_WONDERS_DUEL_CPP_GAME_SEVEN_WONDERS_DUEL_H_
 
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -53,9 +54,9 @@ inline constexpr std::string_view kChanceScopeRegistrySha256 =
     "ce6e5b115bac55781672c828b8bea4f800a7907068d3253827f4ab7749ed89b0";
 inline constexpr std::size_t kMaxVisibleEvents =
     kMaxGameLength + kMaxChanceNodesInHistory + generated::kMaterialCount;
-inline constexpr int kStateFormatVersion = 9;
+inline constexpr int kStateFormatVersion = 11;
 inline constexpr std::string_view kStateSchemaSha256 =
-    "4bade0665310b5547aaa7c0585a0a7cf767356ad8d94fe5468898f4ecbfccd7e";
+    "9682e9b504750786d15fa744f4b53d0914034bc915485941c7264d01d9fc67ef";
 inline constexpr std::string_view kObservationSchemaSha256 =
     kStateSchemaSha256;
 
@@ -420,6 +421,7 @@ struct DuelStateData {
   std::array<std::uint32_t, kChanceScopeCount> chance_invocation_counters{};
   std::optional<PendingShuffle> pending_shuffle;
   std::optional<PendingTurn> pending_turn;
+  bool may_trigger_prepared_conspiracy = false;
   generated::BuildingType pending_opponent_building_type =
       generated::BuildingType::kNone;
   friend bool operator==(const DuelStateData&, const DuelStateData&) = default;
@@ -427,7 +429,7 @@ struct DuelStateData {
 
 inline constexpr std::size_t kMaxPendingNodes = 32;
 inline constexpr int kObservationHeaderWidth =
-    41 + static_cast<int>(kMaxPendingNodes) * 3;
+    42 + static_cast<int>(kMaxPendingNodes) * 3;
 inline constexpr int kPlacementTensorWidth = 6;
 inline constexpr int kVisibleEventTensorWidth = 14;
 inline constexpr int kObservationTensorSize =
@@ -480,6 +482,8 @@ class DuelState final : public State {
             bool enable_chance_ledger = false,
             std::vector<ChanceInvocation> chance_ledger = {});
   static void ValidateData(const DuelStateData& data);
+  std::vector<Action> ComputeLegalActions() const;
+  void InvalidateLegalActions();
   void StartShuffle(ChanceScope scope,
                     std::vector<MaterialIndex> candidates,
                     NodeFrame continuation, TerminalResult continuation_terminal,
@@ -489,6 +493,8 @@ class DuelState final : public State {
   void DoApplyAction(Action action) override;
 
   DuelStateData data_;
+  mutable std::bitset<kNumDistinctActions> legal_action_cache_;
+  mutable bool legal_action_cache_valid_ = false;
   bool chance_ledger_enabled_ = false;
   std::vector<ChanceInvocation> chance_ledger_;
 

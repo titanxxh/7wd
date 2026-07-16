@@ -356,6 +356,7 @@ void CuriaSelectionIsPrivateOrderedAndResumesDraft() {
   Check(left.InformationStateString(1) == right.InformationStateString(1));
   Check(left.ObservationTensor(1) == right.ObservationTensor(1));
   Check(left.InformationStateTensor(1) == right.InformationStateTensor(1));
+  Check(left.LegalActions() == right.LegalActions());
   CheckRoundTrip(game, left);
   CheckLegalActionsExecutable(left);
   CheckRejectedAtomically(
@@ -377,6 +378,7 @@ void CuriaSelectionIsPrivateOrderedAndResumesDraft() {
   Check(left.InformationStateString(1) == right.InformationStateString(1));
   Check(left.ObservationTensor(1) == right.ObservationTensor(1));
   Check(left.InformationStateTensor(1) == right.InformationStateTensor(1));
+  Check(left.LegalActions() == right.LegalActions());
   Check(EventCount(left, 0, duel::VisibleEventKind::kObservedAction,
                    duel::kNoMaterialIndex, return_top) == 1);
   Check(EventCount(left, 1, duel::VisibleEventKind::kObservedAction,
@@ -544,12 +546,15 @@ void CuriaConstructionOffersOnlyOwnedUnpreparedConspiracies() {
   auto& skipped = AsDuel(*skipped_base);
   skipped.ApplyAction(
       Action(generated::ActionKind::kSkipTriggerUnpreparedConspiracy));
-  Check(testing::DuelFixtureBuilder::Data(skipped).current ==
-        duel::NodeFrame{duel::NodeKind::kTriggerPreparedConspiracy, 0});
-  skipped.ApplyAction(
-      Action(generated::ActionKind::kSkipTriggerUnpreparedConspiracy));
-  Check(testing::DuelFixtureBuilder::Data(skipped).current ==
+  const auto& skipped_data = testing::DuelFixtureBuilder::Data(skipped);
+  Check(skipped_data.current ==
         duel::NodeFrame{duel::NodeKind::kPlayerTurn, 0});
+  Check(skipped_data.may_trigger_prepared_conspiracy);
+  const auto skipped_actions = skipped.LegalActions();
+  Check(std::find(
+            skipped_actions.begin(), skipped_actions.end(),
+            Action(generated::ActionKind::kTriggerConspiracy, {2})) !=
+        skipped_actions.end());
 
   const auto trigger = Action(generated::ActionKind::kTriggerConspiracy, {1});
   state->ApplyAction(trigger);
@@ -558,8 +563,10 @@ void CuriaConstructionOffersOnlyOwnedUnpreparedConspiracies() {
   Check(conspiracy.known_to == duel::kKnownToBoth);
   Check(HasFlag(conspiracy, duel::MaterialFlag::kFaceUp));
   Check(HasFlag(conspiracy, duel::MaterialFlag::kTriggered));
-  Check(testing::DuelFixtureBuilder::Data(*state).current ==
-        duel::NodeFrame{duel::NodeKind::kTriggerPreparedConspiracy, 0});
+  const auto& triggered_data = testing::DuelFixtureBuilder::Data(*state);
+  Check(triggered_data.current ==
+        duel::NodeFrame{duel::NodeKind::kPlayerTurn, 0});
+  Check(triggered_data.may_trigger_prepared_conspiracy);
   for (open_spiel::Player viewer = 0; viewer < 2; ++viewer) {
     Check(EventCount(*state, viewer,
                      duel::VisibleEventKind::kMaterialDiscovered,
@@ -578,7 +585,8 @@ void CuriaConstructionOffersOnlyOwnedUnpreparedConspiracies() {
   const auto& no_candidate_data =
       testing::DuelFixtureBuilder::Data(*no_candidate);
   Check(no_candidate_data.current ==
-        duel::NodeFrame{duel::NodeKind::kTriggerPreparedConspiracy, 0});
+        duel::NodeFrame{duel::NodeKind::kPlayerTurn, 0});
+  Check(no_candidate_data.may_trigger_prepared_conspiracy);
   Check(!no_candidate_data.pending_turn.has_value());
 }
 
@@ -967,6 +975,7 @@ void DivineTheaterSkipsEmptyDecksAndHidesThemUntilReveal() {
   };
   auto left = make_hidden_root({7, 8, 9});
   auto right = make_hidden_root({9, 8, 7});
+  Check(left->LegalActions() == right->LegalActions());
   for (open_spiel::Player viewer = 0; viewer < 2; ++viewer) {
     Check(left->ObservationString(viewer) == right->ObservationString(viewer));
     Check(left->InformationStateString(viewer) ==
@@ -1030,7 +1039,7 @@ void DivineTheaterEnkiCandidatesAndRewardArePublic() {
     const auto& token =
         Placement(unselected, duel::MaterialKind::kProgress, id);
     Check(token.zone == duel::Zone::kBox);
-    Check(token.known_to == duel::kKnownToNone);
+    Check(token.known_to == duel::kKnownToBoth);
     Check(token.flags == 0);
   }
 
@@ -1074,7 +1083,7 @@ void DivineTheaterEnkiCandidatesAndRewardArePublic() {
   Check(selected.owner == 0);
   Check(selected.known_to == duel::kKnownToBoth);
   Check(returned.zone == duel::Zone::kBox);
-  Check(returned.known_to == duel::kKnownToNone);
+  Check(returned.known_to == duel::kKnownToBoth);
   Check(testing::DuelFixtureBuilder::Data(*state).current ==
         duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
   for (open_spiel::Player viewer = 0; viewer < 2; ++viewer) {
@@ -1108,7 +1117,7 @@ void DivineTheaterReturnsEnkiRewardsBeforeImmediateVictory() {
   Check(!data.pending_turn.has_value());
   for (int id : {1, 2}) {
     Check(Placement(*state, duel::MaterialKind::kProgress, id) ==
-          duel::MaterialPlacement{duel::Zone::kBox, 0, -1, duel::kKnownToNone,
+          duel::MaterialPlacement{duel::Zone::kBox, 0, -1, duel::kKnownToBoth,
                                   0});
   }
   CheckRoundTrip(game, *state);

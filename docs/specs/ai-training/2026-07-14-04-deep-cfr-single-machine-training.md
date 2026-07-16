@@ -1,14 +1,18 @@
-# 阶段 4：单机 Deep CFR 训练
+# 阶段 4B：单机 Deep CFR 均衡与鲁棒性训练
 
 ## 路线位置
 
 前置：[External-Sampling MCCFR 与信息集验证](2026-07-14-03-mccfr-information-set-validation.md)
+
+第一方案：[单机 Masked PPO 主训练方案](2026-07-15-04a-masked-ppo-single-machine-training.md)
 
 后续：[AI 强度评测与交付](2026-07-14-05-agent-evaluation.md)
 
 ## 目标
 
 在一台机器上训练出可重复、可恢复、可评测的完整 Duel + Pantheon + Agora Deep CFR checkpoint。规则遍历使用前三阶段已验证的 C++ OpenSpiel 游戏，PHP 不进入训练进程。
+
+Deep CFR 是 Masked PPO 之后的第二训练方案，不负责提供第一个可玩 checkpoint。它主要回答两个问题：CFR 目标是否能降低阶段三封闭公共子博弈中的可利用度，以及它是否能在历史策略 cross-play 中提供比策略梯度更鲁棒的混合策略。完整游戏无法计算精确 exploitability，因此不能仅凭算法名称声称达到均衡。
 
 Deep CFR 用神经网络近似 CFR 的 advantage 和平均策略，从而避免为完整博弈树保存 tabular information set。[Deep CFR 论文](https://proceedings.mlr.press/v97/brown19b)
 
@@ -23,7 +27,8 @@ Deep CFR 用神经网络近似 CFR 的 advantage 和平均策略，从而避免�
 - 阶段三 information-set、perfect-recall 和 MCCFR 门槛全部通过；
 - C++ Release benchmark 达到阶段一门槛；
 - information-state schema 和 action schema 已冻结为版本 1；
-- schema hash、OpenSpiel commit 和 C++ engine commit 可写入 checkpoint。
+- schema hash、OpenSpiel commit 和 C++ engine commit 可写入 checkpoint；
+- 阶段 4A 已生成可由阶段五 runner 加载的 Masked PPO Baseline，作为跨算法比较基线。
 
 任一前提失败时不得通过增加训练步数掩盖。
 
@@ -196,7 +201,7 @@ checkpoint 在每个 iteration 结束时保存；累计每 100,000 traversals �
 
 训练启动和每次 resume 都先运行奇迹 P0 门禁的快速集。wonder-contract hash、material hash 或 C++ handler hash 与 checkpoint 不一致时拒绝继续；必须重新完成阶段二/三验证，再由人工决定旧样本能否迁移，不能静默复用。
 
-每个可评测里程碑导出 TorchScript 后，在 10,000 个固定 Validation observation/mask 上与 Python state dict 推理逐项比较。这些样本按阶段四小赛的 root seed、座位、decision index 顺序截取；不足 10,000 时继续使用 Validation `[30064, 30255]`，绝不读取 Test。合法动作概率最大绝对误差不超过 `1e-6`，argmax Action ID 零差异；未通过时不得进入阶段五。
+每个可评测里程碑导出 TorchScript 后，在 10,000 个固定 Validation information-state/mask 上与 Python state dict 推理逐项比较。这些样本按阶段 4B 小赛的 root seed、座位、decision index 顺序截取；不足 10,000 时继续使用 Validation `[30064, 30255]`，绝不读取 Test。合法动作概率最大绝对误差不超过 `1e-6`，argmax Action ID 零差异；未通过时不得进入阶段五。
 
 ## Scaling curve
 
@@ -238,7 +243,7 @@ checkpoint 在每个 iteration 结束时保存；累计每 100,000 traversals �
 
 loss 只用于诊断，不能单独作为强度或收敛证明。
 
-每 10 个 iterations 及每个里程碑，使用第五阶段 deterministic schedule 和 sampled-policy 协议，在 Validation root seed `[30000, 30063]` 上对 `uniform_random` 运行双座位 `64 × 2 = 128` 局。该固定小赛只生成曲线和故障信号，不代替第五阶段发布统计。
+每 10 个 iterations 及每个里程碑，使用第五阶段 deterministic schedule 和 sampled-policy 协议，在 Validation root seed `[30000, 30063]` 上对 `uniform_random` 和阶段 4A Masked PPO Baseline 分别运行双座位 `64 × 2 = 128` 局。该固定小赛只生成曲线和故障信号，不代替第五阶段发布统计。
 
 ## 确定性检查
 
@@ -269,7 +274,8 @@ loss 只用于诊断，不能单独作为强度或收敛证明。
 - `10^7` candidate 的 traversal 和权重拟合未使用 Validation/Test；可在固定 Validation 上选择 checkpoint，但未接触 Test；
 - 阶段二和阶段三的规则、隐私与信息集测试继续全部通过；
 - 奇迹 P0 门禁保持 `16/16 + 10/10`，训练日志中没有任何 wonder contract assertion；
-- candidate 交给第五阶段统一决定是否晋级，不能仅凭训练 loss 发布。
+- candidate 交给第五阶段统一决定是否晋级，不能仅凭训练 loss 发布；
+- candidate 必须与 Masked PPO candidate 进入同一份跨算法报告；头对头胜率、阶段三子博弈 exploitability 和资源成本分别报告，不能只选对本算法有利的单项指标。
 
 ## Stretch gate
 
@@ -278,7 +284,7 @@ loss 只用于诊断，不能单独作为强度或收敛证明。
 ## 非目标
 
 - 不做超参数大搜索；
-- 不实现 ReBeL、Student of Games、R-NaD、PPO 或 AlphaZero；
+- 不修改阶段 4A Masked PPO，不实现 ReBeL、Student of Games、R-NaD 或 AlphaZero；
 - 不计算完整游戏精确 exploitability；
 - 不做多机或云端训练；
 - 不接入 BGA 线上对局或浏览器 UI；

@@ -296,6 +296,38 @@ void OpponentBuildingEffectsAutoSkipWithoutATarget() {
   }
 }
 
+void OpponentBuildingChoicePrecedesMilitaryTokenEffect() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  for (const auto& [wonder, target] :
+       std::array<std::array<int, 2>, 2>{{{{9, 2}}, {{12, 7}}}}) {
+    auto builder = TurnBuilder(game, 0, 1, 2);
+    PlaceDraftPair(builder);
+    PlaceWonder(builder, wonder, 0);
+    builder.SetPlacement(
+        {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(target)},
+        Owned(target, 1, true));
+    auto state = builder.Build();
+    state->ApplyAction(Action(generated::ActionKind::kConstructWonder,
+                              {1, static_cast<std::int16_t>(wonder)}));
+
+    Check(testing::DuelFixtureBuilder::Data(*state).current ==
+          duel::NodeFrame{
+              duel::NodeKind::kChooseOpponentBuilding, 0,
+              duel::MaterialNodeSource(
+                  Material(duel::MaterialKind::kWonder, wonder))});
+    Check(testing::DuelFixtureBuilder::Data(*state).tracks.conflict_position ==
+          3);
+    CheckRoundTrip(game, *state);
+
+    state->ApplyAction(Action(generated::ActionKind::kChooseOpponentBuilding,
+                              {static_cast<std::int16_t>(target)}));
+    Check(testing::DuelFixtureBuilder::Data(*state).current ==
+          duel::NodeFrame{duel::NodeKind::kPlaceInfluenceForced, 0,
+                          duel::MilitaryTokenNodeSource(2)});
+    CheckRoundTrip(game, *state);
+  }
+}
+
 void OpponentBuildingEffectsShortCircuitOnMilitaryVictory() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   for (const auto& [wonder, target] :
@@ -380,13 +412,31 @@ void AppianWayChangesOnlyTreasuriesAndKeepsTheExtraTurn() {
       CheckRoundTrip(game, *state);
     }
   }
+  {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 24}, Draft(2, 5, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 26}, Draft(2, 5, 7));
+    PlaceWonder(builder, 11, 0);
+    builder.SetCoins(1, 2)
+        .SetSenate(1, {1, 0, 0, 0, 0, 0}, 11)
+        .SetPlacement(
+            {duel::MaterialKind::kDecree, 14},
+            {duel::Zone::kBoard, 11, -1, duel::kKnownToBoth,
+             Flags({duel::MaterialFlag::kFaceUp})});
+    auto state = builder.Build();
+    state->ApplyAction(
+        Action(generated::ActionKind::kConstructWonder, {24, 11}));
+    Check(testing::DuelFixtureBuilder::Data(*state).players[1].coins == 2);
+    CheckRoundTrip(game, *state);
+  }
   Check(ScoreWithWonder(game, 11) == 3);
 }
 
 int main() {
+  AppianWayChangesOnlyTreasuriesAndKeepsTheExtraTurn();
+  OpponentBuildingChoicePrecedesMilitaryTokenEffect();
   OpponentBuildingTargetsAreExactPublicAndAtomic();
   OpponentBuildingEffectsAutoSkipWithoutATarget();
   OpponentBuildingEffectsShortCircuitOnMilitaryVictory();
   SphinxGrantsSixPointsAndExactlyOneUsableExtraTurn();
-  AppianWayChangesOnlyTreasuriesAndKeepsTheExtraTurn();
 }

@@ -43,3 +43,32 @@ file(
 if(NOT persisted_build_type STREQUAL "BUILD_TYPE:STRING=Release")
   message(FATAL_ERROR "Expected persisted Release, got ${persisted_build_type}")
 endif()
+
+set(cmake_build_type_dir "${TEST_BINARY_DIR}-cmake-build-type")
+file(REMOVE_RECURSE "${cmake_build_type_dir}")
+execute_process(
+  COMMAND
+    "${CMAKE_COMMAND}" -E env --unset=BUILD_TYPE -- ${configure_command}
+    "-B${cmake_build_type_dir}"
+    -DCMAKE_BUILD_TYPE=Release
+  RESULT_VARIABLE cmake_build_type_result
+  OUTPUT_VARIABLE cmake_build_type_output
+  ERROR_VARIABLE cmake_build_type_error
+)
+if(NOT cmake_build_type_result EQUAL 0)
+  message(
+    FATAL_ERROR
+    "CMAKE_BUILD_TYPE Release configure failed:\n${cmake_build_type_output}\n${cmake_build_type_error}"
+  )
+endif()
+
+file(
+  STRINGS "${cmake_build_type_dir}/CMakeCache.txt" cmake_open_spiel_build_type
+  REGEX "^BUILD_TYPE:STRING="
+)
+if(NOT cmake_open_spiel_build_type STREQUAL "BUILD_TYPE:STRING=Release")
+  message(
+    FATAL_ERROR
+    "Expected CMAKE_BUILD_TYPE to select OpenSpiel Release, got ${cmake_open_spiel_build_type}"
+  )
+endif()

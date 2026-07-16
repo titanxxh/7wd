@@ -87,6 +87,35 @@ test('influence actions select the lowest chamber from state args', () => {
   });
 });
 
+test('coverage influence prioritizes a chamber with a face-down decree', () => {
+  const senateSituation = {
+    chambers: {
+      1: { 1: 0, 2: 0, controller: null },
+      2: { 1: 0, 2: 0, controller: null },
+      3: { 1: 0, 2: 0, controller: null },
+    },
+  };
+  const decreesSituation = [
+    { id: 6, type_arg: 1, location_arg: 11 },
+    { id: 17, type_arg: 0, location_arg: 21 },
+    { id: 17, type_arg: 0, location_arg: 31 },
+  ];
+
+  assert.deepEqual(chooseAction(view('placeInfluence', { senateSituation }, 1, {
+    decreesSituation,
+  }), 'coverage', []), {
+    action: 'actionPlaceInfluence',
+    data: { chamber: 2 },
+  });
+  assert.deepEqual(chooseAction(view('senateActions', {
+    senateSituation,
+    senateActionsSection: 2,
+  }, 1, { decreesSituation }), 'coverage', []), {
+    action: 'actionPlaceInfluence',
+    data: { chamber: 3 },
+  });
+});
+
 test('influence movement uses the lowest owned chamber and its next neighbor', () => {
   const senateSituation = {
     chambers: {

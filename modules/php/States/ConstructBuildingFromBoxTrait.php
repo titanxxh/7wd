@@ -33,7 +33,7 @@ trait ConstructBuildingFromBoxTrait {
         if ($cardInfo['location'] != 'box') {
             throw new \BgaUserException( clienttranslate("The building you selected is not available.") );
         }
-        if ($building->age > 3) {
+        if ($building->age > (int)$this->getGameStateValue(self::VALUE_CURRENT_AGE)) {
             throw new \BgaUserException( clienttranslate("The building you selected is not available.") );
         }
 

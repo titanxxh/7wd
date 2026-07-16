@@ -131,9 +131,37 @@ function(seven_wonders_duel_add_openspiel)
   set(ENV{OPEN_SPIEL_ENABLE_PYTHON_MISC} OFF)
   if(DEFINED ENV{BUILD_TYPE} AND NOT "$ENV{BUILD_TYPE}" STREQUAL "")
     set(BUILD_TYPE "$ENV{BUILD_TYPE}" CACHE STRING "OpenSpiel build type" FORCE)
+  elseif(CMAKE_BUILD_TYPE)
+    set(
+      BUILD_TYPE "${CMAKE_BUILD_TYPE}"
+      CACHE STRING "OpenSpiel build type" FORCE
+    )
+    set(ENV{BUILD_TYPE} "${CMAKE_BUILD_TYPE}")
   elseif(BUILD_TYPE)
     set(ENV{BUILD_TYPE} "${BUILD_TYPE}")
   endif()
+  set_property(
+    GLOBAL PROPERTY
+    SEVEN_WONDERS_DUEL_OPEN_SPIEL_TEST_ROOT "${overlay}/open_spiel"
+  )
+  function(add_test)
+    get_property(
+      open_spiel_test_root GLOBAL PROPERTY
+      SEVEN_WONDERS_DUEL_OPEN_SPIEL_TEST_ROOT
+    )
+    string(FIND "${CMAKE_CURRENT_SOURCE_DIR}" "${open_spiel_test_root}" prefix)
+    if(prefix EQUAL 0)
+      _add_test(${ARGV})
+      if(ARGV0 STREQUAL "NAME")
+        set(test_name "${ARGV1}")
+      else()
+        set(test_name "${ARGV0}")
+      endif()
+      set_property(TEST "${test_name}" PROPERTY DISABLED TRUE)
+      return()
+    endif()
+    _add_test(${ARGV})
+  endfunction()
   add_subdirectory("${overlay}/open_spiel" "${CMAKE_BINARY_DIR}/open_spiel-build")
 
   add_test(

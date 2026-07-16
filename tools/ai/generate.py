@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPORTER = ROOT / "tools/ai/export_material.php"
 SCHEMA_PATH = ROOT / "tools/ai/action_schema.json"
 ACTION_SOURCE = ROOT / "sevenwondersduel.action.php"
+WONDER_CONTRACTS_PATH = ROOT / "tools/ai/wonder_contracts.json"
 GENERATED = ROOT / "cpp/generated"
 UNUSED_ARGUMENT = -32768
 EXPECTED_MATERIAL_COUNTS = {
@@ -379,7 +380,9 @@ def render_array(name, type_name, items, initializer):
     return "\n".join(lines)
 
 
-def render_material_header(material, input_hashes, input_sha256):
+def render_material_header(
+    material, input_hashes, input_sha256, wonder_contract_sha256
+):
     counts = material["categories"]
     category_hashes = material["category_sha256"]
     return f'''#ifndef SEVEN_WONDERS_DUEL_CPP_GENERATED_MATERIAL_DATA_H_
@@ -470,6 +473,7 @@ inline constexpr std::array<std::size_t, kMaterialKindCount> kMaterialCategoryCo
 }}}};
 inline constexpr std::string_view kMaterialSha256 = {cpp_string(material["material_sha256"])};
 inline constexpr std::string_view kMaterialInputSha256 = {cpp_string(input_sha256)};
+inline constexpr std::string_view kWonderContractSha256 = {cpp_string(wonder_contract_sha256)};
 inline constexpr std::array<std::string_view, kMaterialKindCount> kMaterialCategorySha256{{{{
     {", ".join(cpp_string(category_hashes[name]) for name in MATERIAL_CATEGORIES)}
 }}}};
@@ -675,9 +679,15 @@ std::optional<ActionId> ParseAction(std::string_view text) {{
 
 
 def build_outputs(material, schema, actions):
+    wonder_contract_sha256 = sha256_value(
+        json.loads(WONDER_CONTRACTS_PATH.read_text())
+    )
     input_hashes = dict(material["source_sha256"])
     input_hashes["sevenwondersduel.action.php"] = sha256_bytes(ACTION_SOURCE.read_bytes())
     input_hashes["tools/ai/action_schema.json"] = sha256_bytes(SCHEMA_PATH.read_bytes())
+    input_hashes["tools/ai/wonder_contracts.json"] = sha256_bytes(
+        WONDER_CONTRACTS_PATH.read_bytes()
+    )
     input_hashes["tools/ai/generate.py"] = sha256_bytes(Path(__file__).read_bytes())
     input_hashes = dict(sorted(input_hashes.items()))
     input_sha256 = sha256_value(input_hashes)
@@ -698,6 +708,7 @@ def build_outputs(material, schema, actions):
         "material_count": sum(len(items) for items in material["categories"].values()),
         "action_sha256": action_sha256,
         "material_sha256": material["material_sha256"],
+        "wonder_contract_sha256": wonder_contract_sha256,
         "input_sha256": input_sha256,
         "category_counts": {
             category: len(items) for category, items in material["categories"].items()
@@ -707,7 +718,7 @@ def build_outputs(material, schema, actions):
     }
     outputs = {
         GENERATED / "material_data.h": render_material_header(
-            material, input_hashes, input_sha256
+            material, input_hashes, input_sha256, wonder_contract_sha256
         ),
         GENERATED / "material_data.cc": render_material_source(material, input_hashes),
         GENERATED / "action_registry.h": render_action_header(schema, action_sha256),

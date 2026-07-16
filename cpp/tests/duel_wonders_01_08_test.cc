@@ -802,6 +802,7 @@ void GreatLibraryPrivateCandidatesRemainInPerfectRecall() {
   Check(left.InformationStateTensor(0) != right.InformationStateTensor(0));
   Check(left.InformationStateString(1) == right.InformationStateString(1));
   Check(left.InformationStateTensor(1) == right.InformationStateTensor(1));
+  Check(left.LegalActions() == right.LegalActions());
 }
 
 void PiraeusProvidesManufacturedGoodsAndOneExtraTurn() {

@@ -32,6 +32,7 @@ trait PlaceInfluenceTrait {
 
     public function shouldSkipPlaceInfluence() {
         if (Player::getActive()->getCubes() == 0) {
+            $this->setGameStateValue(self::VALUE_OPTIONAL_PLACE_INFLUENCE, 0);
             // Player has no more cubes to place, so skip this state
             $this->notifyAllPlayers(
                 'message',

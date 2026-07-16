@@ -1,14 +1,16 @@
 # 阶段 3：External-Sampling MCCFR 与信息集验证
 
+> 状态：2026-07-16 已验收通过，见[阶段 3 验收报告](../../reports/ai-training/2026-07-15-stage3-validation.md)。
+
 ## 路线位置
 
 前置：[PHP/C++ 规则差分验证](2026-07-14-02-php-cpp-rule-parity.md)
 
-后续：[单机 Deep CFR 训练](2026-07-14-04-deep-cfr-single-machine-training.md)
+后续：[单机 Masked PPO 主训练方案](2026-07-15-04a-masked-ppo-single-machine-training.md)；第二方案：[单机 Deep CFR 均衡与鲁棒性训练](2026-07-14-04-deep-cfr-single-machine-training.md)
 
 ## 目标
 
-在投入完整 Deep CFR 训练前，验证三件事：
+在投入任何完整规则神经网络训练前，验证三件事：
 
 1. OpenSpiel 游戏满足两人零和不完全信息博弈的结构要求；
 2. information set 没有隐藏信息泄漏，并保持 perfect recall；
@@ -24,7 +26,7 @@ External-Sampling MCCFR 在遍历当前更新玩家时枚举其全部动作，�
 
 - 使用固定 OpenSpiel 提交中已有的 External-Sampling MCCFR，不重写求解器；
 - 先在 OpenSpiel 自带 Kuhn Poker 上验证工具链；
-- Duel 验证使用真实可达状态的晚局子树，不发明一套“迷你 Duel”规则；
+- Duel 验证使用固定合法轨迹或阶段二已验证 contract 前缀形成的晚局状态，不发明一套“迷你 Duel”规则；
 - tabular strategy 只用于这些受限子树；
 - 所有 solver 和轨迹测试都使用明确的固定 seed；
 - 完整游戏不计算精确 exploitability，因为其博弈树不可穷举。
@@ -36,7 +38,7 @@ External-Sampling MCCFR 在遍历当前更新玩家时枚举其全部动作，�
 
 不能从一个固定全部暗牌的 `DuelState::Serialize()` 直接截断子树：这会把根部隐藏世界泄漏为唯一世界，并切断跨根 information set。每个夹具实现为只用于测试的 `DuelSubgame` wrapper `Game`：
 
-1. 选择完整游戏中的真实公共历史边界；
+1. 选择固定合法轨迹中的公共历史边界，或复用阶段二已经过 PHP/C++ 契约验证的合法状态前缀；
 2. 枚举与双方公共知识一致的全部可达隐藏历史；
 3. 按原始 chance reach probability 归一化；
 4. `DuelSubgame::NewInitialState()` 返回一个根 chance node；
@@ -45,11 +47,10 @@ External-Sampling MCCFR 在遍历当前更新玩家时枚举其全部动作，�
 
 测试必须证明根部分布对 information set 封闭：夹具包含任一 information state 时，也包含该公共根下与之兼容的全部隐藏世界；根 chance outcome 本身不进入玩家 observation。用于生成公共历史的玩家动作固定且不依赖隐藏信息，因此条件权重只由 chance probability 决定。
 
-夹具保存：
+夹具保存或在构建时派生：
 
-- 公共 action 前缀和版本化 public-state hash；
-- 每个兼容世界的 `DuelState::Serialize()`、chance 前缀和归一化概率；
-- 两位玩家在每个世界中的 information-state string；
+- 每个兼容世界的标签、`DuelState::Serialize()` 和归一化概率；
+- 两位玩家在每个世界中的 observation、information-state string/tensor 和合法动作；
 - 根 information-set closure 审计结果；
 - 完整枚举节点数上限。
 
@@ -66,7 +67,7 @@ OpenSpiel 的 External-Sampling MCCFR 每轮从 `Game::NewInitialState()` 启动
 | Pantheon 私有选择 | 神祇候选、Enki Progress Token 和返回牌序知识 |
 | Agora 议会终局 | 隐藏法令、影响力动作和政治即时胜利 |
 
-如一个夹具无法同时保持信息集封闭、真实可达和小于节点上限，应选择更晚的公共历史边界，而不是固定暗牌或删减规则。
+如一个夹具无法同时保持信息集封闭、合法状态和小于节点上限，应选择更晚的公共历史边界或阶段二已验证的 contract 前缀，而不是固定暗牌、删减规则或修改终局收益。
 
 其中必须至少包含三条奇迹专用信息集夹具：
 
@@ -135,7 +136,7 @@ information_state -> player-visible history + own action history
 
 ## MCCFR 基准
 
-本文所有 exploitability 门槛都指固定 OpenSpiel 提交的 `open_spiel.python.algorithms.exploitability.exploitability(game, average_policy)`：终局 utility 固定为 `[-1, 1]`，两人零和时该值等于 `NashConv / 2`。报告同时输出 exploitability 和 NashConv，阈值只与前者比较；不得把 NashConv 代入同一阈值。
+本文所有 exploitability 门槛都指固定 OpenSpiel 提交的原生 C++ `open_spiel::algorithms::Exploitability(game, average_policy)`：终局 utility 固定为 `[-1, 1]`，两人零和时该值等于 `NashConv / 2`。`ExpectedReturns` 和 `NashConv` 显式使用 state-based policy 查询，使 MCCFR 尚未访问的信息集按 `UniformPolicy` 回退；报告同时输出 exploitability 和 NashConv，阈值只与前者比较，不得把 NashConv 代入同一阈值。
 
 ### Kuhn Poker
 

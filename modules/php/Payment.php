@@ -14,6 +14,7 @@ class Payment extends PaymentPlan
     public $militaryPoliorceticsPositions = [];
     public $militaryRemoveMinerva = false;
     public $militaryOpponentPays = 0;
+    public $militaryRemainingSteps = 0;
 
     public $selectProgressToken = false;
     public $urbanismAward = 0;

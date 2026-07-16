@@ -36,6 +36,14 @@ function targetChamber(args, section, playerId) {
     ?? chambers[0];
 }
 
+function faceDownDecreeChamber(view, section) {
+  return (view.gamedatas.decreesSituation ?? [])
+    .filter(card => Number(card.type_arg) === 0)
+    .map(card => Math.floor(Number(card.location_arg) / 10))
+    .filter(chamber => !section || Math.ceil(chamber / 2) === Number(section))
+    .sort((left, right) => left - right)[0];
+}
+
 function availableCards(view, args) {
   const playerId = view.gamedatas.me_id;
   return (args.draftpool?.cards ?? [])
@@ -141,7 +149,9 @@ export function chooseAction(view, profile, trace) {
     const section = name === 'senateActions' ? args.senateActionsSection : null;
     const chamber = profile === 'political' && view.gamedatas.me_id === 1
       ? targetChamber(args, section, 1)
-      : firstChamber(args, section);
+      : profile === 'coverage'
+        ? faceDownDecreeChamber(view, section) ?? firstChamber(args, section)
+        : firstChamber(args, section);
     return { action: 'actionPlaceInfluence', data: { chamber } };
   }
   if (name === 'moveInfluence') {

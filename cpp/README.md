@@ -15,6 +15,19 @@ PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python \
   python3 -m unittest cpp/tests/python/test_registration.py
 ```
 
+完整轨迹与性能验收：
+
+```bash
+ctest --test-dir /tmp/seven-wonders-duel-clang \
+  -R '^duel_trajectory_test$' --output-on-failure
+/tmp/seven-wonders-duel-clang/duel_benchmark --smoke
+/tmp/seven-wonders-duel-clang/duel_benchmark
+```
+
+完整 benchmark 执行五轮，每轮分别测量 30 秒单线程和 30 秒 32 worker。
+验收数据见[阶段 1 报告](../docs/reports/ai-training/2026-07-15-stage1-validation.md)。
+阶段 2 的 PHP/C++ 差分和阶段 3 的信息集/MCCFR 门禁均已通过；训练仍须遵守阶段 4A/4B 规格及其 checkpoint schema。
+
 `FETCHCONTENT_BASE_DIR` 可复用下载缓存。完全离线时，可给 CMake 传入
 `FETCHCONTENT_SOURCE_DIR_OPEN_SPIEL`、`FETCHCONTENT_SOURCE_DIR_OPEN_SPIEL_ABSEIL`、
 `FETCHCONTENT_SOURCE_DIR_OPEN_SPIEL_JSON`、`FETCHCONTENT_SOURCE_DIR_OPEN_SPIEL_PYBIND11`、

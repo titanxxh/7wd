@@ -1,0 +1,333 @@
+{
+  "version": 1,
+  "contracts": [
+    {
+      "id": "W01",
+      "wonder_id": 1,
+      "name": "The Pyramids",
+      "seed": 3,
+      "victory_points": 9,
+      "coin_reward": 0,
+      "military": 0,
+      "extra_turn": false,
+      "special": "none",
+      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
+      "cpp_tests": ["PyramidsPaymentFoundationAndVictoryPointsAreExact"],
+      "diff_test": "test_W01_pyramids_contract_matches"
+    },
+    {
+      "id": "W02",
+      "wonder_id": 2,
+      "name": "The Colossus",
+      "seed": 1,
+      "victory_points": 3,
+      "coin_reward": 0,
+      "military": 2,
+      "extra_turn": false,
+      "special": "conflict_movement",
+      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
+      "cpp_tests": ["ColossusMovesBothDirectionsAndCanWinImmediately"],
+      "diff_test": "test_W02_colossus_contract_matches"
+    },
+    {
+      "id": "W03",
+      "wonder_id": 3,
+      "name": "The Great Lighthouse",
+      "seed": 5,
+      "victory_points": 4,
+      "coin_reward": 0,
+      "military": 0,
+      "extra_turn": false,
+      "special": "raw_resource_choice",
+      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
+      "cpp_tests": ["GreatLighthouseProvidesOneRawResourceOnlyAfterConstruction"],
+      "diff_test": "test_W03_great_lighthouse_contract_matches"
+    },
+    {
+      "id": "W04",
+      "wonder_id": 4,
+      "name": "The Temple of Artemis",
+      "seed": 2,
+      "victory_points": 0,
+      "coin_reward": 12,
+      "military": 0,
+      "extra_turn": true,
+      "special": "coin_reward",
+      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
+      "cpp_tests": ["TempleOfArtemisPaysThenGrantsCoinsAndOneExtraTurn"],
+      "diff_test": "test_W04_temple_of_artemis_contract_matches"
+    },
+    {
+      "id": "W05",
+      "wonder_id": 5,
+      "name": "The Mausoleum",
+      "seed": 4,
+      "victory_points": 2,
+      "coin_reward": 0,
+      "military": 0,
+      "extra_turn": false,
+      "special": "construct_discarded_building",
+      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
+      "cpp_tests": [
+        "MausoleumSkipsEmptyDiscardAndBuildsOnePublicCandidateForFree",
+        "MausoleumFreeBuildingPreservesScientificAndMilitaryChains",
+        "MausoleumCoinBoundClosesAfterBuildingADiscardedYellowCard"
+      ],
+      "diff_test": "test_W05_mausoleum_contract_matches"
+    },
+    {
+      "id": "W06",
+      "wonder_id": 6,
+      "name": "The Great Library",
+      "seed": 1,
+      "victory_points": 4,
+      "coin_reward": 0,
+      "military": 0,
+      "extra_turn": false,
+      "special": "progress_token_from_box",
+      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
+      "cpp_tests": [
+        "GreatLibraryUsesTwoChanceScopesAndAPrivateExactChoice",
+        "GreatLibraryHandlesSmallAndEmptyBoxesWithoutADeadEnd",
+        "GreatLibraryProgressScienceCanWinImmediately",
+        "GreatLibraryPrivateCandidatesRemainInPerfectRecall"
+      ],
+      "diff_test": "test_W06_great_library_contract_matches"
+    },
+    {
+      "id": "W07",
+      "wonder_id": 7,
+      "name": "Piraeus",
+      "seed": 3,
+      "victory_points": 2,
+      "coin_reward": 0,
+      "military": 0,
+      "extra_turn": true,
+      "special": "manufactured_resource_choice",
+      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
+      "cpp_tests": ["PiraeusProvidesManufacturedGoodsAndOneExtraTurn"],
+      "diff_test": "test_W07_piraeus_contract_matches"
+    },
+    {
+      "id": "W08",
+      "wonder_id": 8,
+      "name": "The Hanging Gardens",
+      "seed": 2,
+      "victory_points": 3,
+      "coin_reward": 6,
+      "military": 0,
+      "extra_turn": true,
+      "special": "coin_reward",
+      "cpp_file": "cpp/tests/duel_wonders_01_08_test.cc",
+      "cpp_tests": ["HangingGardensGrantsCoinsPointsAndOneExtraTurn"],
+      "diff_test": "test_W08_hanging_gardens_contract_matches"
+    },
+    {
+      "id": "W09",
+      "wonder_id": 9,
+      "name": "The Statue of Zeus",
+      "seed": 8,
+      "victory_points": 3,
+      "coin_reward": 0,
+      "military": 1,
+      "extra_turn": false,
+      "special": "discard_opponent_brown_building",
+      "cpp_file": "cpp/tests/duel_wonders_09_12_test.cc",
+      "cpp_tests": [
+        "OpponentBuildingTargetsAreExactPublicAndAtomic",
+        "OpponentBuildingEffectsAutoSkipWithoutATarget",
+        "OpponentBuildingEffectsShortCircuitOnMilitaryVictory"
+      ],
+      "diff_test": "test_W09_statue_of_zeus_contract_matches"
+    },
+    {
+      "id": "W10",
+      "wonder_id": 10,
+      "name": "The Sphinx",
+      "seed": 1,
+      "victory_points": 6,
+      "coin_reward": 0,
+      "military": 0,
+      "extra_turn": true,
+      "special": "none",
+      "cpp_file": "cpp/tests/duel_wonders_09_12_test.cc",
+      "cpp_tests": ["SphinxGrantsSixPointsAndExactlyOneUsableExtraTurn"],
+      "diff_test": "test_W10_sphinx_contract_matches"
+    },
+    {
+      "id": "W11",
+      "wonder_id": 11,
+      "name": "The Appian Way",
+      "seed": 3,
+      "victory_points": 3,
+      "coin_reward": 3,
+      "military": 0,
+      "extra_turn": true,
+      "special": "opponent_coin_loss",
+      "cpp_file": "cpp/tests/duel_wonders_09_12_test.cc",
+      "cpp_tests": ["AppianWayChangesOnlyTreasuriesAndKeepsTheExtraTurn"],
+      "diff_test": "test_W11_appian_way_contract_matches"
+    },
+    {
+      "id": "W12",
+      "wonder_id": 12,
+      "name": "Circus Maximus",
+      "seed": 1,
+      "victory_points": 3,
+      "coin_reward": 0,
+      "military": 1,
+      "extra_turn": false,
+      "special": "discard_opponent_grey_building",
+      "cpp_file": "cpp/tests/duel_wonders_09_12_test.cc",
+      "cpp_tests": [
+        "OpponentBuildingTargetsAreExactPublicAndAtomic",
+        "OpponentBuildingEffectsAutoSkipWithoutATarget",
+        "OpponentBuildingEffectsShortCircuitOnMilitaryVictory"
+      ],
+      "diff_test": "test_W12_circus_maximus_contract_matches"
+    },
+    {
+      "id": "W13",
+      "wonder_id": 13,
+      "name": "Curia Julia",
+      "seed": 1,
+      "victory_points": 0,
+      "coin_reward": 6,
+      "military": 0,
+      "extra_turn": true,
+      "special": "trigger_unprepared_conspiracy",
+      "cpp_file": "cpp/tests/duel_wonders_13_16_test.cc",
+      "cpp_tests": [
+        "CuriaSelectionIsPrivateOrderedAndResumesDraft",
+        "CuriaAutomaticSelectionWaitsForItsPrivateChain",
+        "CuriaConstructionOffersOnlyOwnedUnpreparedConspiracies"
+      ],
+      "diff_test": "test_W13_curia_julia_contract_matches"
+    },
+    {
+      "id": "W14",
+      "wonder_id": 14,
+      "name": "Knossos",
+      "seed": 1,
+      "victory_points": 3,
+      "coin_reward": 0,
+      "military": 0,
+      "extra_turn": false,
+      "special": "place_and_move_influence",
+      "cpp_file": "cpp/tests/duel_wonders_13_16_test.cc",
+      "cpp_tests": [
+        "KnossosSelectionSupportsPlaceSkipAndAutomaticAcquisition",
+        "KnossosConstructionPlacesThenMovesAdjacentInfluence",
+        "KnossosControlRevealsTheDecreePublicly",
+        "KnossosPoliticalVictoryStopsBeforeMove"
+      ],
+      "diff_test": "test_W14_knossos_contract_matches"
+    },
+    {
+      "id": "W15",
+      "wonder_id": 15,
+      "name": "The Sanctuary",
+      "seed": 1,
+      "victory_points": 0,
+      "coin_reward": 0,
+      "military": 0,
+      "extra_turn": true,
+      "special": "pantheon_discount",
+      "cpp_file": "cpp/tests/duel_wonders_13_16_test.cc",
+      "cpp_tests": ["SanctuaryCostAppliesGateThenDiscountsThenFloor"],
+      "diff_test": "test_W15_sanctuary_contract_matches"
+    },
+    {
+      "id": "W16",
+      "wonder_id": 16,
+      "name": "The Divine Theater",
+      "seed": 1,
+      "victory_points": 2,
+      "coin_reward": 0,
+      "military": 0,
+      "extra_turn": false,
+      "special": "activate_divinity",
+      "cpp_file": "cpp/tests/duel_wonders_13_16_test.cc",
+      "cpp_tests": [
+        "DivineTheaterUsesOnlyNonemptyDecksAndPublicOrder",
+        "DivineTheaterSkipsEmptyDecksAndHidesThemUntilReveal",
+        "DivineTheaterEnkiCandidatesAndRewardArePublic",
+        "DivineTheaterReturnsEnkiRewardsBeforeImmediateVictory",
+        "DivineTheaterPreservesRewardsFromPreviouslyRevealedEnki"
+      ],
+      "diff_test": "test_W16_divine_theater_contract_matches"
+    }
+  ],
+  "cross_contracts": [
+    {
+      "id": "W-SEVENTH",
+      "evidence": [
+        ["cpp/tests/duel_base_game_test.cc", "ThreeMainActionsHaveCanonicalStateChanges"]
+      ]
+    },
+    {
+      "id": "W-THEOLOGY",
+      "evidence": [
+        ["cpp/tests/duel_buildings_progress_test.cc", "TheologyAndUrbanismAffectOnlyFutureMatchingConstruction"]
+      ]
+    },
+    {
+      "id": "W-AGE-END",
+      "evidence": [
+        ["cpp/tests/duel_buildings_progress_test.cc", "TheologyAndUrbanismAffectOnlyFutureMatchingConstruction"],
+        ["cpp/tests/duel_wonders_13_16_test.cc", "CuriaConstructionOffersOnlyOwnedUnpreparedConspiracies"]
+      ]
+    },
+    {
+      "id": "W-DECREE-14",
+      "evidence": [
+        ["cpp/tests/duel_decrees_test.cc", "DecreeFourteenRewardsEveryAgeAndEitherController"],
+        ["cpp/tests/duel_decrees_test.cc", "DecreeFourteenRewardsFreeAndTerminalWonderConstruction"]
+      ]
+    },
+    {
+      "id": "W-IMMEDIATE-VICTORY",
+      "evidence": [
+        ["cpp/tests/duel_wonders_09_12_test.cc", "OpponentBuildingEffectsShortCircuitOnMilitaryVictory"],
+        ["cpp/tests/duel_wonders_13_16_test.cc", "KnossosPoliticalVictoryStopsBeforeMove"]
+      ]
+    },
+    {
+      "id": "W-REMOVAL",
+      "evidence": [
+        ["cpp/tests/duel_divinities_09_16_test.cc", "AnubisDeconstructsEitherPlayersWonderAndAllowsRebuilding"],
+        ["cpp/tests/duel_divinities_09_16_test.cc", "AnubisDoesNotRestoreTheEighthWonder"],
+        ["cpp/tests/duel_conspiracies_09_16_test.cc", "CheckSabotage"],
+        ["cpp/tests/duel_conspiracies_09_16_test.cc", "CheckSabotageDoesNotRestoreTheEighthWonder"]
+      ]
+    },
+    {
+      "id": "W-SACRIFICE",
+      "evidence": [
+        ["cpp/tests/duel_base_game_test.cc", "ThreeMainActionsHaveCanonicalStateChanges"]
+      ]
+    },
+    {
+      "id": "W-DRAFT",
+      "evidence": [
+        ["cpp/tests/duel_base_game_test.cc", "FixedSetupSelectsEightWondersAndStartsAgeOne"],
+        ["cpp/tests/duel_wonders_13_16_test.cc", "CuriaAutomaticSelectionWaitsForItsPrivateChain"],
+        ["cpp/tests/duel_wonders_13_16_test.cc", "ConsecutiveSpecialWondersWorkInTheSecondDraftRound"]
+      ]
+    },
+    {
+      "id": "W-PAYMENT-ENTRY",
+      "evidence": [
+        ["cpp/tests/duel_wonders_01_08_test.cc", "PyramidsPaymentFoundationAndVictoryPointsAreExact"],
+        ["cpp/tests/duel_payment_test.cc", "ArchitectureDiscountsAtMostTwoFutureWonderResources"]
+      ]
+    },
+    {
+      "id": "W-TRANSFER",
+      "evidence": [
+        ["cpp/tests/duel_divinities_09_16_test.cc", "RaTransfersAnOpponentWonderAsTheFifthWithoutSelectionEffects"],
+        ["cpp/tests/duel_conspiracies_01_08_test.cc", "CheckExtortion"]
+      ]
+    }
+  ]
+}

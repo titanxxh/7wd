@@ -16,11 +16,7 @@ trait ChooseDivinityFromDeckTrait {
     public function argChooseDivinityFromDeck() {
         $determineTypeCard = $this->divinityDeck->getCardOnTop('selection');
         $data = [
-            '_private' => [ // Using "_private" keyword, all data inside this array will be made private
-                Player::getActive()->id => [ // Using "active" keyword inside "_private", you select active player(s)
-                    'divinities' => $this->divinityDeck->getCardsInLocation('selection') // will be send only to active player(s)
-                ],
-            ],
+            'divinities' => $this->divinityDeck->getCardsInLocation('selection'),
             'i18n' => ['mythologyType'], // Used in state description
             'mythologyType' =>  Divinity::getTypeName($determineTypeCard['type']), // Used in state description
             'divinitiesSituation' => Divinities::getSituation(), // Update the deck count
@@ -28,7 +24,7 @@ trait ChooseDivinityFromDeckTrait {
             'enkiInSelection' => (int)Divinities::enkiInSelection(),
         ];
         if (Divinities::enkiInSelection()) {
-            $data['_private'][Player::getActive()->id]['enkiProgressTokenIds'] = array_keys($this->progressTokenDeck->getCardsInLocation('enki'));
+            $data['enkiProgressTokenIds'] = array_keys($this->progressTokenDeck->getCardsInLocation('enki'));
         }
         $this->addConspiraciesSituation($data); // When refreshing the page in this state, the private information should be passed.
         return $data;
@@ -45,6 +41,11 @@ trait ChooseDivinityFromDeckTrait {
 
         // Move all other divinities back to their decks.
         $selectionCards = $this->divinityDeck->getCardsInLocation('selection');
+        if (!isset($selectionCards[$divinityId]) ||
+            ($divinityIdToTop !== null && (!isset($selectionCards[$divinityIdToTop]) || $divinityIdToTop == $divinityId)) ||
+            (count($selectionCards) > 2 && $divinityIdToTop === null)) {
+            throw new \BgaUserException( clienttranslate("The Divinity you selected is not available.") );
+        }
         $types = [];
         foreach($selectionCards as $card) {
             $divinity = Divinity::get($card['id']);

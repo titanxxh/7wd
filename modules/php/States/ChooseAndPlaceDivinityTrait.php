@@ -43,9 +43,21 @@ trait ChooseAndPlaceDivinityTrait {
     public function actionChooseAndPlaceDivinity($divinityId, $space) {
         $this->checkAction("actionChooseAndPlaceDivinity");
 
+        $card = $this->divinityDeck->getCard($divinityId);
+        if (!$card || $card['location'] !== 'selection') {
+            throw new \BgaUserException(clienttranslate("The Divinity you selected is not available."));
+        }
+        if ($space < 1 || $space > 6 || count($this->divinityDeck->getCardsInLocation("space{$space}")) > 0) {
+            throw new \BgaUserException(clienttranslate("The Pantheon space you selected is not available."));
+        }
+
         $divinity = Divinity::get($divinityId);
         $divinity->place($space);
 
+        $result = Draftpool::revealCards();
+        if (isset($result['mythologyToken'])) {
+            $this->prependStateStack([self::STATE_CHOOSE_AND_PLACE_DIVINITY_NAME]);
+        }
         $this->stateStackNextState();
     }
 }

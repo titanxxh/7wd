@@ -43,6 +43,10 @@ trait ChooseProgressTokenFromBoxTrait {
     public function actionChooseProgressTokenFromBox($progressTokenId) {
         $this->checkAction("actionChooseProgressTokenFromBox");
 
+        $card = $this->progressTokenDeck->getCard($progressTokenId);
+        if (!$card || $card['location'] !== 'selection') {
+            throw new \BgaUserException( clienttranslate("The Progress Token you selected is not available.") );
+        }
         $progressToken = ProgressToken::get($progressTokenId);
         $payment = $progressToken->construct(Player::getActive());
 

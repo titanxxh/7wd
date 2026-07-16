@@ -34,6 +34,7 @@ EXPECTED_CATEGORY_HASHES = {
 }
 EXPECTED_MATERIAL_HASH = "dd15a1e9076ee6dac3e33b43138774c3d7d8117fa551ce3be8a7f1fe61496a1d"
 EXPECTED_ACTION_HASH = "2694baad8e30578ec9bdeb834893d0ea9782eeb771f4f32a2e4ca25bc6e75398"
+EXPECTED_WONDER_CONTRACT_HASH = "f3f9226a2972e36c1b6f71d7441b3b2830615ed19a6800a2d1c76b22baa7e024"
 COMMON_FIELDS = {
     "id",
     "cost",
@@ -183,6 +184,9 @@ class GenerationTest(unittest.TestCase):
         self.assertEqual(summary["material_count"], 183)
         self.assertEqual(summary["action_sha256"], EXPECTED_ACTION_HASH)
         self.assertEqual(summary["material_sha256"], EXPECTED_MATERIAL_HASH)
+        self.assertEqual(
+            summary["wonder_contract_sha256"], EXPECTED_WONDER_CONTRACT_HASH
+        )
         self.assertRegex(summary["action_sha256"], r"^[0-9a-f]{64}$")
         self.assertRegex(summary["material_sha256"], r"^[0-9a-f]{64}$")
         manifest = json.loads((ROOT / "cpp/generated/schema_manifest.json").read_text())

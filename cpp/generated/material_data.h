@@ -85,7 +85,8 @@ inline constexpr std::array<std::size_t, kMaterialKindCount> kMaterialCategoryCo
     16, 91, 15, 16, 16, 16, 10, 3
 }};
 inline constexpr std::string_view kMaterialSha256 = "dd15a1e9076ee6dac3e33b43138774c3d7d8117fa551ce3be8a7f1fe61496a1d";
-inline constexpr std::string_view kMaterialInputSha256 = "ab401057c7060144acf60859487c831a4e79541bf1df2824202a5940a55984a0";
+inline constexpr std::string_view kMaterialInputSha256 = "23e78502814586017747ebb91cce223811474481c7324c8d854a30b3d67ba731";
+inline constexpr std::string_view kWonderContractSha256 = "f3f9226a2972e36c1b6f71d7441b3b2830615ed19a6800a2d1c76b22baa7e024";
 inline constexpr std::array<std::string_view, kMaterialKindCount> kMaterialCategorySha256{{
     "1802eef8041bf42a9c01ce1fde78c116e31ff67b4034c84d91ed2186fb441ca5", "5ceb5364fa0ab5e6bfa4213c9011d2a080432b86807a88094138239fde0d376e", "9d36554577a1508078548ea8ba006fc5d5ff57f3417611e11fed427a0ea5fc57", "19126f2601afad6b595ddea8b8d047e5fff92908315d18873881b5886c39f0fb", "6a8d4bc10f0b79f19850521d4217840d322e2c2a57930a6aa1bafe2da5500043", "cd3382da54dded09b896ebb9f827b90749534288273cb194bd1ac5f6ce2f2c14", "b619acac69c581509be1fa4554ef8265d387408a3938f2df45fdf9a78fe0f215", "a07f297e0704e31e22ffd711c4a8790f91815318196495ebb3d015d39211379f"
 }};
@@ -98,7 +99,7 @@ extern const std::array<ItemData, 16> kConspiracies;
 extern const std::array<ItemData, 16> kDecrees;
 extern const std::array<MythologyTokenData, 10> kMythologyTokens;
 extern const std::array<OfferingTokenData, 3> kOfferingTokens;
-extern const std::array<InputFileHash, 19> kMaterialInputFiles;
+extern const std::array<InputFileHash, 20> kMaterialInputFiles;
 
 }
 

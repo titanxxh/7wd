@@ -394,9 +394,13 @@ namespace Bga\GameFramework\Components {
                     $indexes[] = $index;
                 }
             }
-            for ($i = count($indexes) - 1; $i > 0; $i--) {
-                $j = \LocalStore::randomIndex($i + 1);
-                [$indexes[$i], $indexes[$j]] = [$indexes[$j], $indexes[$i]];
+            if (\LocalStore::chanceMode() === 'random') {
+                for ($i = count($indexes) - 1; $i > 0; $i--) {
+                    $j = \LocalStore::randomIndex($i + 1);
+                    [$indexes[$i], $indexes[$j]] = [$indexes[$j], $indexes[$i]];
+                }
+            } else {
+                $indexes = \LocalStore::chanceShuffle($this->name, $location, $deck, $indexes);
             }
             foreach ($indexes as $position => $index) {
                 $deck[$index]['location_arg'] = $position;

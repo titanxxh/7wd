@@ -256,13 +256,14 @@ $machinestates = [
 
     SevenWondersDuel::STATE_PLACE_INFLUENCE_ID => [
         "name" => SevenWondersDuel::STATE_PLACE_INFLUENCE_NAME,
-        "description" => clienttranslate('${actplayer} must choose a Senate chamber to add an Influence cube to'),
-        "descriptionmyturn" => clienttranslate('${you} must choose a Senate chamber to add an Influence cube to'),
+        "description" => clienttranslate('${actplayer} may choose a Senate chamber to add an Influence cube to'),
+        "descriptionmyturn" => clienttranslate('${you} may choose a Senate chamber to add an Influence cube to'),
         "type" => "activeplayer",
         "action" => "enterStatePlaceInfluence",
         "args" => "argPlaceInfluence",
         "possibleactions" => [
             "actionPlaceInfluence",
+            "actionSkipMoveInfluence",
         ],
         "transitions" => $midGameTransitions
     ],
@@ -680,6 +681,5 @@ $machinestates = [
     ],
 
 ];
-
 
 

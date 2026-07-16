@@ -1396,11 +1396,12 @@ void GateEnkiUsesFixedPublicChanceTape() {
   Check(acquired.owner == 0);
   Check(acquired.known_to == duel::kKnownToBoth);
   Check(HasFlag(acquired, duel::MaterialFlag::kFaceUp));
-  for (int id : {1, 2}) {
-    Check(Placement(*state, duel::MaterialKind::kProgress, id) ==
-          duel::MaterialPlacement{duel::Zone::kBox, 0, -1, duel::kKnownToNone,
-                                  0});
-  }
+  Check(Placement(*state, duel::MaterialKind::kProgress, 1) ==
+        duel::MaterialPlacement{duel::Zone::kBox, 0, -1,
+                                duel::kKnownToBoth, 0});
+  Check(Placement(*state, duel::MaterialKind::kProgress, 2) ==
+        duel::MaterialPlacement{duel::Zone::kBox, 0, -1,
+                                duel::kKnownToNone, 0});
   Check(Placement(*state, duel::MaterialKind::kDivinity, 6) ==
         duel::MaterialPlacement{duel::Zone::kDeck, 21, -1, duel::kKnownToBoth,
                                 0});
@@ -1736,11 +1737,14 @@ void EnkiRewardsReturnToBoxAndSecondPublicRevealReshuffles() {
                           : generated::ActionKind::kChooseDivinityFromDeck,
                       {static_cast<std::int16_t>(gate_first ? 6 : 2)}));
 
-    for (int id = 1; id <= 3; ++id) {
+    for (int id : {1, 3}) {
       Check(Placement(*state, duel::MaterialKind::kProgress, id) ==
-            duel::MaterialPlacement{duel::Zone::kBox, 0, -1, duel::kKnownToNone,
+            duel::MaterialPlacement{duel::Zone::kBox, 0, -1, duel::kKnownToBoth,
                                     0});
     }
+    Check(Placement(*state, duel::MaterialKind::kProgress, 2) ==
+          duel::MaterialPlacement{duel::Zone::kBox, 0, -1, duel::kKnownToNone,
+                                  0});
     Check(
         Placement(*state, duel::MaterialKind::kDivinity, 1) ==
         duel::MaterialPlacement{duel::Zone::kDeck,

@@ -1,6 +1,7 @@
 #ifndef SEVEN_WONDERS_DUEL_CPP_GAME_DUEL_RULES_H_
 #define SEVEN_WONDERS_DUEL_CPP_GAME_DUEL_RULES_H_
 
+#include <array>
 #include <optional>
 #include <span>
 #include <vector>
@@ -39,6 +40,10 @@ int BuiltBuildingCount(const DuelStateData& data, Player player,
                        generated::BuildingType type);
 int BuiltWonderCount(const DuelStateData& data);
 int DistinctScientificSymbols(const DuelStateData& data, Player player);
+std::array<int, 5> ProducedResources(const DuelStateData& data,
+                                     Player player);
+std::array<int, 10> ScoreCategories(const DuelStateData& data,
+                                    Player player);
 bool ControlsAllSenateChambers(const DuelStateData& data, Player player);
 int CivilianScore(const DuelStateData& data, Player player);
 int BlueVictoryPoints(const DuelStateData& data, Player player);

@@ -62,6 +62,9 @@ trait PlayerTurnTrait {
         $building = Building::get($buildingId);
         if (SevenWondersDuel::get()->gamestate->state()['name'] == SevenWondersDuel::STATE_CONSTRUCT_LAST_ROW_BUILDING_NAME) {
             $building->checkBuildingLastRow();
+            if ($building->type === Building::TYPE_SENATOR) {
+                throw new \BgaUserException(clienttranslate("The building you selected is not available."));
+            }
         }
         else {
             $building->checkBuildingAvailable();
@@ -193,6 +196,9 @@ trait PlayerTurnTrait {
         }
 
         $payment = $wonder->construct($player, $building, $discardedBuilding);
+        if ($wonderId == 14) {
+            $this->setGameStateValue(self::VALUE_OPTIONAL_PLACE_INFLUENCE, 1);
+        }
 
         $this->incStat(1, self::STAT_WONDERS_CONSTRUCTED, $player->id);
 
@@ -260,7 +266,7 @@ trait PlayerTurnTrait {
         $player = Player::getActive();
 
         $card = SevenWondersDuel::get()->divinityDeck->getCard($divinityId);
-        if (!strstr($card['location'], 'space')) {
+        if ($this->getGameStateValue(self::VALUE_CURRENT_AGE) < 2 || !strstr($card['location'], 'space')) {
             throw new \BgaUserException( clienttranslate("The Divinity you selected is not available.") );
         }
 
@@ -316,7 +322,11 @@ trait PlayerTurnTrait {
         }
 
         $conspiracy = Conspiracy::get($conspiracyId);
-        if (!$conspiracy->isPrepared() && $this->gamestate->state()['name'] != self::STATE_TRIGGER_UNPREPARED_CONSPIRACY_NAME) {
+        $triggeringUnprepared = $this->gamestate->state()['name'] == self::STATE_TRIGGER_UNPREPARED_CONSPIRACY_NAME;
+        if ($triggeringUnprepared && $conspiracy->isPrepared()) {
+            throw new \BgaUserException( clienttranslate("The Conspiracy you selected has already been prepared.") );
+        }
+        if (!$triggeringUnprepared && !$conspiracy->isPrepared()) {
             throw new \BgaUserException( clienttranslate("The Conspiracy you selected has not been prepared yet.") );
         }
         if ($conspiracy->isTriggered()) {
@@ -354,8 +364,9 @@ trait PlayerTurnTrait {
                             'conspiracyName' => $conspiracy->name
                         ]
                     );
-                    array_shift($conspiracy->actionStates); // Remove discard opponent state from stack.
-                    $this->setStateStack(array_merge($conspiracy->actionStates, [$finishState]));
+                    $actionStates = $conspiracy->actionStates;
+                    array_shift($actionStates); // Remove discard opponent state from stack.
+                    $this->setStateStack(array_merge($actionStates, [$finishState]));
                     $this->stateStackNextState();
                 }
                 break;

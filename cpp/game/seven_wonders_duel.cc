@@ -681,7 +681,8 @@ std::vector<MaterialIndex> MythologySelectionCandidates(
       continue;
     }
     SPIEL_CHECK_EQ(placement.owner, -1);
-    SPIEL_CHECK_EQ(placement.known_to, KnownToPlayer(player));
+    SPIEL_CHECK_TRUE(
+        (placement.known_to & KnownToPlayer(player)) != 0);
     SPIEL_CHECK_EQ(placement.flags, 0);
     const auto ref = ToMaterialRef(material);
     SPIEL_CHECK_TRUE(ref.has_value());
@@ -727,6 +728,7 @@ void EndGame(DuelStateData& data, TerminalReason reason, Player winner) {
   data.current = {NodeKind::kTerminal, kTerminalPlayerId};
   data.pending.clear();
   data.pending_turn.reset();
+  data.may_trigger_prepared_conspiracy = false;
   data.pending_opponent_building_type = generated::BuildingType::kNone;
   data.terminal = {reason, winner};
 }
@@ -1187,10 +1189,14 @@ bool BeginWonderSelectionEffect(DuelStateData& data, MaterialIndex material,
     const std::vector<MaterialIndex> candidates =
         Prefix(deck, std::min<std::size_t>(2, deck.size()));
     if (candidates.empty()) return false;
-    PlaceOrder(data, candidates, Zone::kSelection,
-               static_cast<int>(1300 + candidates.size()),
-               KnownToPlayer(actor));
-    for (MaterialIndex candidate : candidates) {
+    for (std::size_t index = 0; index < candidates.size(); ++index) {
+      const MaterialIndex candidate = candidates[index];
+      const std::uint8_t known_to =
+          data.materials[candidate].known_to | KnownToPlayer(actor);
+      data.materials[candidate] = {
+          Zone::kSelection,
+          static_cast<std::int16_t>(1300 + candidates.size() - index), -1,
+          known_to, 0};
       AppendPrivateDiscovery(data, actor, candidate);
     }
     data.pending.push_back({NodeKind::kSelectWonder, actor});
@@ -1626,7 +1632,7 @@ std::vector<MaterialIndex> CuriaSelectionCandidates(
       continue;
     }
     SPIEL_CHECK_EQ(placement.owner, -1);
-    SPIEL_CHECK_EQ(placement.known_to, KnownToPlayer(player));
+    SPIEL_CHECK_TRUE((placement.known_to & KnownToPlayer(player)) != 0);
     SPIEL_CHECK_EQ(placement.flags, 0);
     const int position = placement.position - 1300;
     SPIEL_CHECK_TRUE(!positions[position]);
@@ -1650,7 +1656,7 @@ std::vector<MaterialIndex> UnpreparedConspiracyCandidates(
         HasFlag(placement, MaterialFlag::kTriggered)) {
       continue;
     }
-    SPIEL_CHECK_EQ(placement.known_to, KnownToPlayer(player));
+    SPIEL_CHECK_TRUE((placement.known_to & KnownToPlayer(player)) != 0);
     SPIEL_CHECK_EQ(placement.flags, 0);
     candidates.push_back(material);
   }
@@ -1667,7 +1673,7 @@ std::vector<MaterialIndex> PreparedConspiracyCandidates(
         HasFlag(placement, MaterialFlag::kTriggered)) {
       continue;
     }
-    SPIEL_CHECK_EQ(placement.known_to, KnownToPlayer(player));
+    SPIEL_CHECK_TRUE((placement.known_to & KnownToPlayer(player)) != 0);
     candidates.push_back(material);
   }
   return candidates;
@@ -1677,12 +1683,9 @@ void BeginPlayerTurn(DuelStateData& data, Player actor) {
   SPIEL_CHECK_TRUE(IsPlayer(actor));
   SPIEL_CHECK_TRUE(!data.pending_turn.has_value());
   SPIEL_CHECK_TRUE(data.pending.empty());
-  if (PreparedConspiracyCandidates(data, actor).empty()) {
-    data.current = {NodeKind::kPlayerTurn, actor};
-  } else {
-    data.pending.push_back({NodeKind::kPlayerTurn, actor});
-    data.current = {NodeKind::kTriggerPreparedConspiracy, actor};
-  }
+  data.current = {NodeKind::kPlayerTurn, actor};
+  data.may_trigger_prepared_conspiracy =
+      !PreparedConspiracyCandidates(data, actor).empty();
   data.terminal = {TerminalReason::kNone, kInvalidPlayer};
 }
 
@@ -1735,10 +1738,15 @@ bool AcquirePantheonToken(DuelStateData& data, Player actor,
   const std::vector<MaterialIndex> candidates =
       Prefix(deck, std::min<std::size_t>(2, deck.size()));
   if (candidates.empty()) return false;
-  PlaceOrder(data, candidates, Zone::kSelection,
-             static_cast<int>(1700 + candidates.size()),
-             KnownToPlayer(actor));
-  for (MaterialIndex candidate : candidates) {
+  for (std::size_t index = 0; index < candidates.size(); ++index) {
+    const MaterialIndex candidate = candidates[index];
+    MaterialPlacement& placement = data.materials[candidate];
+    const std::uint8_t known_to =
+        placement.known_to | KnownToPlayer(actor);
+    placement = {
+        Zone::kSelection,
+        static_cast<std::int16_t>(1700 + candidates.size() - index), -1,
+        known_to, 0};
     AppendPrivateDiscovery(data, actor, candidate);
   }
   data.current = {
@@ -2346,7 +2354,6 @@ void ResolveConstructedWonder(
       static_cast<MaterialFlags>(MaterialFlag::kFaceUp) |
       static_cast<MaterialFlags>(MaterialFlag::kConstructed);
   wonder_placement.known_to = kKnownToBoth;
-  AwardDecreeCoins(data, 14, data.tracks.age);
   if (rules::BuiltWonderCount(data) == 7) {
     RemoveUnconstructedWonders(data);
   }
@@ -2360,7 +2367,25 @@ void ResolveConstructedWonder(
     data.pending.push_back(
         {NodeKind::kChooseOpponentBuilding, actor, source});
   }
-  if (ApplyWonderScalars(data, actor, wonder, source)) return;
+  const bool scalars_interrupted =
+      ApplyWonderScalars(data, actor, wonder, source);
+  AwardDecreeCoins(data, 14, data.tracks.age);
+  if (scalars_interrupted) {
+    const auto choice = std::find_if(
+        data.pending.begin(), data.pending.end(), [&](const NodeFrame& node) {
+          return node.kind == NodeKind::kChooseOpponentBuilding &&
+                 node.actor == actor && node.source == source;
+        });
+    if (data.terminal.reason == TerminalReason::kNone &&
+        choice != data.pending.end()) {
+      const NodeFrame interrupted = data.current;
+      data.pending.erase(choice);
+      data.pending.push_back(interrupted);
+      data.current = {
+          NodeKind::kChooseOpponentBuilding, actor, source};
+    }
+    return;
+  }
   if (ApplyImmediateTerminal(data)) return;
   if (!opponent_buildings.empty()) {
     ContinuePending(data);
@@ -2596,14 +2621,18 @@ void ApplyMythologyDivinityChoice(
   for (MaterialIndex remnant : returned) {
     const auto remnant_ref = ToMaterialRef(remnant);
     SPIEL_CHECK_TRUE(remnant_ref.has_value());
+    const std::uint8_t known_to =
+        data.materials[remnant].known_to | KnownToPlayer(actor);
     data.materials[remnant] = {
         Zone::kDeck,
         static_cast<std::int16_t>(type * 10 + deck.size() + 1), -1,
-        KnownToPlayer(actor), 0};
+        known_to, 0};
   }
+  const std::uint8_t selected_known_to =
+      data.materials[selected].known_to | KnownToPlayer(actor);
   data.materials[selected] = {
       Zone::kPantheon, static_cast<std::int16_t>(space), -1,
-      KnownToPlayer(actor), 0};
+      selected_known_to, 0};
   ContinuePending(data);
 }
 
@@ -2702,9 +2731,11 @@ void ApplyCuriaChoice(DuelStateData& data, Action action,
       ++owned;
     }
   }
+  const std::uint8_t selected_known_to =
+      data.materials[selected].known_to | KnownToPlayer(actor);
   data.materials[selected] = {
       Zone::kPlayerArea, static_cast<std::int16_t>(owned + 1),
-      static_cast<std::int8_t>(actor), KnownToPlayer(actor), 0};
+      static_cast<std::int8_t>(actor), selected_known_to, 0};
   std::vector<MaterialIndex> remnants;
   for (MaterialIndex candidate : candidates) {
     if (candidate != selected) remnants.push_back(candidate);
@@ -2745,7 +2776,7 @@ void ApplyCuriaRemnantPosition(
     placement.owner = -1;
     placement.flags = 0;
     if (deck[index] == remnant) {
-      placement.known_to = KnownToPlayer(actor);
+      placement.known_to |= KnownToPlayer(actor);
     }
   }
   ContinuePending(data);
@@ -2778,18 +2809,24 @@ void ApplyConspiratorAction(
       if (IsOwnedBy(data, material, actor)) ++owned;
     }
     for (MaterialIndex candidate : candidates) {
+      const std::uint8_t known_to =
+          data.materials[candidate].known_to | KnownToPlayer(actor);
       data.materials[candidate] = {
           Zone::kPlayerArea, static_cast<std::int16_t>(++owned),
-          static_cast<std::int8_t>(actor), KnownToPlayer(actor), 0};
+          static_cast<std::int8_t>(actor), known_to, 0};
       AppendPrivateDiscovery(data, actor, candidate);
     }
     ContinuePending(data);
     return;
   }
-  PlaceOrder(data, candidates, Zone::kSelection,
-             static_cast<int>(1300 + candidates.size()),
-             KnownToPlayer(actor));
-  for (MaterialIndex candidate : candidates) {
+  for (std::size_t index = 0; index < candidates.size(); ++index) {
+    const MaterialIndex candidate = candidates[index];
+    const std::uint8_t known_to =
+        data.materials[candidate].known_to | KnownToPlayer(actor);
+    data.materials[candidate] = {
+        Zone::kSelection,
+        static_cast<std::int16_t>(1300 + candidates.size() - index), -1,
+        known_to, 0};
     AppendPrivateDiscovery(data, actor, candidate);
   }
   data.current = {NodeKind::kChooseConspiracy, actor, source};
@@ -3058,7 +3095,15 @@ void ApplyMoveDecree(DuelStateData& data, Action action,
 
 void ApplySenateAction(DuelStateData& data, Action action,
                        const generated::CanonicalAction& canonical) {
-  if (canonical.kind == generated::ActionKind::kMoveInfluence) {
+  if (canonical.kind == generated::ActionKind::kSkipMoveInfluence) {
+    const Player actor = data.current.actor;
+    const NodeFrame skipped = data.current;
+    AppendPublicAction(data, actor, action);
+    data.pending.erase(
+        std::remove(data.pending.begin(), data.pending.end(), skipped),
+        data.pending.end());
+    ContinuePending(data);
+  } else if (canonical.kind == generated::ActionKind::kMoveInfluence) {
     ApplyMoveInfluence(data, action, canonical);
   } else {
     ApplyPlaceInfluence(data, action, canonical);
@@ -3092,7 +3137,7 @@ bool ApplyDivinityDeckChoice(
 
 void ReturnEnkiRewardsToBox(DuelStateData& data) {
   for (MaterialIndex material : EnkiRewardCandidates(data)) {
-    data.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+    data.materials[material] = {Zone::kBox, 0, -1, kKnownToBoth, 0};
   }
 }
 
@@ -3169,7 +3214,7 @@ void ApplyEnkiProgressChoice(
   AppendPublicAction(data, actor, action);
   for (MaterialIndex material : EnkiRewardCandidates(data)) {
     if (material != selected) {
-      data.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+      data.materials[material] = {Zone::kBox, 0, -1, kKnownToBoth, 0};
     }
   }
   if (!AcquireProgressToken(data, actor, selected)) ContinuePending(data);
@@ -4003,7 +4048,7 @@ std::vector<MaterialIndex> ProgressBoxCandidates(const DuelStateData& data) {
     if (placement.zone == Zone::kBox) {
       SPIEL_CHECK_EQ(placement.position, 0);
       SPIEL_CHECK_EQ(placement.owner, -1);
-      SPIEL_CHECK_EQ(placement.known_to, kKnownToNone);
+      SPIEL_CHECK_LE(placement.known_to, kKnownToBoth);
       SPIEL_CHECK_EQ(placement.flags, 0);
       candidates.push_back(material);
     }
@@ -4068,14 +4113,22 @@ void ValidateTerminalForNode(const NodeFrame& node,
 
 bool IsPausedMilitaryTokenContinuation(const DuelStateData& data,
                                        std::size_t batch_end) {
-  const std::optional<std::size_t> token =
-      DecodeMilitaryTokenNodeSource(data.current.source);
+  NodeFrame continuation = data.current;
+  bool deferred = false;
+  std::optional<std::size_t> token =
+      DecodeMilitaryTokenNodeSource(continuation.source);
+  if (!token && data.current.kind == NodeKind::kChooseOpponentBuilding &&
+      batch_end + 1 < data.pending.size()) {
+    continuation = data.pending.back();
+    token = DecodeMilitaryTokenNodeSource(continuation.source);
+    deferred = token.has_value();
+  }
   if (!token ||
       data.tracks.military_tokens[*token] != MilitaryTokenState::kApplied) {
     return false;
   }
-  if (data.current.actor != data.pending[batch_end].actor) return false;
-  if (data.current.actor != MilitaryTokenTriggerActor(data, *token)) {
+  if (continuation.actor != data.pending[batch_end].actor) return false;
+  if (continuation.actor != MilitaryTokenTriggerActor(data, *token)) {
     return false;
   }
   const std::optional<std::size_t> position_token =
@@ -4083,17 +4136,26 @@ bool IsPausedMilitaryTokenContinuation(const DuelStateData& data,
   if (!position_token || *position_token != *token) return false;
   const bool compatible =
       ((*token == 1 || *token == 2) &&
-       data.current.kind == NodeKind::kPlaceInfluenceForced) ||
+       continuation.kind == NodeKind::kPlaceInfluenceForced) ||
       ((*token == 0 || *token == 3) &&
-       (data.current.kind == NodeKind::kMoveInfluence ||
-        data.current.kind == NodeKind::kRemoveInfluence));
+       (continuation.kind == NodeKind::kMoveInfluence ||
+        continuation.kind == NodeKind::kRemoveInfluence));
   if (!compatible) return false;
+  if (deferred) {
+    if (continuation.kind != NodeKind::kRemoveInfluence) {
+      return batch_end + 2 == data.pending.size();
+    }
+    return batch_end + 3 == data.pending.size() &&
+           data.pending[batch_end + 1] ==
+               NodeFrame{NodeKind::kMoveInfluence, continuation.actor,
+                         continuation.source};
+  }
   if (batch_end + 1 == data.pending.size()) return true;
-  return data.current.kind == NodeKind::kRemoveInfluence &&
+  return continuation.kind == NodeKind::kRemoveInfluence &&
          batch_end + 2 == data.pending.size() &&
          data.pending[batch_end + 1] ==
-             NodeFrame{NodeKind::kMoveInfluence, data.current.actor,
-                       data.current.source};
+             NodeFrame{NodeKind::kMoveInfluence, continuation.actor,
+                       continuation.source};
 }
 
 std::optional<NodeFrame> MilitaryBatchFrameBefore(
@@ -4465,6 +4527,12 @@ void ValidateStateData(const DuelStateData& data) {
   }
   if (data.pending_turn) {
     SPIEL_CHECK_TRUE(IsPlayer(data.pending_turn->actor));
+  }
+  if (data.may_trigger_prepared_conspiracy) {
+    SPIEL_CHECK_TRUE(data.current.kind == NodeKind::kPlayerTurn);
+    SPIEL_CHECK_TRUE(!PreparedConspiracyCandidates(
+                          data, data.current.actor)
+                          .empty());
   }
   switch (data.current.kind) {
     case NodeKind::kSelectWonder:
@@ -5095,6 +5163,14 @@ void ValidateStateData(const DuelStateData& data) {
   ValidateTerminalForNode(data.current, data.terminal);
 }
 
+void ValidateTransitionData(const DuelStateData& data) {
+#if !defined(NDEBUG) || defined(DUEL_ENABLE_INVARIANT_CHECKS)
+  ValidateStateData(data);
+#else
+  static_cast<void>(data);
+#endif
+}
+
 std::vector<ProjectedPlacement> ProjectPlacements(const DuelStateData& data,
                                                   Player player) {
   std::vector<ProjectedPlacement> projected;
@@ -5171,6 +5247,23 @@ Json PendingShuffleJson(const PendingShuffle& pending) {
   return json;
 }
 
+Json RefereePlayersJson(const DuelStateData& data) {
+  Json players = Json::array();
+  for (Player player = 0; player < 2; ++player) {
+    const std::array<int, 10> score_categories =
+        rules::ScoreCategories(data, player);
+    Json referee;
+    referee["produced_resources"] = rules::ProducedResources(data, player);
+    referee["science_symbols"] =
+        rules::DistinctScientificSymbols(data, player);
+    referee["score_categories"] = score_categories;
+    referee["score_total"] =
+        std::accumulate(score_categories.begin(), score_categories.end(), 0);
+    players.push_back(std::move(referee));
+  }
+  return players;
+}
+
 Json PlayerViewJson(const DuelStateData& data, Player player) {
   Json materials = Json::array();
   for (const ProjectedPlacement& placement :
@@ -5202,6 +5295,7 @@ Json PlayerViewJson(const DuelStateData& data, Player player) {
            {data.players[0].coins, data.players[0].astarte_coins}),
        Json::array(
            {data.players[1].coins, data.players[1].astarte_coins})});
+  view["referee_players"] = RefereePlayersJson(data);
   view["schema"] = kStateFormatVersion;
   view["schema_hash"] = kObservationSchemaSha256;
   view["senate"] = std::move(senate);
@@ -5209,6 +5303,8 @@ Json PlayerViewJson(const DuelStateData& data, Player player) {
   view["pending"] = std::move(pending);
   view["pending_opponent_building_type"] =
       static_cast<int>(data.pending_opponent_building_type);
+  view["may_trigger_prepared_conspiracy"] =
+      data.may_trigger_prepared_conspiracy ? 1 : 0;
   view["pending_turn"] =
       data.pending_turn ? Json::array({data.pending_turn->actor,
                                        data.pending_turn->extra_turn ? 1 : 0})
@@ -5263,6 +5359,7 @@ void WriteObservationTensor(const DuelStateData& data, Player player,
   values[offset++] = data.pending_turn && data.pending_turn->extra_turn ? 1 : 0;
   values[offset++] =
       static_cast<int>(data.pending_opponent_building_type) + 1;
+  values[offset++] = data.may_trigger_prepared_conspiracy ? 1 : 0;
   values[offset++] = data.pending.size();
   for (std::size_t index = 0; index < kMaxPendingNodes; ++index) {
     if (index < data.pending.size()) {
@@ -5353,6 +5450,8 @@ Json SerializeData(const DuelStateData& data) {
   json["current"] = NodeJson(data.current);
   json["materials"] = std::move(materials);
   json["pending"] = std::move(pending);
+  json["may_trigger_prepared_conspiracy"] =
+      data.may_trigger_prepared_conspiracy ? 1 : 0;
   json["pending_opponent_building_type"] =
       static_cast<int>(data.pending_opponent_building_type);
   json["pending_shuffle"] = data.pending_shuffle
@@ -5367,6 +5466,7 @@ Json SerializeData(const DuelStateData& data) {
            {data.players[0].coins, data.players[0].astarte_coins}),
        Json::array(
            {data.players[1].coins, data.players[1].astarte_coins})});
+  json["referee_players"] = RefereePlayersJson(data);
   json["senate_influence"] = data.senate_influence;
   json["senate_reserve"] = data.senate_reserve;
   json["terminal"] = Json::array(
@@ -5435,9 +5535,10 @@ PendingShuffle ParsePendingShuffle(const Json& json) {
 DuelStateData ParseData(const Json& json) {
   RequireObjectKeys(json,
                     {"chance_invocation_counters", "current", "materials",
-                     "pending", "pending_opponent_building_type",
+                     "may_trigger_prepared_conspiracy", "pending",
+                     "pending_opponent_building_type",
                      "pending_shuffle", "pending_turn",
-                     "players",
+                     "players", "referee_players",
                      "senate_influence", "senate_reserve", "terminal",
                      "tracks", "visible_history"});
   DuelStateData data;
@@ -5473,6 +5574,8 @@ DuelStateData ParseData(const Json& json) {
       static_cast<generated::BuildingType>(ReadInteger(
           json.at("pending_opponent_building_type"), 0,
           static_cast<int>(generated::BuildingType::kSenator)));
+  data.may_trigger_prepared_conspiracy =
+      ReadInteger(json.at("may_trigger_prepared_conspiracy"), 0, 1) == 1;
   const Json& players = json.at("players");
   RequireArraySize(players, 2);
   for (Player player = 0; player < 2; ++player) {
@@ -5582,6 +5685,9 @@ DuelStateData ParseData(const Json& json) {
     }
   }
   ValidateStateData(data);
+  if (json.at("referee_players") != RefereePlayersJson(data)) {
+    SpielFatalError("Referee player projection does not match state");
+  }
   return data;
 }
 
@@ -5831,7 +5937,8 @@ void DuelState::FinishShuffle(PendingShuffle completed) {
       const std::vector<MaterialIndex> selected =
           Prefix(completed.outcome, count);
       for (MaterialIndex material : completed.outcome) {
-        data_.materials[material] = {Zone::kBox, 0, -1, kKnownToNone, 0};
+        const std::uint8_t known_to = data_.materials[material].known_to;
+        data_.materials[material] = {Zone::kBox, 0, -1, known_to, 0};
       }
       PlaceOrder(data_, selected, Zone::kSelection,
                  static_cast<int>(2800 + selected.size()), kKnownToBoth,
@@ -6051,6 +6158,25 @@ Player DuelState::CurrentPlayer() const {
 }
 
 std::vector<Action> DuelState::LegalActions() const {
+  if (legal_action_cache_valid_) {
+    std::vector<Action> actions;
+    for (Action action = 0; action < kNumDistinctActions; ++action) {
+      if (legal_action_cache_.test(action)) actions.push_back(action);
+    }
+    return actions;
+  }
+  std::vector<Action> actions = ComputeLegalActions();
+  legal_action_cache_.reset();
+  for (Action action : actions) {
+    SPIEL_CHECK_GE(action, 0);
+    SPIEL_CHECK_LT(action, kNumDistinctActions);
+    legal_action_cache_.set(action);
+  }
+  legal_action_cache_valid_ = true;
+  return actions;
+}
+
+std::vector<Action> DuelState::ComputeLegalActions() const {
   if (data_.current.kind == NodeKind::kChance && data_.pending_shuffle) {
     std::vector<Action> actions(data_.pending_shuffle->remaining.size());
     for (std::size_t slot = 0; slot < actions.size(); ++slot) {
@@ -6529,6 +6655,15 @@ std::vector<Action> DuelState::LegalActions() const {
   if (data_.current.kind == NodeKind::kPlayerTurn) {
     std::vector<Action> actions;
     const Player player = data_.current.actor;
+    if (data_.may_trigger_prepared_conspiracy) {
+      for (MaterialIndex material :
+           PreparedConspiracyCandidates(data_, player)) {
+        const auto ref = ToMaterialRef(material);
+        SPIEL_CHECK_TRUE(ref.has_value());
+        actions.push_back(EncodePlayerAction(
+            generated::ActionKind::kTriggerConspiracy, {ref->id}));
+      }
+    }
     if (data_.tracks.age >= 2) {
       std::vector<std::int16_t> owned_offerings;
       for (std::int16_t id = 1;
@@ -6798,6 +6933,11 @@ void DuelState::InformationStateTensor(Player player,
 }
 
 void DuelState::DoApplyAction(Action action) {
+  const bool had_cached_legal_actions = legal_action_cache_valid_;
+  const bool cached_action_is_legal =
+      action >= 0 && action < kNumDistinctActions &&
+      legal_action_cache_.test(action);
+  InvalidateLegalActions();
   if (data_.current.kind == NodeKind::kChance) {
     SPIEL_CHECK_TRUE(data_.pending_shuffle.has_value());
     SPIEL_CHECK_GE(action, 0);
@@ -6822,7 +6962,7 @@ void DuelState::DoApplyAction(Action action) {
         staged.data_.pending_shuffle = std::move(pending);
         staged.data_.current = {NodeKind::kChance, kChancePlayerId};
       }
-      ValidateData(staged.data_);
+      ValidateTransitionData(staged.data_);
       data_ = std::move(staged.data_);
       chance_ledger_ = std::move(staged.chance_ledger_);
       return;
@@ -6841,15 +6981,19 @@ void DuelState::DoApplyAction(Action action) {
     }
     return;
   }
-  const std::vector<Action> legal = LegalActions();
-  SPIEL_CHECK_TRUE(std::binary_search(legal.begin(), legal.end(), action));
+  if (had_cached_legal_actions) {
+    SPIEL_CHECK_TRUE(cached_action_is_legal);
+  } else {
+    const std::vector<Action> legal = ComputeLegalActions();
+    SPIEL_CHECK_TRUE(std::binary_search(legal.begin(), legal.end(), action));
+  }
   if (data_.current.kind == NodeKind::kChoosePaymentPlan) {
     const std::optional<generated::Resource> ignored_cost =
         DecodePaymentAction(action);
     SPIEL_CHECK_TRUE(ignored_cost.has_value());
     DuelStateData next = data_;
     ApplyPaymentChoice(next, action, *ignored_cost);
-    ValidateData(next);
+    ValidateTransitionData(next);
     data_ = std::move(next);
     return;
   }
@@ -6975,7 +7119,16 @@ void DuelState::DoApplyAction(Action action) {
       ApplyStartPlayerChoice(next, action, *canonical);
       break;
     case NodeKind::kPlayerTurn:
-      ApplyMainAction(next, action, *canonical, &runtime_shuffle);
+      if (canonical->kind == generated::ActionKind::kTriggerConspiracy) {
+        SPIEL_CHECK_TRUE(next.may_trigger_prepared_conspiracy);
+        next.may_trigger_prepared_conspiracy = false;
+        next.pending.push_back({NodeKind::kPlayerTurn, next.current.actor});
+        ApplyConspiracyTriggerChoice(next, action, *canonical,
+                                     &runtime_shuffle);
+      } else {
+        next.may_trigger_prepared_conspiracy = false;
+        ApplyMainAction(next, action, *canonical, &runtime_shuffle);
+      }
       break;
     default:
       SpielFatalError("Invalid 7 Wonders Duel player node");
@@ -7013,13 +7166,17 @@ void DuelState::DoApplyAction(Action action) {
     staged.StartShuffle(*runtime_shuffle,
                         ProgressBoxCandidates(staged.data_), continuation,
                         continuation_terminal, owner);
-    ValidateData(staged.data_);
+    ValidateTransitionData(staged.data_);
     data_ = std::move(staged.data_);
     chance_ledger_ = std::move(staged.chance_ledger_);
     return;
   }
-  ValidateData(next);
+  ValidateTransitionData(next);
   data_ = std::move(next);
+}
+
+void DuelState::InvalidateLegalActions() {
+  legal_action_cache_valid_ = false;
 }
 
 DuelGame::DuelGame(const GameParameters& params) : Game(kGameType, params) {}

@@ -309,7 +309,7 @@ void PaidEnkiChoosesOneRewardAndReturnsTheOther() {
                                 duel::kKnownToBoth, FaceUp()});
   Check(resolved.materials[Material(duel::MaterialKind::kProgress, 2)] ==
         duel::MaterialPlacement{duel::Zone::kBox, 0, -1,
-                                duel::kKnownToNone, 0});
+                                duel::kKnownToBoth, 0});
 }
 
 void EnkiProgressChoiceAppliesNormalImmediateCoins() {

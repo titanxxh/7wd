@@ -31,58 +31,71 @@ class MilitaryTrack extends Base
             $payment->militaryTokens[$payment->militaryOldPosition] = $token;
         }
         else {
-            // If player has progress token military, an additional shield is counted.
             if($player->hasProgressToken(8) && $payment->getItem() instanceof Building) {
                 $shields += 1;
             }
 
             SevenWondersDuel::get()->incStat($shields, SevenWondersDuel::STAT_SHIELDS, $player->id);
+            self::advancePawn($player, $shields, $payment);
+        }
+    }
 
-            $direction = $player->id == SevenWondersDuel::get()->getGameStartPlayerId() ? 1 : -1;
+    public static function resumePawn(Player $player, $steps) {
+        $payment = new Payment();
+        self::advancePawn($player, $steps, $payment);
+        return $payment;
+    }
 
-            $currentPosition = SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::VALUE_CONFLICT_PAWN_POSITION);
-            $minervaPosition = SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::VALUE_MINERVA_PAWN_POSITION);
-            $targetPosition = max(-9, min(9, $currentPosition + $shields * $direction));
+    public static function getResumeState(Player $player, $steps) {
+        return SevenWondersDuel::INTERNAL_STATE_RESUME_MILITARY_NAME . ":{$player->id}:{$steps}";
+    }
 
-            $i = $currentPosition;
-            $newPosition = $currentPosition;
-            while ($i != $targetPosition) {
-                $i += $direction;
+    private static function advancePawn(Player $player, $steps, Payment $payment) {
+        $opponent = $player->getOpponent();
+        $direction = $player->id == SevenWondersDuel::get()->getGameStartPlayerId() ? 1 : -1;
+        $currentPosition = SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::VALUE_CONFLICT_PAWN_POSITION);
+        $minervaPosition = SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::VALUE_MINERVA_PAWN_POSITION);
+        $targetPosition = max(-9, min(9, $currentPosition + $steps * $direction));
+        $i = $currentPosition;
+        $newPosition = $currentPosition;
+        while ($i != $targetPosition) {
+            $i += $direction;
 
-                if (SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::OPTION_PANTHEON) && $i == $minervaPosition) {
-                    $payment->militaryRemoveMinerva = true;
-                    SevenWondersDuel::get()->setGameStateValue(SevenWondersDuel::VALUE_MINERVA_PAWN_POSITION, -999);
-                    break; // Stop the pawn movement.
-                }
-
-                // Progress Token Poliorcetics
-                if ($player->hasProgressToken(14) && $opponent->getCoins() > 0) {
-                    $payment->militaryPoliorceticsPositions[$i] = true;
-                    $opponent->increaseCoins(-1);
-                }
-
-                SevenWondersDuel::get()->setGameStateValue(SevenWondersDuel::VALUE_CONFLICT_PAWN_POSITION, $i);
-                $newPosition = $i;
-
-                list($militaryTokenNumber, $militaryTokenValue) = MilitaryTrack::getMilitaryToken();
-                if ($militaryTokenValue > 0) {
-                    $token = [
-                        'number' => $militaryTokenNumber,
-                        'value' => $militaryTokenValue,
-                        'tokenToPlayerId' => SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::OPTION_AGORA) ? $player->id : $player->getOpponent()->id,
-                    ];
-                    if (!SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::OPTION_AGORA)) {
-                        $token['militaryOpponentPays'] = min($militaryTokenValue, $opponent->getCoins());
-                        $opponent->increaseCoins(-$token['militaryOpponentPays']);
-                    }
-                    $payment->militaryTokens[$i] = $token;
-                }
+            if (SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::OPTION_PANTHEON) && $i == $minervaPosition) {
+                $payment->militaryRemoveMinerva = true;
+                SevenWondersDuel::get()->setGameStateValue(SevenWondersDuel::VALUE_MINERVA_PAWN_POSITION, -999);
+                break;
             }
 
-            $payment->militarySteps = abs($newPosition - $currentPosition);
-            $payment->militaryOldPosition = $currentPosition;
-            $payment->militaryNewPosition = $newPosition;
+            if ($player->hasProgressToken(14) && $opponent->getCoins() > 0) {
+                $payment->militaryPoliorceticsPositions[$i] = true;
+                $opponent->increaseCoins(-1);
+            }
+
+            SevenWondersDuel::get()->setGameStateValue(SevenWondersDuel::VALUE_CONFLICT_PAWN_POSITION, $i);
+            $newPosition = $i;
+
+            list($militaryTokenNumber, $militaryTokenValue) = MilitaryTrack::getMilitaryToken();
+            if ($militaryTokenValue > 0) {
+                $token = [
+                    'number' => $militaryTokenNumber,
+                    'value' => $militaryTokenValue,
+                    'tokenToPlayerId' => SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::OPTION_AGORA) ? $player->id : $player->getOpponent()->id,
+                ];
+                if (!SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::OPTION_AGORA)) {
+                    $token['militaryOpponentPays'] = min($militaryTokenValue, $opponent->getCoins());
+                    $opponent->increaseCoins(-$token['militaryOpponentPays']);
+                }
+                $payment->militaryTokens[$i] = $token;
+                if (SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::OPTION_AGORA) && $i != $targetPosition) {
+                    $payment->militaryRemainingSteps = abs($targetPosition - $i);
+                    break;
+                }
+            }
         }
+        $payment->militarySteps = abs($newPosition - $currentPosition);
+        $payment->militaryOldPosition = $currentPosition;
+        $payment->militaryNewPosition = $newPosition;
     }
     
     public static function getVictoryPoints(Player $player) {

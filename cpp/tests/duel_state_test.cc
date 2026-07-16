@@ -67,7 +67,7 @@ void CheckPlayerViewsDifferent(const duel::DuelState& left,
 }
 
 void MaterialRefsUseGeneratedCategoryOffsets() {
-  static_assert(duel::kStateFormatVersion == 9);
+  static_assert(duel::kStateFormatVersion == 11);
   static_assert(duel::kMaxGameLength == 512);
   static_assert(duel::kMaxChanceNodesInHistory == 512);
   static_assert(duel::kMaxVisibleEvents == 1207);
@@ -135,11 +135,11 @@ void OpenSpielMetadataAndTensorSchemasAreExact() {
         "abc0294c4de231dedd15db961024afe17f710ecd05cac285167a1f99eb4e5232");
   Check(duel::kGameActionRegistrySha256 ==
         "9bc81570c4362c352d2e6a39c7174bdbfc3b0b2d5213cdcaec062fcc388751f3");
-  Check(duel::kObservationHeaderWidth == 137);
-  Check(duel::kObservationTensorSize == 1235);
-  Check(duel::kInformationStateTensorSize == 18133);
+  Check(duel::kObservationHeaderWidth == 138);
+  Check(duel::kObservationTensorSize == 1236);
+  Check(duel::kInformationStateTensorSize == 18134);
   Check(duel::kStateSchemaSha256 ==
-        "4bade0665310b5547aaa7c0585a0a7cf767356ad8d94fe5468898f4ecbfccd7e");
+        "9682e9b504750786d15fa744f4b53d0914034bc915485941c7264d01d9fc67ef");
   Check(game->ObservationTensorShape() ==
         std::vector<int>({duel::kObservationTensorSize}));
   Check(game->InformationStateTensorShape() ==
@@ -230,6 +230,51 @@ duel::MaterialFlags Flags(
     value |= static_cast<duel::MaterialFlags>(flag);
   }
   return value;
+}
+
+void RefereeProjectionIncludesResourcesScienceAndScoreCategories() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  testing::DuelFixtureBuilder builder(game);
+  builder
+      .SetCoins(0, 11)
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 1},
+          {duel::Zone::kPlayerArea, 1, 0, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp,
+                  duel::MaterialFlag::kConstructed})})
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 13},
+          {duel::Zone::kPlayerArea, 13, 0, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp,
+                  duel::MaterialFlag::kConstructed})})
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 21},
+          {duel::Zone::kPlayerArea, 21, 0, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp,
+                  duel::MaterialFlag::kConstructed})})
+      .SetPlacement(
+          {duel::MaterialKind::kWonder, 1},
+          {duel::Zone::kPlayerArea, 1, 0, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp,
+                  duel::MaterialFlag::kConstructed})})
+      .SetPlacement(
+          {duel::MaterialKind::kProgress, 1},
+          {duel::Zone::kPlayerArea, 1, 0, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp})});
+  auto state = builder.Build();
+  const Json serialized = Json::parse(state->Serialize());
+  const Json expected = {
+      {"produced_resources", Json::array({0, 1, 0, 0, 0})},
+      {"science_symbols", 1},
+      {"score_categories",
+       Json::array({3, 0, 0, 0, 0, 9, 4, 3, 0, 0})},
+      {"score_total", 19},
+  };
+  Check(serialized["data"]["referee_players"][0] == expected);
+  Check(Json::parse(state->ObservationString(0))["referee_players"][0] ==
+        expected);
+  Check(Json::parse(state->ObservationString(1))["referee_players"][0] ==
+        expected);
 }
 
 void HiddenDecreesPantheonCandidatesAndLockedFlagsStayPrivate() {
@@ -1473,6 +1518,7 @@ int main() {
   MaterialRefsUseGeneratedCategoryOffsets();
   NodeSourcesUseOneClosedNumericDomain();
   OpenSpielMetadataAndTensorSchemasAreExact();
+  RefereeProjectionIncludesResourcesScienceAndScoreCategories();
   CloneAndSerializationPreserveIndependentValueState();
   HiddenMaterialIdentityDoesNotLeakThroughProjectionSlots();
   HiddenDecreesPantheonCandidatesAndLockedFlagsStayPrivate();

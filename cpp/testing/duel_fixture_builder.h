@@ -111,6 +111,7 @@ class DuelFixtureBuilder {
     }
     state->StartShuffle(scope, std::move(candidates), state->data_.current,
                         state->data_.terminal, 0);
+    state->InvalidateLegalActions();
     DuelState::ValidateData(state->data_);
     return state;
   }
@@ -129,6 +130,7 @@ class DuelFixtureBuilder {
     PrepareGreatLibraryContinuation(state, player);
     state.StartShuffle(ChanceScope::kGreatLibraryBox, std::move(candidates),
                        state.data_.current, state.data_.terminal, player);
+    state.InvalidateLegalActions();
     DuelState::ValidateData(state.data_);
   }
 
@@ -145,6 +147,7 @@ class DuelFixtureBuilder {
     CheckRuntimeCandidates(state, player, candidates);
     state.StartShuffle(ChanceScope::kEnkiBox, std::move(candidates),
                        state.data_.current, state.data_.terminal, player);
+    state.InvalidateLegalActions();
     DuelState::ValidateData(state.data_);
   }
 
@@ -162,6 +165,7 @@ class DuelFixtureBuilder {
       state.data_.materials[material] = {
           Zone::kBox, 0, -1, kKnownToNone, 0};
     }
+    state.InvalidateLegalActions();
     DuelState::ValidateData(state.data_);
   }
 
@@ -175,6 +179,7 @@ class DuelFixtureBuilder {
     state.StartShuffle(ChanceScope::kObscurantismSelection,
                        std::move(candidates), state.data_.current,
                        state.data_.terminal, player);
+    state.InvalidateLegalActions();
     DuelState::ValidateData(state.data_);
   }
 
@@ -188,6 +193,7 @@ class DuelFixtureBuilder {
     state.StartShuffle(ChanceScope::kEspionageSelection,
                        std::move(candidates), state.data_.current,
                        state.data_.terminal, player);
+    state.InvalidateLegalActions();
     DuelState::ValidateData(state.data_);
   }
 
@@ -198,12 +204,14 @@ class DuelFixtureBuilder {
     next.players[player].coins = coins;
     DuelState::ValidateData(next);
     state.data_ = std::move(next);
+    state.InvalidateLegalActions();
   }
 
   static void SetChanceInvocationCount(DuelState& state, ChanceScope scope,
                                        std::uint32_t count) {
     state.data_.chance_invocation_counters[static_cast<std::size_t>(scope)] =
         count;
+    state.InvalidateLegalActions();
     DuelState::ValidateData(state.data_);
   }
 
@@ -215,6 +223,7 @@ class DuelFixtureBuilder {
     next.materials[*index] = placement;
     DuelState::ValidateData(next);
     state.data_ = std::move(next);
+    state.InvalidateLegalActions();
   }
 
   static void AppendVisibleEvent(DuelState& state, Player player,
@@ -225,6 +234,7 @@ class DuelFixtureBuilder {
     next.visible_history[player].push_back(event);
     DuelState::ValidateData(next);
     state.data_ = std::move(next);
+    state.InvalidateLegalActions();
   }
 
   static const DuelStateData& Data(const DuelState& state) {

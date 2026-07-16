@@ -53,7 +53,9 @@ class Divinity extends Item {
         SevenWondersDuel::get()->divinityDeck->moveCard($this->id, "space{$space}");
 
         $remainingCard = SevenWondersDuel::get()->divinityDeck->getCardOnTop('selection');
-        SevenWondersDuel::get()->divinityDeck->insertCardOnExtremePosition($remainingCard['id'], "mythology{$this->type}", true);
+        if ($remainingCard) {
+            SevenWondersDuel::get()->divinityDeck->insertCardOnExtremePosition($remainingCard['id'], "mythology{$this->type}", true);
+        }
 
         $player = Player::getActive();
 

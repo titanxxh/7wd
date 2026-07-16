@@ -23,8 +23,14 @@ trait WonderSelectedTrait {
                 $this->gamestate->nextState( self::STATE_SELECT_WONDER_NAME );
                 break;
             case 0:
-                $this->activeNextPlayer(); // Switch back to the original starting player.
-                $this->gamestate->nextState( self::STATE_NEXT_AGE_NAME );
+                $this->activeNextPlayer();
+                if ($wonderSelectionRound == 1) {
+                    $this->setGameStateValue(self::VALUE_CURRENT_WONDER_SELECTION_ROUND, 2);
+                    $this->gamestate->nextState( self::STATE_SELECT_WONDER_NAME );
+                }
+                else {
+                    $this->gamestate->nextState( self::STATE_NEXT_AGE_NAME );
+                }
                 break;
 
         }

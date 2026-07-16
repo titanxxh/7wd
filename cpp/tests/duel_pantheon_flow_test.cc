@@ -537,6 +537,52 @@ void EveryMythologyTypeSupportsOneAndTwoPrivateCandidates() {
   }
 }
 
+void MythologyRemnantKnowledgeSurvivesOpponentSelection() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  duel::GlobalTracks tracks;
+  tracks.age = 1;
+  tracks.game_start_player = 0;
+  tracks.age_start_player = 1;
+  testing::DuelFixtureBuilder builder(game);
+  builder.SetCurrent({duel::NodeKind::kPlayerTurn, 1})
+      .SetTracks(tracks)
+      .SetCoins(0, 10)
+      .SetCoins(1, 10)
+      .SetTerminal(
+          {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
+      .SetPlacement({duel::MaterialKind::kBuilding, 1},
+                    {duel::Zone::kDraftPool, 1513, -1,
+                     duel::kKnownToBoth, FaceUp()})
+      .SetPlacement({duel::MaterialKind::kBuilding, 2},
+                    {duel::Zone::kDraftPool, 1412, -1,
+                     duel::kKnownToNone, 0})
+      .SetPlacement({duel::MaterialKind::kMythology, 1},
+                    {duel::Zone::kBoard, 17, -1, duel::kKnownToBoth,
+                     FaceUp()})
+      .SetPlacement({duel::MaterialKind::kDivinity, 1},
+                    {duel::Zone::kDeck, 13, -1,
+                     duel::KnownToPlayer(0), 0})
+      .SetPlacement({duel::MaterialKind::kDivinity, 2},
+                    {duel::Zone::kDeck, 12, -1,
+                     duel::kKnownToNone, 0})
+      .SetPlacement({duel::MaterialKind::kDivinity, 3},
+                    {duel::Zone::kDeck, 11, -1,
+                     duel::kKnownToNone, 0});
+  auto state = builder.Build();
+  state->ApplyAction(
+      Action(generated::ActionKind::kDiscardBuilding, {1}));
+  const auto& selecting = testing::DuelFixtureBuilder::Data(*state);
+  Check(selecting.materials[Material(duel::MaterialKind::kDivinity, 1)]
+            .known_to == duel::kKnownToBoth);
+  Check(selecting.materials[Material(duel::MaterialKind::kDivinity, 2)]
+            .known_to == duel::KnownToPlayer(1));
+  state->ApplyAction(Action(
+      generated::ActionKind::kChooseAndPlaceDivinity, {2, 1}));
+  const auto& resolved = testing::DuelFixtureBuilder::Data(*state);
+  Check(resolved.materials[Material(duel::MaterialKind::kDivinity, 1)]
+            .known_to == duel::kKnownToBoth);
+}
+
 void MultipleMythologyTokensResolveByIdBeforeAnyReveal() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   duel::GlobalTracks tracks;
@@ -1211,6 +1257,7 @@ int main() {
   AstarteCoinsDecideCivilianTerminal();
   MythologyTokenResolvesPrivatelyBeforeDraftReveal();
   EveryMythologyTypeSupportsOneAndTwoPrivateCandidates();
+  MythologyRemnantKnowledgeSurvivesOpponentSelection();
   MultipleMythologyTokensResolveByIdBeforeAnyReveal();
   AstarteActivationCreatesProtectedCoins();
   AgeTwoRevealsPantheonAndPlacesGateBeforeStartPlayerChoice();

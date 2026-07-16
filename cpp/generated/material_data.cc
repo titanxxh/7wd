@@ -209,26 +209,27 @@ const std::array<OfferingTokenData, 3> kOfferingTokens{{
     OfferingTokenData{ItemData{3, ResourceAmounts{{0, 0, 0, 0, 0, 0}}, 0, 0, 0, 0, 0}, 4},
 }};
 
-const std::array<InputFileHash, 19> kMaterialInputFiles{{
-    InputFileHash{"local/php/BgaFramework.php", "c8e7de1de663ebbc63524bc1e0450b36c85cef7ce560053fa202259284d41305"},
-    InputFileHash{"local/php/BgaRuntime.php", "7620e3a9f0ff935b583b600d3e929077da680d8b777b207f3b9405c43ac0d7e7"},
+const std::array<InputFileHash, 20> kMaterialInputFiles{{
+    InputFileHash{"local/php/BgaFramework.php", "e097f5b5a7e93b35a6fab217e941fb24fbcb9a8a3b85aa304c61a9b8e8916fe7"},
+    InputFileHash{"local/php/BgaRuntime.php", "131e66c822af0a43e43ffa67c8bb74a6a80ab2bc5f0d7c495dbd9c6935290088"},
     InputFileHash{"material.inc.php", "45aec6de201a9e3b83265523c365a2efb7908996339acced87f251954a8d20ae"},
     InputFileHash{"modules/php/Building.php", "fc1d4021d3a7d0f62b4b095b17a47aea0b75bea0fa14ef5b1e763247412ea716"},
     InputFileHash{"modules/php/Collection.php", "ec4e07d9015f8618790bcaba5fbdcba03fde7b30fa1736cd467af65438955dfd"},
     InputFileHash{"modules/php/Conspiracy.php", "c752fdc2b7a64f369a7b4a68adfc6a27d2034e4153c244e7f4a68076de93ea91"},
     InputFileHash{"modules/php/Decree.php", "a40b44498d34387c26c492ba80057085d83c60516573cef8755469d49de2f3ae"},
-    InputFileHash{"modules/php/Divinity.php", "2618c873609f66d85f2e4888c20193d7aa2c543d5e54d3985fbfab52d314bb74"},
-    InputFileHash{"modules/php/Item.php", "dc04148f1041998757ac506fc845a8b562e182cfdf71ca11caa9d4bb17df3c0d"},
+    InputFileHash{"modules/php/Divinity.php", "f66d295d693812be663ce1b1a588450f0710622008e58458c01f55e70dd57dc2"},
+    InputFileHash{"modules/php/Item.php", "64cfc8f7abc3803e46e2a4b37e41501f45fee78c1aff22812c1702f0bc522cd4"},
     InputFileHash{"modules/php/Material.php", "9a1feb4f0ecae6ebb65f9af10895033b019b2e5463aa1e1c35c62d00f0dc9fa4"},
     InputFileHash{"modules/php/MythologyToken.php", "8640297d8f8534aad90485843da1d7f725e4ff47d3dac56b03b8a6760c2f1c36"},
     InputFileHash{"modules/php/OfferingToken.php", "f96a689027026bbce0fb08a95ec4792891a1bb87649d8b0e33fe9442cb4610aa"},
     InputFileHash{"modules/php/ProgressToken.php", "5e748ab178734b55a7c9c67580e13dd27b13a86699fc29f6384d6fc3e4387619"},
     InputFileHash{"modules/php/Wonder.php", "61c961605a7c0b33e9ef66f5ef7dc4a6380ce4a0f1b8283ebde4aae5a14fbccb"},
     InputFileHash{"sevenwondersduel.action.php", "7afaaed14eb220e4965c69a8deb6183cdf6b04b1c0d2471f63d285c7fac4a70f"},
-    InputFileHash{"sevenwondersduel.game.php", "1efcf824128059f39788d0943ca115f59e4633fbd12b8479cc0e077024492393"},
+    InputFileHash{"sevenwondersduel.game.php", "8a2c8086fb05b4dcce1101c05665d85e27d8bbc06d37ff8f5c7510a4de089f5f"},
     InputFileHash{"tools/ai/action_schema.json", "fe9c4829d3a84edde474561765da7f04f999450bc962fb1c89f5ad1eb3a65f05"},
     InputFileHash{"tools/ai/export_material.php", "0c05c47d36370414f999b8056b5481c7c5947604314a355c898f15af621598d8"},
-    InputFileHash{"tools/ai/generate.py", "c0ede0fff9ae438ec208e9ae7c36095e9297d3b6f061cb6a057f99202ef6a0a7"},
+    InputFileHash{"tools/ai/generate.py", "31db84aff9d33d33cc008490ea11f01a8b239669d35565aa101dc3d9138e451f"},
+    InputFileHash{"tools/ai/wonder_contracts.json", "9098d391c0371cf13ba178c0d92400ce54ac0992ad3928436fa4ce795627a745"},
 }};
 
 }

@@ -367,6 +367,13 @@ void PoliticianRepeatsActionsWithinItsSection() {
                 Action(generated::ActionKind::kSkipMoveInfluence)}));
   CheckLegalActionsExecutable(*state);
 
+  auto skipped_base = state->Clone();
+  auto& skipped = AsDuel(*skipped_base);
+  skipped.ApplyAction(
+      Action(generated::ActionKind::kSkipMoveInfluence));
+  Check(testing::DuelFixtureBuilder::Data(skipped).current ==
+        duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
+
   state->ApplyAction(Action(generated::ActionKind::kPlaceInfluence, {5}));
   Check(testing::DuelFixtureBuilder::Data(*state).current == right);
   state->ApplyAction(Action(generated::ActionKind::kMoveInfluence, {1, 2}));
@@ -443,19 +450,20 @@ void PreparedConspiracyCanTriggerAtTurnStart() {
 
   const auto& choosing = testing::DuelFixtureBuilder::Data(*state);
   Check(choosing.current ==
-        duel::NodeFrame{duel::NodeKind::kTriggerPreparedConspiracy, 1});
-  Check(choosing.pending == std::vector<duel::NodeFrame>(
-                                {{duel::NodeKind::kPlayerTurn, 1}}));
+        duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
+  Check(choosing.pending.empty());
+  Check(choosing.may_trigger_prepared_conspiracy);
   Check(state->LegalActions() ==
         Sorted({Action(generated::ActionKind::kTriggerConspiracy, {6}),
-                Action(generated::ActionKind::kSkipTriggerUnpreparedConspiracy)}));
+                Action(generated::ActionKind::kConstructBuilding, {3}),
+                Action(generated::ActionKind::kDiscardBuilding, {3})}));
   CheckLegalActionsExecutable(*state);
 
   auto skipped = state->Clone();
   AsDuel(*skipped).ApplyAction(
-      Action(generated::ActionKind::kSkipTriggerUnpreparedConspiracy));
-  Check(testing::DuelFixtureBuilder::Data(AsDuel(*skipped)).current ==
-        duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
+      Action(generated::ActionKind::kDiscardBuilding, {3}));
+  Check(!testing::DuelFixtureBuilder::Data(AsDuel(*skipped))
+             .may_trigger_prepared_conspiracy);
   Check(!HasFlag(Placement(AsDuel(*skipped), duel::MaterialKind::kConspiracy, 6),
                  duel::MaterialFlag::kTriggered));
 
@@ -466,6 +474,10 @@ void PreparedConspiracyCanTriggerAtTurnStart() {
   Check(resolved.tracks.conflict_position == -2);
   Check(resolved.current ==
         duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
+  Check(!resolved.may_trigger_prepared_conspiracy);
+  Check(state->LegalActions() ==
+        Sorted({Action(generated::ActionKind::kConstructBuilding, {3}),
+                Action(generated::ActionKind::kDiscardBuilding, {3})}));
   Check(conspiracy.known_to == duel::kKnownToBoth);
   Check(HasFlag(conspiracy, duel::MaterialFlag::kPrepared));
   Check(HasFlag(conspiracy, duel::MaterialFlag::kTriggered));
@@ -715,6 +727,33 @@ void ConspiratorCanPlaceOrConspire() {
         duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
 }
 
+void ConspiracyRemnantKnowledgeSurvivesOpponentSelection() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  auto builder = TurnBuilder(game, 0);
+  builder.SetCurrent({duel::NodeKind::kChooseConspiratorAction, 0,
+                      Source(duel::MaterialKind::kBuilding, 81)})
+      .SetPendingTurn({0, false})
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 81},
+          {duel::Zone::kPlayerArea, 81, 0, duel::kKnownToBoth,
+           Flags({duel::MaterialFlag::kFaceUp,
+                  duel::MaterialFlag::kConstructed})})
+      .SetPlacement({duel::MaterialKind::kConspiracy, 13},
+                    {duel::Zone::kDeck, 2, -1,
+                     duel::KnownToPlayer(1), 0})
+      .SetPlacement({duel::MaterialKind::kConspiracy, 3},
+                    {duel::Zone::kDeck, 1, -1,
+                     duel::kKnownToNone, 0});
+  auto state = builder.Build();
+
+  state->ApplyAction(Action(generated::ActionKind::kConspire));
+
+  Check(Placement(*state, duel::MaterialKind::kConspiracy, 13).known_to ==
+        duel::kKnownToBoth);
+  Check(Placement(*state, duel::MaterialKind::kConspiracy, 3).known_to ==
+        duel::KnownToPlayer(0));
+}
+
 void DecreeSixteenLocksTheConspiratorExtraTurn() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   auto builder = TurnBuilder(game, 0);
@@ -876,6 +915,22 @@ void DecreeNineActivatesOnRevealAndIgnoresUnchangedControl() {
         Action(generated::ActionKind::kPlaceInfluence, {1}));
     const auto& data = testing::DuelFixtureBuilder::Data(*state);
     Check(data.tracks.conflict_position == 1);
+    Check(Placement(*state, duel::MaterialKind::kDecree, 9).known_to ==
+          duel::kKnownToBoth);
+    Check(HasFlag(Placement(*state, duel::MaterialKind::kDecree, 9),
+                  duel::MaterialFlag::kFaceUp));
+  }
+  {
+    auto builder =
+        ContinuationBuilder(game, duel::NodeKind::kPlaceInfluence, 0,
+                            Source(duel::MaterialKind::kWonder, 14));
+    builder.SetSenate(1, {1, 0, 0, 0, 0, 0}, 11);
+    PlaceDecree(builder, 9, 1, 1, false);
+    auto state = builder.Build();
+    state->ApplyAction(
+        Action(generated::ActionKind::kPlaceInfluence, {1}));
+    const auto& data = testing::DuelFixtureBuilder::Data(*state);
+    Check(data.tracks.conflict_position == 0);
     Check(Placement(*state, duel::MaterialKind::kDecree, 9).known_to ==
           duel::kKnownToBoth);
     Check(HasFlag(Placement(*state, duel::MaterialKind::kDecree, 9),
@@ -1141,6 +1196,7 @@ int main() {
   PrepareConspiracyUsesAnAvailableBuildingAndEndsTheTurn();
   PreparedConspiracyIdentityStaysPrivate();
   ConspiratorCanPlaceOrConspire();
+  ConspiracyRemnantKnowledgeSurvivesOpponentSelection();
   DecreeSixteenLocksTheConspiratorExtraTurn();
   DecreeNineMovesOnGainLossAndSteal();
   DecreeNineUsesTheUnifiedInfluenceMutationPath();

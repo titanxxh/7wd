@@ -2,9 +2,9 @@
 
 ## 路线位置
 
-前置：[单机 Deep CFR 训练](2026-07-14-04-deep-cfr-single-machine-training.md)
+前置：[单机 Masked PPO 主训练方案](2026-07-15-04a-masked-ppo-single-machine-training.md)，或[单机 Deep CFR 均衡与鲁棒性训练](2026-07-14-04-deep-cfr-single-machine-training.md)
 
-本阶段是当前路线的最终发布 gate。它决定 Deep CFR candidate 是否成为可复现的本地 AI，不修改规则、不继续训练，也不接入 BGA 在线桌。
+本阶段是两种训练方案共用的最终发布 gate。它决定 Masked PPO 或 Deep CFR candidate 是否成为可复现的本地 AI，不修改规则、不继续训练，也不接入 BGA 在线桌。
 
 ## 目标
 
@@ -23,9 +23,10 @@
 
 - 阶段二 `16/16 wonder contracts`、`10/10 cross-contracts` 和 256 个双座位 seed 零失败；
 - 阶段三 Kuhn Poker、四类 Duel 子树和 information-set gate 全部通过；
-- 阶段四生成可加载的 `10^6` baseline 与 `10^7` candidate；
+- 阶段 4A 或 4B 生成同算法、可加载的 `10^6` baseline 与 `10^7` candidate；
 - 两个 checkpoint 的 engine、OpenSpiel、material、wonder-contract 和 schema hash 可核对；
-- candidate 的 traversal 和权重拟合未使用 Validation/Test；checkpoint 选择可以使用 Validation，但 candidate 从未接触当前 Test epoch。
+- checkpoint manifest 明确记录 `algorithm_id`、训练预算和随机流版本；`algorithm_id` 只能是 `masked_ppo` 或 `deep_cfr`；
+- candidate 的 rollout/traversal 和权重更新未使用 Validation/Test；checkpoint 选择可以使用 Validation，但 candidate 从未接触当前 Test epoch。
 
 ## 固定评测协议
 
@@ -35,7 +36,7 @@
 
 | 集合 | 固定范围 | 用途 |
 | --- | --- | --- |
-| 训练 | 由 master seed `20260714` 派生 | Deep CFR traversal |
+| 训练 | 由对应训练 spec 的 master seed 派生 | Masked PPO rollout 或 Deep CFR traversal |
 | Validation | root seed `[30000, 30255]` | 开发期里程碑比较 |
 | Test epoch v1 | root seed `[40000, 48191]` | 最终一次发布判定 |
 
@@ -69,7 +70,7 @@ outcome = first cumulative ChanceOutcomes probability greater than u
 
 阶段二的 semantic chance tape 继续用于“同一动作历史下 PHP/C++ 零差分”；本阶段 schedule 只用于不同策略之间的公平、可重复对战。最终 Test 结果出现前不得按 Test 对局调整模型、阈值或特征；需要修改时产生新 candidate，并将本轮 Test 视为 validation 历史。
 
-正式评测 runner 使用 C++ `DuelState` 直接读取 `CurrentChanceDescriptor()`，并通过 LibTorch 加载阶段四已做数值等价检查的 TorchScript strategy network；不能从 `ToString()`、observation 或 notification 反解析 scope。Python 只负责汇总结构化对局结果和统计。
+正式评测 runner 使用 C++ `DuelState` 直接读取 `CurrentChanceDescriptor()`，并通过 LibTorch 加载阶段 4A/4B 已做数值等价检查的 TorchScript policy network；不能从 `ToString()`、information state 或 notification 反解析 scope。Python 只负责汇总结构化对局结果和统计。
 
 ### 对局配对
 
@@ -80,7 +81,7 @@ outcome = first cumulative ChanceOutcomes probability greater than u
 
 双方使用同一 root seed 和 schedule。初始化事件完全相同；分支后若两局遇到相同 semantic scope、invocation index 和候选集，也使用相同 chance variate。发布 Test 对每个 opponent 共运行 `8192 × 2 = 16384` 局。
 
-发布主评测必须按 Deep CFR strategy network 输出的混合策略采样，不能用 argmax 把策略纯化。`policy_id` 是评测 manifest 中预先登记的 64 位整数；policy variate 固定按以下顺序派生：
+发布主评测必须按 candidate policy network 输出的混合策略采样，不能用 argmax 把策略纯化。`policy_id` 是评测 manifest 中预先登记的 64 位整数；policy variate 固定按以下顺序派生：
 
 ```text
 x = splitmix64(root_seed XOR split_id)
@@ -109,10 +110,14 @@ u = (x >> 11) / 2^53
 | Opponent | 作用 |
 | --- | --- |
 | `uniform_random` | 检查模型已学会最基本的合法策略；动作采样 seed 固定 |
-| `deep_cfr_1e6` | 判断 `10^7` 计算预算是否带来可测提升 |
-| `previous_champion` | 防止后续版本回退；第一次发布只记录为不存在 |
+| `same_method_1e6` | PPO candidate 对 PPO baseline，Deep CFR candidate 对 Deep CFR baseline；判断 `10^7` 预算是否带来可测提升 |
+| `previous_champion` | 防止后续版本回退，可以来自任一训练方案；第一次发布只记录为不存在 |
+| `other_method_candidate` | 两种 candidate 都存在时进行跨算法 cross-play，只作选择依据，不预设哪种算法必须获胜 |
+| `greedy` / `one_step` | 冻结玩家可见输入和确定性 tie-break 后加入的可解释诊断基线；不作为阶段 4A 启动前提或训练教师 |
 
-所有 opponent 使用同一 C++ 引擎、observation schema 和 legal-action mask。不能给一方完整裁判状态、未来牌序或额外思考时间。
+所有 opponent 使用同一 C++ 引擎、information-state schema 和 legal-action mask。不能给一方完整裁判状态、未来牌序或额外思考时间。
+
+`greedy` / `one_step` 尚未有冻结实现时不阻塞首个 PPO candidate；实现后只能读取与被评测策略相同的玩家可见输入，其结果单独报告，不追加未经预注册的发布阈值。
 
 ## 奇迹 P0 发布门禁
 
@@ -155,13 +160,14 @@ policy sweep 只证明模型接口覆盖所有奇迹状态，不规定模型必�
 
 - 对 `uniform_random`：paired mean score 不低于 0.75，95% confidence interval 下界高于 0.70；
 - 对 `uniform_random`：candidate 分别处于玩家 0 和玩家 1 时，各自 mean score 的 95% confidence interval 下界都高于 0.65；座位差只报告，不另设任意绝对差门槛；
-- 对 `deep_cfr_1e6`：paired mean score 的 95% confidence interval 下界高于 0.50；
+- 对 `same_method_1e6`：paired mean score 的 95% confidence interval 下界高于 0.50；
 - 对已有 `previous_champion`：paired score 的 95% confidence interval 下界不低于 0.48，作为 2 个百分点的非劣门槛；只有标记为“强度升级”的发布才要求下界高于 0.50；第一次发布豁免但必须记录；
+- 对已有 `other_method_candidate`：完整报告 paired score、双方座位和五种终局，不设置算法先验门槛；
 - 阶段三 solver 回归继续满足五个 seed 的 median OpenSpiel exploitability 不高于 0.05；
-- 将 candidate 的混合策略直接放入阶段三四类封闭公共子博弈，由 `open_spiel.python.algorithms.exploitability.exploitability` 的 exact best response 计算；每类不高于 0.15，且不比 `deep_cfr_1e6` 高超过 0.01，报告同时给出两倍于它的 NashConv；
-- 每个 opponent 的 16384 局均无非法动作、NaN、断言、崩溃、无效 chance outcome/scope；每局玩家决策数不超过 `MaxGameLength()`，完整历史不超过 `MaxHistoryLength()`。
+- 将 candidate 的混合策略直接放入阶段三四类封闭公共子博弈，由 `open_spiel.python.algorithms.exploitability.exploitability` 的 exact best response 计算，报告同时给出两倍于它的 NashConv；两种算法都不得比各自 `same_method_1e6` 高超过 0.01，Deep CFR candidate 还要求每类不高于 0.15；Masked PPO 只报告绝对值，不据此声称达到均衡；
+- 每个实际存在的 opponent 的 16384 局均无非法动作、NaN、断言、崩溃、无效 chance outcome/scope；每局玩家决策数不超过 `MaxGameLength()`，完整历史不超过 `MaxHistoryLength()`。
 
-若 candidate 对小预算 checkpoint 没有显著提升，就保留较小 checkpoint，不因“训练更久”自动发布。阈值只能在查看最终 Test 之前修改，并在 spec 变更中说明理由。
+若 candidate 对同算法小预算 checkpoint 没有显著提升，就保留较小 checkpoint，不因“训练更久”自动发布。阈值只能在查看最终 Test 之前修改，并在 spec 变更中说明理由。
 
 ## 确定性与性能
 
@@ -169,7 +175,7 @@ policy sweep 只证明模型接口覆盖所有奇迹状态，不规定模型必�
 
 另记录：
 
-- observation 编码 p50/p95；
+- information-state 编码 p50/p95；
 - policy inference p50/p95；
 - 完整动作决策 p50/p95；
 - 单局平均与最大时长；
@@ -181,20 +187,20 @@ policy sweep 只证明模型接口覆盖所有奇迹状态，不规定模型必�
 
 - 奇迹或规则 gate 失败：回到阶段一/二，不得重训掩盖；
 - information-set 或子树 exploitability 失败：回到阶段三；
-- 规则正确但 checkpoint 不可恢复或结果不确定：回到阶段四训练基础设施；
-- 仅强度未过：保留结果，先比较 `10^6 -> 10^7` scaling、表示和单个超参数，不同时扩大网络、buffer 和 traversal；
-- Deep CFR 在至少两个预算级别持续平台且规则/表示无异常时，才为 ReBeL、Student of Games 或其他算法另写新 spec。
+- 规则正确但 checkpoint 不可恢复或结果不确定：按 `algorithm_id` 回到阶段 4A 或 4B；
+- 仅强度未过：保留结果，先比较同算法 `10^6 -> 10^7` scaling、表示和单个超参数，不同时扩大多个维度；
+- Masked PPO 与 Deep CFR 都在至少两个预算级别持续平台且规则/表示无异常时，才为 ReBeL、Student of Games、搜索或其他算法另写新 spec。
 
 ## 交付物
 
 发布包包含：
 
-- strategy network checkpoint，不包含训练所需的 advantage reservoirs；
+- policy network checkpoint；Deep CFR 发布包不包含训练所需的 advantage reservoirs，Masked PPO 发布包不包含 optimizer 或历史池训练状态；
 - inference 配置和 action/information schema；
 - C++ engine、OpenSpiel、material 和 wonder-contract hash；
 - Validation/Test seed 清单及 deterministic chance schedule 版本/hash；
 - 完整结构化评测报告与逐局结果；
-- 一条加载 checkpoint 并对 canonical observation 返回合法动作概率的本地命令；
+- 一条加载 checkpoint 并对 canonical information state 返回合法动作概率的本地命令；
 - 兼容的编译器、Python、PyTorch、CPU thread 和依赖 lock 信息。
 
 发布包不包含 PHP snapshot、对手私有状态、训练样本或密钥；推理接口不能向策略暴露 schedule 的未来输出。
@@ -219,5 +225,7 @@ policy sweep 只证明模型接口覆盖所有奇迹状态，不规定模型必�
 ## 参考资料
 
 - [Deep Counterfactual Regret Minimization](https://proceedings.mlr.press/v97/brown19b)
+- [Proximal Policy Optimization Algorithms](https://arxiv.org/abs/1707.06347)
+- [Invalid Action Masking in Policy Gradient Algorithms](https://arxiv.org/abs/2006.14171)
 - [OpenSpiel algorithms](https://github.com/google-deepmind/open_spiel/blob/6a1458e8a7d52b1f38265fc7ed85cfb1a3dbc85f/docs/algorithms.md)
 - [阶段二奇迹效果 P0 门禁](2026-07-14-02-php-cpp-rule-parity.md#奇迹效果-p0-门禁)

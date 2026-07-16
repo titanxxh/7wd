@@ -5,8 +5,8 @@ import test from 'node:test';
 import { playDeterministicGame, scenarioSeeds } from './auto-player.mjs';
 import { callRuntime } from './runtime-client.mjs';
 
-async function completeWonderDraft(seed = 7) {
-  let result = await callRuntime({ type: 'bootstrap', seed });
+async function completeWonderDraft(seed = 7, initial = null) {
+  let result = initial ?? await callRuntime({ type: 'bootstrap', seed });
   for (let turn = 0; turn < 8 && result.gamedatas.gamestate.name === 'selectWonder'; turn++) {
     const round = result.snapshot.globals.current_wonder_selection_round;
     const wonder = result.snapshot.decks.wonder.find(card => card.location === `selection${round}`);
@@ -99,6 +99,70 @@ const terminalStats = [
   'civilian_victory',
   'draw',
 ];
+
+test('batch action validation uses production validators without mutating the snapshot', async () => {
+  const start = await callRuntime({ type: 'bootstrap', seed: 10000 });
+  const snapshot = structuredClone(start.snapshot);
+  const result = await callRuntime({
+    type: 'validate_actions',
+    snapshot,
+    viewerId: snapshot.activePlayerId,
+    candidates: [
+      { key: 'available', action: 'actionSelectWonder', data: { wonderId: start.gamedatas.gamestate.args.wonderSelection[0].id } },
+      { key: 'missing', action: 'actionSelectWonder', data: { wonderId: 16 } },
+      { key: 'wrong-state', action: 'actionDiscardBuilding', data: { buildingId: 1 } },
+    ],
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.legal, ['available']);
+  assert.deepEqual(result.snapshot, snapshot);
+  assert.equal(result.chanceCursor, start.chanceCursor);
+});
+
+test('action validation does not consume future replay chance events', async () => {
+  const recorded = await callRuntime({
+    type: 'bootstrap',
+    seed: 11,
+    chance: { mode: 'record' },
+  });
+  const replayed = await completeWonderDraft(11, await callRuntime({
+    type: 'bootstrap',
+    seed: 999,
+    chance: { mode: 'replay', tape: recorded.chanceTape },
+  }));
+  const playerId = [1, 2].find(id => replayed.gamedatas.gamestate.args.wondersSituation[id]
+    .some(wonder => wonder.wonder === 6));
+  const snapshot = structuredClone(replayed.snapshot);
+  snapshot.activePlayerId = playerId;
+  snapshot.currentPlayerId = playerId;
+  snapshot.players[playerId].player_coins = 100;
+  const buildingId = availableBuilding(replayed).building;
+  const result = await callRuntime({
+    type: 'validate_actions',
+    snapshot,
+    viewerId: playerId,
+    candidates: [{
+      key: 'great-library',
+      action: 'actionConstructWonder',
+      data: { buildingId, wonderId: 6 },
+    }],
+  });
+
+  assert.deepEqual(result.legal, ['great-library']);
+  assert.deepEqual(result.snapshot, snapshot);
+  assert.equal(result.chanceCursor, snapshot.chance.cursor);
+});
+
+test('rules-only runtime responses skip HTML rendering without changing rules data', async () => {
+  const rendered = await callRuntime({ type: 'bootstrap', seed: 10000 });
+  const rulesOnly = await callRuntime({ type: 'bootstrap', seed: 10000, rulesOnly: true });
+
+  assert.equal(rulesOnly.viewHtml, '');
+  assert.deepEqual(rulesOnly.snapshot, rendered.snapshot);
+  assert.deepEqual(rulesOnly.gamedatas, rendered.gamedatas);
+  assert.deepEqual(rulesOnly.refereeState, rendered.refereeState);
+});
 
 test('one deterministic game exercises every core expansion mechanism and ends', async () => {
   const game = await playDeterministicGame({
@@ -197,6 +261,13 @@ for (const [profile, stat] of [
       assert.equal(completed.result.gamedatas.pantheon, 1);
       assert.equal(completed.result.gamedatas.agora, 1);
       assert.equal(completed.result.snapshot.stats.table[stat], 1);
+      assert.equal(completed.result.snapshot.globals.end_game_condition, {
+        scientific: 1,
+        military: 2,
+        civilian: 3,
+        draw: 5,
+        political: 6,
+      }[profile]);
       assert.equal(terminalStats.reduce(
         (sum, name) => sum + completed.result.snapshot.stats.table[name],
         0,
@@ -401,6 +472,116 @@ test('bootstrap deterministically creates a Pantheon and Agora game', async () =
   assert.deepEqual(view.notifications, []);
 });
 
+test('chance tape records and replays every semantic setup shuffle', async () => {
+  const recorded = await callRuntime({
+    type: 'bootstrap',
+    seed: 7,
+    chance: { mode: 'record' },
+  });
+  assert.equal(
+    recorded.chanceScopeRegistryHash,
+    'ce6e5b115bac55781672c828b8bea4f800a7907068d3253827f4ab7749ed89b0',
+  );
+  assert.equal(recorded.chanceCursor, 26);
+  assert.equal(recorded.chanceTape.length, 26);
+  assert.deepEqual(recorded.consumedChanceEvents, recorded.chanceTape);
+  assert.deepEqual(recorded.chanceTape[0].scope, {
+    deck: 'wonder',
+    location: 'deck',
+    reason: 'setup_initial_pool',
+  });
+  for (const [semanticScopeId, event] of recorded.chanceTape.entries()) {
+    assert.equal(event.operation, 'shuffle');
+    assert.equal(event.semantic_scope_id, semanticScopeId);
+    assert.equal(event.invocation_index, 0);
+    assert.deepEqual(event.candidates, [...event.candidates].sort((left, right) => left - right));
+    assert.deepEqual([...event.outcome].sort((left, right) => left - right), event.candidates);
+  }
+
+  const replayed = await callRuntime({
+    type: 'bootstrap',
+    seed: 999,
+    chance: { mode: 'replay', tape: recorded.chanceTape },
+  });
+  assert.deepEqual(replayed.snapshot.decks, recorded.snapshot.decks);
+  assert.equal(replayed.chanceCursor, 26);
+  assert.deepEqual(replayed.consumedChanceEvents, recorded.chanceTape);
+
+  const invalidTape = structuredClone(recorded.chanceTape);
+  invalidTape[0].candidates.pop();
+  await assert.rejects(
+    callRuntime({
+      type: 'bootstrap',
+      seed: 7,
+      chance: { mode: 'replay', tape: invalidTape },
+    }),
+    /Chance tape candidates do not match/,
+  );
+});
+
+test('chance tape assigns stable runtime scopes to Enki and both shuffle conspiracies', () => {
+  const source = [
+    "require 'local/php/BgaRuntime.php';",
+    "LocalStore::reset(7, 'record');",
+    '$game = new LocalSevenWondersDuel();',
+    "$game->localSetup([1 => ['player_canal' => '', 'player_name' => 'Player 1', 'player_avatar' => ''], 2 => ['player_canal' => '', 'player_name' => 'Player 2', 'player_avatar' => '']]);",
+    '$game->gamestate->nextState();',
+    'LocalStore::setCurrentPlayerId(LocalStore::activePlayerId());',
+    '$baseline = LocalStore::export();',
+    '$scopeIds = [];',
+    'foreach ([28, 29, 30] as $scopeId) {',
+    '  LocalStore::load($baseline);',
+    '  $game = new LocalSevenWondersDuel();',
+    '  if ($scopeId === 28) { SWD\\Divinities::setEnkiProgressTokens(); }',
+    '  else { SWD\\Conspiracy::get($scopeId === 29 ? 5 : 10)->trigger(SWD\\Player::getActive()); }',
+    '  $events = LocalStore::chanceEventsSince(26);',
+    "  $scopeIds[] = $events[0]['semantic_scope_id'];",
+    '}',
+    'echo json_encode($scopeIds);',
+  ].join('\n');
+
+  const scopeIds = JSON.parse(execFileSync('php', ['-r', source], { encoding: 'utf8' }));
+  assert.deepEqual(scopeIds, [28, 29, 30]);
+});
+
+test('chance tape records and replays both Great Library shuffles', async () => {
+  const constructGreatLibrary = async boot => {
+    const turn = await completeWonderDraft(11, boot);
+    const playerId = [1, 2].find(id => turn.gamedatas.gamestate.args.wondersSituation[id]
+      .some(wonder => wonder.wonder === 6));
+    const snapshot = structuredClone(turn.snapshot);
+    snapshot.activePlayerId = playerId;
+    snapshot.currentPlayerId = playerId;
+    snapshot.players[playerId].player_coins = 100;
+    const fixture = { ...turn, snapshot };
+    return takeAction(fixture, 'actionConstructWonder', {
+      buildingId: availableBuilding(fixture).building,
+      wonderId: 6,
+    });
+  };
+
+  const recorded = await constructGreatLibrary(await callRuntime({
+    type: 'bootstrap',
+    seed: 11,
+    chance: { mode: 'record' },
+  }));
+  assert.equal(recorded.ok, true, recorded.error);
+  assert.deepEqual(
+    recorded.consumedChanceEvents.map(event => event.semantic_scope_id),
+    [26, 27],
+  );
+  assert.equal(recorded.chanceCursor, 28);
+
+  const replayed = await constructGreatLibrary(await callRuntime({
+    type: 'bootstrap',
+    seed: 999,
+    chance: { mode: 'replay', tape: recorded.chanceTape },
+  }));
+  assert.equal(replayed.ok, true, replayed.error);
+  assert.deepEqual(replayed.snapshot.decks, recorded.snapshot.decks);
+  assert.deepEqual(replayed.consumedChanceEvents, recorded.consumedChanceEvents);
+});
+
 test('bootstrap renders the production template for the active viewer', async () => {
   const result = await callRuntime({ type: 'bootstrap', seed: 7 });
 
@@ -428,6 +609,50 @@ test('view renders either player perspective without changing the snapshot', asy
   assert.deepEqual(player2.snapshot, boot.snapshot);
   assert.deepEqual(player1.notifications, []);
   assert.deepEqual(player2.notifications, []);
+});
+
+test('Gate reveals its Divinities and Enki Progress tokens to both players', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 10000 });
+  const snapshot = structuredClone(boot.snapshot);
+  const divinityIds = [1, 5, 8, 10, 14];
+  const progressTokenIds = [1, 11];
+  snapshot.stateId = 59;
+  snapshot.activePlayerId = 2;
+  snapshot.currentPlayerId = 2;
+  snapshot.decks.divinity.forEach(card => {
+    if (divinityIds.includes(card.id)) {
+      card.location = 'selection';
+      card.location_arg = 0;
+    }
+  });
+  snapshot.decks.progress_token.forEach(card => {
+    if (progressTokenIds.includes(card.id)) {
+      card.location = 'enki';
+      card.location_arg = 0;
+    }
+  });
+
+  for (const viewerId of [1, 2]) {
+    const view = await callRuntime({ type: 'view', snapshot, viewerId });
+
+    assert.equal(view.ok, true, view.error);
+    assert.deepEqual([...view.gamedatas.gamestate.args.divinityIds].sort((a, b) => a - b), divinityIds);
+    assert.deepEqual(
+      [...view.gamedatas.gamestate.args.enkiProgressTokenIds].sort((a, b) => a - b),
+      progressTokenIds,
+    );
+  }
+
+  const rejected = await callRuntime({
+    type: 'action',
+    snapshot,
+    viewerId: 2,
+    action: 'actionChooseDivinityFromTopCards',
+    data: { divinityId: 2 },
+  });
+  assert.equal(rejected.ok, false);
+  assert.deepEqual(rejected.snapshot, snapshot);
+  assert.deepEqual(rejected.notifications, []);
 });
 
 test('view rejects a viewer who is not at the table', async () => {
@@ -555,6 +780,333 @@ test('selecting an unknown wonder returns the unchanged snapshot', async () => {
   assert.deepEqual(result.notifications, []);
 });
 
+test('Curia Julia rejects a conspiracy outside its private selection', async () => {
+  const choice = await completeWonderDraft(1);
+  assert.equal(choice.gamedatas.gamestate.name, 'conspire');
+  const candidates = new Set(Object.keys(
+    choice.gamedatas.gamestate.args._private.conspiracies,
+  ).map(Number));
+  const invalid = choice.snapshot.decks.conspiracy
+    .find(conspiracy => !candidates.has(conspiracy.id));
+
+  const result = await takeAction(choice, 'actionChooseConspiracy', {
+    conspiracyId: invalid.id,
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.snapshot, choice.snapshot);
+  assert.deepEqual(result.notifications, []);
+});
+
+test('Treason rejects buildings from a future Age', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 7 });
+  const snapshot = structuredClone(boot.snapshot);
+  const building = snapshot.decks.building.find(card => card.id === 56);
+  building.location = 'box';
+  building.location_arg = 0;
+  snapshot.stateId = 39;
+  snapshot.globals.current_age = 2;
+  snapshot.globalVarchars[36] = JSON.stringify(['nextPlayerTurn']);
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    action: 'actionConstructBuildingFromBox',
+    data: { buildingId: building.id },
+    viewerId: snapshot.activePlayerId,
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.snapshot, snapshot);
+  assert.deepEqual(result.notifications, []);
+});
+
+test('Curia Julia resolves its automatic selection before revealing round two', async () => {
+  let result = await callRuntime({ type: 'bootstrap', seed: 4 });
+  for (let choice = 0; choice < 3; choice += 1) {
+    const round = result.snapshot.globals.current_wonder_selection_round;
+    const wonder = result.snapshot.decks.wonder.find(card => card.location === `selection${round}`);
+    result = await takeAction(result, 'actionSelectWonder', { wonderId: wonder.id });
+    assert.equal(result.ok, true, result.error);
+  }
+
+  assert.equal(result.gamedatas.gamestate.name, 'conspire');
+  assert.equal(result.snapshot.globals.current_wonder_selection_round, 1);
+  for (const viewerId of [1, 2]) {
+    const view = await callRuntime({ type: 'view', snapshot: result.snapshot, viewerId });
+    assert.deepEqual(view.gamedatas.wondersSituation.selection, []);
+  }
+});
+
+test('Knossos place influence enforces chamber bounds and allows skipping', async () => {
+  const choice = await completeWonderDraft(3);
+  assert.equal(choice.gamedatas.gamestate.name, 'placeInfluence');
+
+  for (const chamber of [0, 7]) {
+    const rejected = await takeAction(choice, 'actionPlaceInfluence', { chamber });
+    assert.equal(rejected.ok, false);
+    assert.deepEqual(rejected.snapshot, choice.snapshot);
+    assert.deepEqual(rejected.notifications, []);
+  }
+
+  const skipped = await takeAction(choice, 'actionSkipMoveInfluence', {});
+  assert.equal(skipped.ok, true, skipped.error);
+  assert.notEqual(skipped.gamedatas.gamestate.name, 'placeInfluence');
+  assert.ok(skipped.notifications.some(notification => notification.type === 'message'));
+});
+
+test('forced military influence placement rejects skipping', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 7 });
+  const snapshot = structuredClone(boot.snapshot);
+  snapshot.stateId = 35;
+  snapshot.globals.optional_place_influence = 0;
+  snapshot.globalVarchars[36] = JSON.stringify(['nextPlayerTurn']);
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    action: 'actionSkipMoveInfluence',
+    data: {},
+    viewerId: snapshot.activePlayerId,
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.snapshot, snapshot);
+  assert.deepEqual(result.notifications, []);
+});
+
+test('Minerva may share the Conflict pawn current Military Track space', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 10000 });
+  const snapshot = structuredClone(boot.snapshot);
+  const position = snapshot.globals.conflict_pawn_position;
+  snapshot.stateId = 56;
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    viewerId: snapshot.activePlayerId,
+    action: 'actionPlaceMinervaToken',
+    data: { position },
+  });
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.snapshot.globals.minerva_pawn_position, position);
+});
+
+async function militaryTokenInterruptionFixture() {
+  const turn = await completeWonderDraft(7);
+  const building = Object.values(turn.gamedatas.buildings).find(candidate => candidate.military >= 2);
+  assert.ok(building);
+  const fixture = withAvailableBuilding(turn, building.id);
+  fixture.snapshot.activePlayerId = 1;
+  fixture.snapshot.currentPlayerId = 1;
+  fixture.snapshot.globals.conflict_pawn_position = 2;
+  fixture.snapshot.globals.military_token3 = 2;
+  fixture.snapshot.players[1].player_coins = 100;
+  return takeAction(fixture, 'actionConstructBuilding', { buildingId: building.id });
+}
+
+test('Agora military movement pauses at a token and resumes after its effect', async () => {
+  const interrupted = await militaryTokenInterruptionFixture();
+
+  assert.equal(interrupted.ok, true, interrupted.error);
+  assert.equal(interrupted.gamedatas.gamestate.name, 'placeInfluence');
+  assert.equal(interrupted.snapshot.globals.conflict_pawn_position, 3);
+  assert.equal(interrupted.snapshot.globals.military_token3, 0);
+
+  const decree9 = interrupted.snapshot.decks.decree.find(card => card.id === 9 && card.location === 'board');
+  const chamber = [1, 2, 3, 4, 5, 6].find(candidate => candidate !== Number(String(decree9?.location_arg ?? 0)[0]));
+  const resumed = await takeAction(interrupted, 'actionPlaceInfluence', { chamber });
+
+  assert.equal(resumed.ok, true, resumed.error);
+  assert.equal(resumed.snapshot.globals.conflict_pawn_position, 4);
+  assert.ok(resumed.notifications.some(notification => notification.type === 'militaryMovement'));
+});
+
+test('political victory interrupts remaining military movement', async () => {
+  const interrupted = await militaryTokenInterruptionFixture();
+  const snapshot = structuredClone(interrupted.snapshot);
+  const decree9 = snapshot.decks.decree.find(card => card.id === 9 && card.location === 'board');
+  const finalChamber = [1, 2, 3, 4, 5, 6].find(candidate => candidate !== Number(String(decree9?.location_arg ?? 0)[0]));
+  const controlledChambers = [1, 2, 3, 4, 5, 6].filter(chamber => chamber !== finalChamber);
+  const cubes = snapshot.decks.influence_cube.filter(card => Number(card.location) === 1).slice(0, controlledChambers.length);
+  cubes.forEach((cube, index) => {
+    cube.location = `chamber${controlledChambers[index]}`;
+  });
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    action: 'actionPlaceInfluence',
+    data: { chamber: finalChamber },
+    viewerId: snapshot.activePlayerId,
+  });
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.gamedatas.gamestate.name, 'gameEnd');
+  assert.equal(result.snapshot.globals.conflict_pawn_position, 3);
+  assert.equal(result.snapshot.globals.end_game_condition, 6);
+  assert.equal(result.snapshot.stats.table.political_supremacy, 1);
+});
+
+test('only placing influence reveals a face-down decree', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 7 });
+  const hidden = boot.snapshot.decks.decree.find(card => card.location === 'board' && card.type_arg === 0);
+  const chamber = Math.floor(hidden.location_arg / 10);
+  const source = chamber - 1;
+
+  const movingSnapshot = structuredClone(boot.snapshot);
+  movingSnapshot.stateId = 36;
+  movingSnapshot.globalVarchars[36] = JSON.stringify(['nextPlayerTurn']);
+  movingSnapshot.decks.influence_cube.find(card => Number(card.location) === 1).location = `chamber${source}`;
+  const moved = await callRuntime({
+    type: 'action',
+    snapshot: movingSnapshot,
+    action: 'actionMoveInfluence',
+    data: { chamberFrom: source, chamberTo: chamber },
+    viewerId: movingSnapshot.activePlayerId,
+  });
+
+  assert.equal(moved.ok, true, moved.error);
+  assert.equal(moved.snapshot.decks.decree.find(card => card.id === hidden.id).type_arg, 0);
+
+  const placingSnapshot = structuredClone(boot.snapshot);
+  placingSnapshot.stateId = 35;
+  placingSnapshot.globals.optional_place_influence = 1;
+  placingSnapshot.globalVarchars[36] = JSON.stringify(['nextPlayerTurn']);
+  placingSnapshot.decks.influence_cube
+    .filter(card => Number(card.location) === 2)
+    .slice(0, 2)
+    .forEach(card => {
+      card.location = `chamber${chamber}`;
+    });
+  const placed = await callRuntime({
+    type: 'action',
+    snapshot: placingSnapshot,
+    action: 'actionPlaceInfluence',
+    data: { chamber },
+    viewerId: placingSnapshot.activePlayerId,
+  });
+
+  assert.equal(placed.ok, true, placed.error);
+  assert.equal(placed.snapshot.decks.decree.find(card => card.id === hidden.id).type_arg, 1);
+});
+
+test('losing control of a face-down military decree has no effect', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 7 });
+  const snapshot = structuredClone(boot.snapshot);
+  const chamber = 4;
+  const position = chamber * 10 + 1;
+  const occupant = snapshot.decks.decree.find(card => card.location === 'board' && card.location_arg === position);
+  const decree = snapshot.decks.decree.find(card => card.id === 9);
+  occupant.location = 'box';
+  occupant.location_arg = 0;
+  decree.location = 'board';
+  decree.location_arg = position;
+  decree.type_arg = 0;
+  snapshot.stateId = 36;
+  snapshot.globalVarchars[36] = JSON.stringify(['nextPlayerTurn']);
+  snapshot.decks.influence_cube.find(card => Number(card.location) === snapshot.activePlayerId).location = `chamber${chamber}`;
+  const conflictPosition = snapshot.globals.conflict_pawn_position;
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    action: 'actionMoveInfluence',
+    data: { chamberFrom: chamber, chamberTo: chamber + 1 },
+    viewerId: snapshot.activePlayerId,
+  });
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.snapshot.globals.conflict_pawn_position, conflictPosition);
+  assert.equal(result.snapshot.decks.decree.find(card => card.id === 9).type_arg, 0);
+});
+
+test('revealing a military decree into an uncontrolled chamber has no effect', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 7 });
+  const snapshot = structuredClone(boot.snapshot);
+  const chamber = 1;
+  const position = chamber * 10 + 1;
+  const opponentId = snapshot.activePlayerId === 1 ? 2 : 1;
+  const occupant = snapshot.decks.decree.find(card => card.location === 'board' && card.location_arg === position);
+  const decree = snapshot.decks.decree.find(card => card.id === 9);
+  if (occupant.id !== decree.id) {
+    occupant.location = 'box';
+    occupant.location_arg = 0;
+  }
+  decree.location = 'board';
+  decree.location_arg = position;
+  decree.type_arg = 0;
+  snapshot.stateId = 35;
+  snapshot.globals.optional_place_influence = 1;
+  snapshot.globalVarchars[36] = JSON.stringify(['playerTurn']);
+  snapshot.decks.influence_cube.find(card => Number(card.location) === opponentId).location = `chamber${chamber}`;
+  const conflictPosition = snapshot.globals.conflict_pawn_position;
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    action: 'actionPlaceInfluence',
+    data: { chamber },
+    viewerId: snapshot.activePlayerId,
+  });
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.snapshot.globals.conflict_pawn_position, conflictPosition);
+  assert.equal(result.snapshot.decks.decree.find(card => card.id === 9).type_arg, 1);
+});
+
+test('placing influence without changing control does not retrigger a face-up military decree', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 7 });
+  const snapshot = structuredClone(boot.snapshot);
+  const chamber = 4;
+  const position = chamber * 10 + 1;
+  const occupant = snapshot.decks.decree.find(card => card.location === 'board' && card.location_arg === position);
+  const decree = snapshot.decks.decree.find(card => card.id === 9);
+  occupant.location = 'box';
+  occupant.location_arg = 0;
+  decree.location = 'board';
+  decree.location_arg = position;
+  decree.type_arg = 1;
+  snapshot.stateId = 35;
+  snapshot.globals.optional_place_influence = 1;
+  snapshot.globalVarchars[36] = JSON.stringify(['nextPlayerTurn']);
+  snapshot.decks.influence_cube.find(card => Number(card.location) === snapshot.activePlayerId).location = `chamber${chamber}`;
+  const conflictPosition = snapshot.globals.conflict_pawn_position;
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    action: 'actionPlaceInfluence',
+    data: { chamber },
+    viewerId: snapshot.activePlayerId,
+  });
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.snapshot.globals.conflict_pawn_position, conflictPosition);
+  assert.equal(result.notifications.some(notification => notification.type === 'decreeReveal'), false);
+});
+
+test('politician influence placement is limited to its Senate section', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 7 });
+  const snapshot = structuredClone(boot.snapshot);
+  snapshot.stateId = 34;
+  snapshot.globals.senate_actions_section = 1;
+  snapshot.globals.senate_actions_left = 1;
+  snapshot.globalVarchars[36] = JSON.stringify([]);
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    action: 'actionPlaceInfluence',
+    data: { chamber: 3 },
+    viewerId: snapshot.activePlayerId,
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.snapshot, snapshot);
+  assert.deepEqual(result.notifications, []);
+});
+
 test('only the active viewer may submit an active-player action', async () => {
   const boot = await callRuntime({ type: 'bootstrap', seed: 7 });
   const wonderId = boot.gamedatas.gamestate.args.wonderSelection[0].id;
@@ -615,6 +1167,64 @@ test('constructing the cheapest available building pays its exact cost', async (
   assert.equal(result.snapshot.decks.building.find(building => building.id === card.building).location, playerId);
   assert.ok(result.notifications.some(notification => notification.type === 'constructBuilding'));
   assert.notEqual(result.snapshot.activePlayerId, playerId);
+});
+
+test('payment seam preserves Economy-visible Decree choices', async () => {
+  const turn = withAvailableBuilding(await completeWonderDraft(), 39);
+  const snapshot = structuredClone(turn.snapshot);
+  const playerId = snapshot.activePlayerId;
+  const opponentId = playerId === 1 ? 2 : 1;
+  snapshot.players[playerId].player_coins = 10;
+  snapshot.players[opponentId].player_coins = 10;
+  const clay = snapshot.decks.building.find(card => card.id === 3);
+  clay.location = opponentId;
+  clay.location_arg = 1;
+  const economy = snapshot.decks.progress_token.find(card => card.id === 3);
+  economy.location = opponentId;
+  economy.location_arg = 1;
+  const decree = snapshot.decks.decree.find(card => card.id === 5);
+  decree.location = 'board';
+  decree.location_arg = 11;
+  decree.type_arg = 1;
+  const cube = snapshot.decks.influence_cube.find(card => card.type === playerId);
+  cube.location = 'chamber1';
+  cube.location_arg = 1;
+
+  const request = {
+    snapshot,
+    action: 'actionConstructBuilding',
+    data: { buildingId: 39 },
+    viewerId: playerId,
+  };
+  const options = await callRuntime({ type: 'payment_options', ...request });
+  assert.equal(options.ok, true, options.error);
+  assert.deepEqual(options.options, [
+    { symbol: 'coin', totalCost: 3, tradeCost: 3 },
+    { symbol: 'clay', totalCost: 3, tradeCost: 0 },
+  ]);
+  assert.deepEqual(options.snapshot, snapshot);
+
+  const paidTrade = await callRuntime({
+    type: 'action',
+    paymentSymbol: 'coin',
+    ...request,
+  });
+  assert.equal(paidTrade.ok, true, paidTrade.error);
+  assert.equal(paidTrade.snapshot.players[playerId].player_coins, 7);
+  assert.equal(paidTrade.snapshot.players[opponentId].player_coins, 13);
+
+  const avoidedTrade = await callRuntime({
+    type: 'action',
+    paymentSymbol: 'clay',
+    ...request,
+  });
+  assert.equal(avoidedTrade.ok, true, avoidedTrade.error);
+  assert.equal(avoidedTrade.snapshot.players[playerId].player_coins, 7);
+  assert.equal(
+    avoidedTrade.snapshot.players[opponentId].player_coins,
+    10,
+    JSON.stringify(avoidedTrade.notifications),
+  );
 });
 
 test('constructing an unaffordable wonder returns the unchanged snapshot', async () => {
@@ -684,6 +1294,323 @@ test('constructing the Great Library exposes its private progress-token choice',
   assert.equal(result.gamedatas.gamestate.name, 'chooseProgressTokenFromBox');
   assert.ok(Object.keys(result.gamedatas.gamestate.args._private.progressTokensFromBox).length > 0);
   assert.equal(result.gamedatas.gamestate.args._private[playerId], undefined);
+
+  const selected = new Set(Object.keys(
+    result.gamedatas.gamestate.args._private.progressTokensFromBox,
+  ).map(Number));
+  const invalid = result.snapshot.decks.progress_token
+    .find(token => !selected.has(token.id));
+  const rejected = await takeAction(result, 'actionChooseProgressTokenFromBox', {
+    progressTokenId: invalid.id,
+  });
+  assert.equal(rejected.ok, false);
+  assert.deepEqual(rejected.snapshot, result.snapshot);
+  assert.deepEqual(rejected.notifications, []);
+});
+
+test('Obscurantism rejects progress tokens outside its three legal sources', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 10015 });
+
+  for (const location of [boot.snapshot.activePlayerId, 'box', 'enki']) {
+    const snapshot = structuredClone(boot.snapshot);
+    const progressToken = snapshot.decks.progress_token[0];
+    snapshot.stateId = 43;
+    progressToken.location = location;
+    progressToken.location_arg = 0;
+
+    const result = await callRuntime({
+      type: 'action',
+      snapshot,
+      viewerId: snapshot.activePlayerId,
+      action: 'actionLockProgressToken',
+      data: { progressTokenId: progressToken.id },
+    });
+
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.snapshot, snapshot);
+    assert.deepEqual(result.notifications, []);
+  }
+});
+
+test('Property Fraud rejects Senator cards from the last row', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 10021 });
+  const snapshot = structuredClone(boot.snapshot);
+  const senator = snapshot.decks.building.find(card => card.id === 75);
+  const replaced = snapshot.decks.building.find(card => card.location === 'age1' && card.location_arg === 0);
+  replaced.location = 'box';
+  senator.location = 'age1';
+  senator.location_arg = 0;
+  snapshot.stateId = 40;
+  snapshot.globals.current_age = 1;
+  snapshot.globalVarchars[36] = JSON.stringify(['nextPlayerTurn']);
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    viewerId: snapshot.activePlayerId,
+    action: 'actionConstructBuilding',
+    data: { buildingId: senator.id },
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.snapshot, snapshot);
+  assert.deepEqual(result.notifications, []);
+});
+
+test('Coercion rejects matching-color cards outside the two players cities', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 10019 });
+  const snapshot = structuredClone(boot.snapshot);
+  const opponentId = snapshot.activePlayerId === 1 ? 2 : 1;
+  const ownBuilding = snapshot.decks.building.find(card => card.id === 14);
+  const opponentBuilding = snapshot.decks.building.find(card => card.id === 16);
+  const invalidBuilding = snapshot.decks.building.find(card => card.id === 13);
+  ownBuilding.location = snapshot.activePlayerId;
+  opponentBuilding.location = opponentId;
+  invalidBuilding.location = 'box';
+  snapshot.stateId = 46;
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    viewerId: snapshot.activePlayerId,
+    action: 'actionSwapBuilding',
+    data: {
+      opponentBuildingId: invalidBuilding.id,
+      meBuildingId: ownBuilding.id,
+    },
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.snapshot, snapshot);
+  assert.deepEqual(result.notifications, []);
+});
+
+test('placing a Divinity continues the Turn of Events reveal chain', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 10033 });
+  const snapshot = structuredClone(boot.snapshot);
+  const divinity = snapshot.decks.divinity[0];
+  const companion = snapshot.decks.divinity.find(card => card.id !== divinity.id && card.type === divinity.type);
+  const removedLocations = new Set([18, 19]);
+  for (const building of snapshot.decks.building) {
+    if (building.location === 'age1' && removedLocations.has(building.location_arg)) {
+      building.location = 'discard';
+    }
+  }
+  divinity.location = 'selection';
+  divinity.location_arg = 0;
+  companion.location = 'selection';
+  companion.location_arg = 1;
+  snapshot.stateId = 50;
+  snapshot.globals.current_age = 1;
+  snapshot.globalVarchars[23] = JSON.stringify(snapshot.decks.building
+    .filter(card => card.location === 'age1' && card.location_arg >= 18)
+    .map(card => card.id));
+  snapshot.globalVarchars[36] = JSON.stringify(['playerTurn']);
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    viewerId: snapshot.activePlayerId,
+    action: 'actionChooseAndPlaceDivinity',
+    data: { divinityId: divinity.id, space: 1 },
+  });
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.gamedatas.gamestate.name, 'chooseAndPlaceDivinity');
+  assert.equal(result.snapshot.decks.divinity.filter(card => card.location === 'selection').length, 2);
+});
+
+test('a lone remaining Divinity can be placed after its Mythology deck is depleted', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 10066 });
+  const snapshot = structuredClone(boot.snapshot);
+  const divinity = snapshot.decks.divinity[0];
+  divinity.location = 'selection';
+  divinity.location_arg = 0;
+  snapshot.stateId = 50;
+  snapshot.globals.current_age = 1;
+  snapshot.globalVarchars[23] = JSON.stringify(snapshot.decks.building
+    .filter(card => card.location === 'age1' && card.location_arg >= 18)
+    .map(card => card.id));
+  snapshot.globalVarchars[36] = JSON.stringify(['playerTurn']);
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    viewerId: snapshot.activePlayerId,
+    action: 'actionChooseAndPlaceDivinity',
+    data: { divinityId: divinity.id, space: 1 },
+  });
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.snapshot.decks.divinity.find(card => card.id === divinity.id).location, 'space1');
+});
+
+test('science-pair progress choice rejects tokens outside the board', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 10000 });
+  const snapshot = structuredClone(boot.snapshot);
+  const invalid = snapshot.decks.progress_token.find(token => token.location === 'box');
+  snapshot.stateId = 45;
+
+  const result = await callRuntime({
+    type: 'action',
+    snapshot,
+    viewerId: snapshot.activePlayerId,
+    action: 'actionChooseProgressToken',
+    data: { progressTokenId: invalid.id },
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.snapshot, snapshot);
+  assert.deepEqual(result.notifications, []);
+});
+
+test('Circus Maximus rejects opponent buildings that are not grey', async () => {
+  const turn = await completeWonderDraft(13);
+  const playerId = 1;
+  const opponentId = 2;
+  const sacrifice = availableBuilding(turn).building;
+  const brown = Object.values(turn.gamedatas.buildings)
+    .find(building => building.type === 'Brown' && building.id !== sacrifice);
+  const grey = Object.values(turn.gamedatas.buildings)
+    .find(building => building.type === 'Grey' && building.id !== sacrifice);
+  assert.ok(turn.gamedatas.gamestate.args.wondersSituation[playerId]
+    .some(wonder => wonder.wonder === 12));
+  assert.ok(brown && grey);
+
+  const snapshot = structuredClone(turn.snapshot);
+  snapshot.activePlayerId = playerId;
+  snapshot.currentPlayerId = playerId;
+  snapshot.players[playerId].player_coins = 100;
+  for (const [position, building] of [brown, grey].entries()) {
+    const card = snapshot.decks.building.find(candidate => candidate.id === building.id);
+    card.location = opponentId;
+    card.location_arg = position + 1;
+  }
+  const fixture = { ...turn, snapshot };
+  const choice = await takeAction(fixture, 'actionConstructWonder', {
+    buildingId: sacrifice,
+    wonderId: 12,
+  });
+  assert.equal(choice.ok, true, choice.error);
+  assert.equal(choice.gamedatas.gamestate.name, 'chooseOpponentBuilding');
+
+  const result = await takeAction(choice, 'actionChooseOpponentBuilding', {
+    buildingId: brown.id,
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.snapshot, choice.snapshot);
+  assert.deepEqual(result.notifications, []);
+});
+
+test('Divine Theater exposes and validates its deck selection', async () => {
+  const turn = await completeWonderDraft(14);
+  const playerId = 2;
+  assert.ok(turn.gamedatas.gamestate.args.wondersSituation[playerId]
+    .some(wonder => wonder.wonder === 16));
+  const snapshot = structuredClone(turn.snapshot);
+  snapshot.activePlayerId = playerId;
+  snapshot.currentPlayerId = playerId;
+  snapshot.players[playerId].player_coins = 100;
+  const fixture = { ...turn, snapshot };
+  const deckChoice = await takeAction(fixture, 'actionConstructWonder', {
+    buildingId: availableBuilding(fixture).building,
+    wonderId: 16,
+  });
+  assert.equal(deckChoice.ok, true, deckChoice.error);
+  assert.equal(deckChoice.gamedatas.gamestate.name, 'chooseDivinityDeck');
+
+  const invalidDeck = await takeAction(deckChoice, 'actionChooseDivinityDeck', { type: 6 });
+  assert.equal(invalidDeck.ok, false);
+  assert.deepEqual(invalidDeck.snapshot, deckChoice.snapshot);
+  assert.deepEqual(invalidDeck.notifications, []);
+
+  const type = Object.entries(deckChoice.gamedatas.gamestate.args.deckCounts)
+    .find(([, count]) => count > 0)[0];
+  const selection = await takeAction(deckChoice, 'actionChooseDivinityDeck', { type });
+  assert.equal(selection.ok, true, selection.error);
+  assert.equal(selection.gamedatas.gamestate.name, 'chooseDivinityFromDeck');
+  assert.ok(Object.keys(selection.gamedatas.gamestate.args.divinities).length > 0);
+  const opponentView = await callRuntime({
+    type: 'view',
+    snapshot: selection.snapshot,
+    viewerId: 1,
+  });
+  assert.deepEqual(
+    opponentView.gamedatas.gamestate.args.divinities,
+    selection.gamedatas.gamestate.args.divinities,
+  );
+
+  const selectedIds = Object.keys(selection.gamedatas.gamestate.args.divinities).map(Number);
+  const outside = selection.snapshot.decks.divinity
+    .find(divinity => !selectedIds.includes(divinity.id));
+  for (const data of [
+    { divinityId: outside.id, divinityIdToTop: selectedIds[0] },
+    { divinityId: selectedIds[0], divinityIdToTop: outside.id },
+  ]) {
+    const rejected = await takeAction(selection, 'actionChooseDivinityFromDeck', data);
+    assert.equal(rejected.ok, false);
+    assert.deepEqual(rejected.snapshot, selection.snapshot);
+    assert.deepEqual(rejected.notifications, []);
+  }
+
+  const enkiCard = deckChoice.snapshot.decks.divinity.find(divinity => divinity.id === 1);
+  const enkiType = Number(enkiCard.location.replace('mythology', ''));
+  const enkiSelection = await takeAction(
+    deckChoice,
+    'actionChooseDivinityDeck',
+    { type: enkiType },
+  );
+  const enkiIds = Object.keys(enkiSelection.gamedatas.gamestate.args.divinities).map(Number);
+  const enkiChoice = await takeAction(enkiSelection, 'actionChooseDivinityFromDeck', {
+    divinityId: 1,
+    divinityIdToTop: enkiIds.find(id => id !== 1),
+  });
+  assert.equal(enkiChoice.ok, true, enkiChoice.error);
+  assert.equal(enkiChoice.gamedatas.gamestate.name, 'chooseEnkiProgressToken');
+  const enkiTokens = new Set(
+    enkiChoice.gamedatas.gamestate.args.enkiProgressTokenIds,
+  );
+  const enkiOpponentView = await callRuntime({
+    type: 'view',
+    snapshot: enkiChoice.snapshot,
+    viewerId: 1,
+  });
+  assert.deepEqual(
+    enkiOpponentView.gamedatas.gamestate.args.enkiProgressTokenIds,
+    enkiChoice.gamedatas.gamestate.args.enkiProgressTokenIds,
+  );
+  const invalidToken = enkiChoice.snapshot.decks.progress_token
+    .find(token => !enkiTokens.has(token.id));
+  const rejectedToken = await takeAction(enkiChoice, 'actionChooseEnkiProgressToken', {
+    progressTokenId: invalidToken.id,
+  });
+  assert.equal(rejectedToken.ok, false);
+  assert.deepEqual(rejectedToken.snapshot, enkiChoice.snapshot);
+  assert.deepEqual(rejectedToken.notifications, []);
+
+  const anubisCard = deckChoice.snapshot.decks.divinity.find(divinity => divinity.id === 10);
+  const anubisType = Number(anubisCard.location.replace('mythology', ''));
+  const anubisSelection = await takeAction(
+    deckChoice,
+    'actionChooseDivinityDeck',
+    { type: anubisType },
+  );
+  const anubisIds = Object.keys(anubisSelection.gamedatas.gamestate.args.divinities).map(Number);
+  const anubisChoice = await takeAction(anubisSelection, 'actionChooseDivinityFromDeck', {
+    divinityId: 10,
+    divinityIdToTop: anubisIds.find(id => id !== 10),
+  });
+  assert.equal(anubisChoice.ok, true, anubisChoice.error);
+  assert.equal(anubisChoice.gamedatas.gamestate.name, 'deconstructWonder');
+  const unconstructed = anubisChoice.gamedatas.wondersSituation[playerId]
+    .find(wonder => !wonder.constructed);
+  const rejectedWonder = await takeAction(anubisChoice, 'actionDeconstructWonder', {
+    wonderId: unconstructed.wonder,
+  });
+  assert.equal(rejectedWonder.ok, false);
+  assert.match(rejectedWonder.error, /Wonder you selected is not available/);
+  assert.deepEqual(rejectedWonder.snapshot, anubisChoice.snapshot);
+  assert.deepEqual(rejectedWonder.notifications, []);
 });
 
 test('constructing a sixth scientific symbol wins immediately', async () => {
@@ -744,16 +1671,21 @@ test('a discard-only dual-expansion game advances through all ages and final sco
 
 test('illegal actions return the unchanged snapshot', async () => {
   const boot = await callRuntime({ type: 'bootstrap', seed: 7 });
-  const result = await callRuntime({
-    type: 'action',
-    snapshot: boot.snapshot,
-    action: 'actionDiscardBuilding',
-    data: { buildingId: 1 },
-  });
+  for (const [action, data] of [
+    ['actionDiscardBuilding', { buildingId: 1 }],
+    ['actionSkipTriggerUnpreparedConspiracy', {}],
+  ]) {
+    const result = await callRuntime({
+      type: 'action',
+      snapshot: boot.snapshot,
+      action,
+      data,
+    });
 
-  assert.equal(result.ok, false);
-  assert.deepEqual(result.snapshot, boot.snapshot);
-  assert.deepEqual(result.notifications, []);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.snapshot, boot.snapshot);
+    assert.deepEqual(result.notifications, []);
+  }
 });
 
 test('action requests validate action and data at the boundary', async () => {

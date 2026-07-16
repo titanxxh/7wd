@@ -7,10 +7,11 @@
 1. 当前文档：C++ OpenSpiel 高速规则引擎；
 2. [PHP/C++ 规则差分验证](2026-07-14-02-php-cpp-rule-parity.md)；
 3. [External-Sampling MCCFR 与信息集验证](2026-07-14-03-mccfr-information-set-validation.md)；
-4. [单机 Deep CFR 训练](2026-07-14-04-deep-cfr-single-machine-training.md)；
+4A. [单机 Masked PPO 主训练方案](2026-07-15-04a-masked-ppo-single-machine-training.md)；
+4B. [单机 Deep CFR 均衡与鲁棒性训练](2026-07-14-04-deep-cfr-single-machine-training.md)；
 5. [AI 强度评测与交付](2026-07-14-05-agent-evaluation.md)。
 
-第二阶段通过前，C++ 引擎不能用于正式训练。
+第二、三阶段均已通过，验收证据见[阶段 2 报告](../../reports/ai-training/2026-07-15-stage2-validation.md)与[阶段 3 报告](../../reports/ai-training/2026-07-15-stage3-validation.md)。规则、差分和信息集前置门禁已解除，后续训练须继续遵守阶段 4A/4B 规格。
 
 ## 目标
 
@@ -25,7 +26,7 @@
 
 OpenSpiel 的核心游戏接口由 C++ 实现并暴露给 Python；其显式 chance node 和 information state 正好覆盖本游戏的随机性与私有信息。[OpenSpiel 概念](https://github.com/google-deepmind/open_spiel/blob/6a1458e8a7d52b1f38265fc7ed85cfb1a3dbc85f/docs/concepts.md)
 
-规则实现的第一优先级是 16 个奇迹。奇迹效果尚未全部通过阶段二的逐项契约与 PHP/C++ 差分前，即使完整对局能够结束，也不得开始 MCCFR 或 Deep CFR。
+规则实现的第一优先级是 16 个奇迹。奇迹效果尚未全部通过阶段二的逐项契约与 PHP/C++ 差分前，即使完整对局能够结束，也不得开始 MCCFR、Masked PPO 或 Deep CFR。
 
 ## 固定决策
 
@@ -36,7 +37,7 @@ OpenSpiel 的核心游戏接口由 C++ 实现并暴露给 Python；其显式 cha
 - 唯一支持与验收的编译器：Clang 17。
 - OpenSpiel 固定到提交 `6a1458e8a7d52b1f38265fc7ed85cfb1a3dbc85f`。
 - Python 基线：Python 3.11。
-- 神经网络框架不进入本阶段；第四阶段只使用 PyTorch。
+- 神经网络框架不进入本阶段；阶段 4A/4B 只使用 PyTorch。
 - OpenSpiel 源码按固定提交获取并参与同一次构建，不链接系统中版本不明的 `libopen_spiel`。
 
 当前参考主机为 32 vCPU Intel Xeon Platinum 8336C、62 GiB 内存，未检测到 NVIDIA GPU。所有阶段一性能门槛都以该主机的 Release 构建为准，GPU 不是完成本阶段的条件。
@@ -254,7 +255,7 @@ Release 构建在参考主机上运行五轮，每轮至少 30 秒，记录中�
 - 不修改 BGA 生产 PHP 使其调用 C++；
 - 不支持关闭 Pantheon 或 Agora；
 - 不实现浏览器 UI、机器人席位或线上部署；
-- 不在本阶段实现 MCCFR、Deep CFR、ReBeL 或 Student of Games；
+- 不在本阶段实现 MCCFR、Masked PPO、Deep CFR、ReBeL 或 Student of Games；
 - 不用 PHP snapshot 作为模型 observation。
 
 ## 参考资料

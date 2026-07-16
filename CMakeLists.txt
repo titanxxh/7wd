@@ -61,6 +61,10 @@ function(add_duel_test target source)
       "${CMAKE_BINARY_DIR}/open_spiel-overlay"
       "${CMAKE_BINARY_DIR}/open_spiel-overlay/open_spiel/json/include"
   )
+  target_compile_definitions(
+    "${target}"
+    PRIVATE DUEL_ENABLE_INVARIANT_CHECKS=1
+  )
   target_link_libraries(
     "${target}"
     PRIVATE
@@ -80,6 +84,8 @@ endfunction()
 
 add_duel_test(duel_state_test cpp/tests/duel_state_test.cc)
 add_duel_test(duel_chance_test cpp/tests/duel_chance_test.cc)
+add_duel_test(duel_trajectory_test cpp/tests/duel_trajectory_test.cc)
+target_sources(duel_trajectory_test PRIVATE $<TARGET_OBJECTS:tests>)
 add_duel_test(duel_payment_test cpp/tests/duel_payment_test.cc)
 add_duel_test(
   duel_buildings_progress_test
@@ -102,3 +108,90 @@ add_duel_test(
   cpp/tests/duel_conspiracies_09_16_test.cc
 )
 add_duel_test(duel_decrees_test cpp/tests/duel_decrees_test.cc)
+add_duel_test(duel_subgame_test cpp/tests/duel_subgame_test.cc)
+target_sources(
+  duel_subgame_test
+  PRIVATE
+    cpp/testing/duel_subgame.cc
+    cpp/testing/duel_subgame_fixtures.cc
+)
+
+function(configure_open_spiel_algorithm_test target)
+  target_include_directories(
+    "${target}"
+    PRIVATE
+      "${CMAKE_BINARY_DIR}/open_spiel-overlay"
+      "${CMAKE_BINARY_DIR}/open_spiel-overlay/open_spiel/json/include"
+  )
+  target_link_libraries(
+    "${target}"
+    PRIVATE
+      algorithms
+      bots
+      bridge_double_dummy_solver
+      evaluation
+      game_transforms
+      games
+      open_spiel_core
+      utils
+      absl::algorithm
+      absl::flags
+      absl::flags_parse
+      absl::flat_hash_map
+      absl::optional
+      absl::random_random
+      absl::str_format
+      absl::strings
+      absl::time
+  )
+  add_test(NAME "${target}" COMMAND "${target}")
+endfunction()
+
+add_executable(duel_mccfr_kuhn_test cpp/tests/duel_mccfr_kuhn_test.cc)
+configure_open_spiel_algorithm_test(duel_mccfr_kuhn_test)
+
+add_executable(
+  duel_mccfr_subgame_test
+  cpp/tests/duel_mccfr_subgame_test.cc
+  cpp/testing/duel_subgame.cc
+  cpp/testing/duel_subgame_fixtures.cc
+)
+target_include_directories(duel_mccfr_subgame_test PRIVATE "${CMAKE_SOURCE_DIR}")
+configure_open_spiel_algorithm_test(duel_mccfr_subgame_test)
+set_tests_properties(
+  duel_mccfr_subgame_test
+  PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+
+find_package(Threads REQUIRED)
+target_link_libraries(duel_mccfr_subgame_test PRIVATE Threads::Threads)
+add_executable(
+  duel_benchmark
+  cpp/benchmarks/duel_benchmark.cc
+  cpp/game/duel_rules.cc
+  cpp/game/seven_wonders_duel.cc
+  cpp/generated/action_registry.cc
+  cpp/generated/material_data.cc
+)
+target_include_directories(
+  duel_benchmark
+  PRIVATE
+    "${CMAKE_SOURCE_DIR}"
+    "${CMAKE_BINARY_DIR}/open_spiel-overlay"
+    "${CMAKE_BINARY_DIR}/open_spiel-overlay/open_spiel/json/include"
+)
+target_link_libraries(
+  duel_benchmark
+  PRIVATE
+    open_spiel_core
+    absl::algorithm
+    absl::flags
+    absl::flags_parse
+    absl::flat_hash_map
+    absl::optional
+    absl::random_random
+    absl::str_format
+    absl::strings
+    absl::time
+    Threads::Threads
+)

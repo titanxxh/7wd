@@ -681,6 +681,9 @@ define([
                 dojo.subscribe('decreeControlChanged', this, "notif_decreeControlChanged");
                 this.notifqueue.setSynchronous('decreeControlChanged');
 
+                dojo.subscribe('militaryMovement', this, "notif_militaryMovement");
+                this.notifqueue.setSynchronous('militaryMovement');
+
                 dojo.subscribe('decreeReveal', this, "notif_decreeReveal");
                 this.notifqueue.setSynchronous('decreeReveal');
 
@@ -725,7 +728,7 @@ define([
                     }
 
                     if (args.args.divinitiesSituation) {
-                        let enkiProgressTokenIds = (args.args._private && args.args._private.enkiProgressTokenIds) ? args.args._private.enkiProgressTokenIds : null;
+                        let enkiProgressTokenIds = args.args.enkiProgressTokenIds || ((args.args._private && args.args._private.enkiProgressTokenIds) ? args.args._private.enkiProgressTokenIds : null);
                         this.updateDivinitiesSituation(args.args.divinitiesSituation, enkiProgressTokenIds);
                     }
                     if (args.args.wondersSituation) this.updateWondersSituation(args.args.wondersSituation);
@@ -1647,6 +1650,16 @@ define([
                 else {
                     this.notifqueue.setSynchronousDuration(this.notification_safe_margin);
                 }
+            },
+
+            notif_militaryMovement: function (notif) {
+                if (this.debug) console.log('notif_militaryMovement', notif);
+
+                let anim = bgagame.MilitaryTrackAnimator.get().getAnimation(notif.args.playerId, notif.args.payment);
+                dojo.connect(anim, 'onEnd', dojo.hitch(this, function () {
+                    this.notifqueue.setSynchronousDuration(this.notification_safe_margin);
+                }));
+                anim.play();
             },
 
             notif_decreeReveal: function (notif) {
@@ -5225,23 +5238,18 @@ define([
                 if (this.debug) console.log('onEnterChooseDivinityFromTopCards', args);
 
                 let anims = [];
-                if (this.isCurrentPlayerActive()) {
-                    let i = 1;
-                    Object.values(args._private.divinityIds).forEach(dojo.hitch(this, function (divinityId) {
-                        let divinity = this.gamedatas.divinities[divinityId];
-                        var container = dojo.query('#choose_divinity_from_top_cards>div:nth-of-type(' + (divinity.type) + ')')[0];
-                        dojo.empty(container);
-                        let divinityContainer = dojo.place(this.getDivinityDivHtml(divinityId, divinity.type,true, args._private.enkiProgressTokenIds), container);
-                        let divinityNode = dojo.query('.divinity', divinityContainer)[0];
-                        this.placeOnObject(divinityNode, $('mythology' + divinity.type));
-                        anims.push(this.slideToObjectPos( divinityNode, divinityContainer, 0, 0, this.conspire_duration, i * this.conspire_duration / 3));
-                        i++;
-                    }));
-                    this.updateLayout();
-                }
-                else {
-                    anims.push(this.getDivinitiesToOpponentAnimation(args.divinityTypes));
-                }
+                let i = 1;
+                Object.values(args.divinityIds).forEach(dojo.hitch(this, function (divinityId) {
+                    let divinity = this.gamedatas.divinities[divinityId];
+                    var container = dojo.query('#choose_divinity_from_top_cards>div:nth-of-type(' + (divinity.type) + ')')[0];
+                    dojo.empty(container);
+                    let divinityContainer = dojo.place(this.getDivinityDivHtml(divinityId, divinity.type,true, args.enkiProgressTokenIds), container);
+                    let divinityNode = dojo.query('.divinity', divinityContainer)[0];
+                    this.placeOnObject(divinityNode, $('mythology' + divinity.type));
+                    anims.push(this.slideToObjectPos( divinityNode, divinityContainer, 0, 0, this.conspire_duration, i * this.conspire_duration / 3));
+                    i++;
+                }));
+                this.updateLayout();
                 let anim = dojo.fx.combine(
                     anims
                 );
@@ -5449,13 +5457,13 @@ define([
 
                 let anims = [];
                 if (this.isCurrentPlayerActive()) {
-                    this.chooseDivinityFromDeckAmount = Object.keys(args._private.divinities).length;
+                    this.chooseDivinityFromDeckAmount = Object.keys(args.divinities).length;
 
                     let i = 1;
-                    Object.values(args._private.divinities).forEach(dojo.hitch(this, function (card) {
+                    Object.values(args.divinities).forEach(dojo.hitch(this, function (card) {
                         var container = dojo.query('#choose_divinity_from_deck div[data-position="' + parseInt(card.location_arg) + '"]')[0];
                         dojo.empty(container);
-                        let divinityContainer = dojo.place(this.getDivinityDivHtml(card.id, card.type,true, args._private.enkiProgressTokenIds), container);
+                        let divinityContainer = dojo.place(this.getDivinityDivHtml(card.id, card.type,true, args.enkiProgressTokenIds), container);
                         let divinityNode = dojo.query('.divinity', divinityContainer)[0];
                         this.placeOnObject(divinityNode, $('mythology' + card.type));
                         anims.push(this.slideToObjectPos( divinityNode, divinityContainer, 0, 0, this.conspire_duration, i * this.conspire_duration / 3));
