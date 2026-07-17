@@ -46,11 +46,14 @@
 
 ```text
 InformationStateTensor
+→ signed_log1p_v1
 → Linear 256 → ReLU
 → Linear 256 → ReLU
 ├── Policy head: NumDistinctActions logits
 └── Value head: tanh scalar
 ```
+
+`signed_log1p_v1(x) = sign(x) * log(1 + abs(x))` 是固定、无参数的逐元素预处理，并写入 checkpoint contract。它不读取 tensor 之外的信息。首轮 Smoke 证明原始整数张量会让随机初始化策略饱和，因此不得省略或在 resume 时静默切换该版本。
 
 不增加 Transformer、RNN、多动作头或按 phase 拆分的网络。只有固定 Validation 显示共享 MLP 明确平台且输入/训练无异常时，才为结构变化另写对照配置。
 
@@ -128,6 +131,7 @@ loss = policy_loss + value_coefficient * value_loss
 | Complete games / update | `256` |
 | Master seed | `20260714` |
 | Device | CPU 默认；CUDA 仅在锁定版本后启用 |
+| Torch CPU threads | `16` |
 
 每个 update 使用完整对局，不截断 episode。出现 NaN、Inf、空合法动作集、非法动作采样或规则断言时，本次 update 失败且不得写 checkpoint。
 

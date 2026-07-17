@@ -17,6 +17,11 @@ The BGA server entry points are `sevenwondersduel.game.php`, `sevenwondersduel.a
 - CMake `FetchContent` pins OpenSpiel and Abseil source revisions. Do not describe intentionally disabled upstream OpenSpiel tests as missing dependencies.
 - Before long Python or differential gates, run `PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python python3 -c 'import pyspiel'`; use that same `PYTHONPATH` for the gates.
 - `python3 tools/ai/generate.py --check && python3 -m unittest tools/ai/tests/test_generation.py` checks generated materials and action tables.
+- `python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-ai.lock` recreates the pinned Python 3.11/x86_64 CPU training environment. Do not use the system Python for PPO tests or training.
+- `.venv/bin/python -m tools.ai.ppo.contract --output artifacts/ppo/preflight.json` verifies PyTorch, pyspiel, Clang, schemas, dependency lock, and stage-two/three report hashes before training.
+- Add `-DSEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER=ON -DPython3_EXECUTABLE=$PWD/.venv/bin/python` to the Clang CMake configure command when building `duel_evaluation_runner`.
+- `.venv/bin/python -m tools.ai.train_ppo --target-decisions 10000 --output artifacts/ppo/run` starts the fixed-seed Smoke; resume only from a checkpoint under the same output root.
+- `.venv/bin/python -m tools.ai.evaluate_ppo --mode validation --checkpoint CHECKPOINT --output REPORT` runs the reserved 256-root double-seat Validation suite. Never use Test roots during 4A training or selection.
 
 ## Coding Style & Naming Conventions
 
@@ -35,6 +40,8 @@ The supported ruleset is always the base game plus Pantheon and Agora. Fixed see
 For information-set fixtures, document the conditioned public boundary and prove the enumerated hidden worlds are complete for that boundary. Do not describe a selected subset as globally information-set closed.
 
 Run focused tests while iterating, then each expensive full gate once. Update `docs/reports/` only from fresh results, including commands, counts, timings, and schema/contract hashes. Retain failures under ignored `artifacts/`; never commit them.
+
+Run PPO tests with `.venv/bin/python`. A recorded dependency lock hash is insufficient unless preflight also reports `lock_matches_environment: true`.
 
 Run performance benchmarks only while other CPU-intensive gates are idle. Correctness suites may run concurrently, but loaded benchmark results are not acceptance evidence.
 

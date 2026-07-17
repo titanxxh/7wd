@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
 project(seven_wonders_duel LANGUAGES C CXX)
 
+option(SEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER "Build the LibTorch evaluation runner" OFF)
+
 if(
   NOT CMAKE_C_COMPILER_ID STREQUAL "Clang"
   OR CMAKE_C_COMPILER_VERSION VERSION_LESS 17
@@ -84,6 +86,10 @@ endfunction()
 
 add_duel_test(duel_state_test cpp/tests/duel_state_test.cc)
 add_duel_test(duel_chance_test cpp/tests/duel_chance_test.cc)
+add_duel_test(
+  duel_evaluation_protocol_test
+  cpp/tests/duel_evaluation_protocol_test.cc
+)
 add_duel_test(duel_trajectory_test cpp/tests/duel_trajectory_test.cc)
 target_sources(duel_trajectory_test PRIVATE $<TARGET_OBJECTS:tests>)
 add_duel_test(duel_payment_test cpp/tests/duel_payment_test.cc)
@@ -169,6 +175,58 @@ set_tests_properties(
 
 find_package(Threads REQUIRED)
 target_link_libraries(duel_mccfr_subgame_test PRIVATE Threads::Threads)
+
+if(SEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  execute_process(
+    COMMAND
+      "${Python3_EXECUTABLE}"
+      -c
+      "import torch; print(torch.utils.cmake_prefix_path)"
+    RESULT_VARIABLE torch_prefix_result
+    OUTPUT_VARIABLE torch_prefix
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+  )
+  if(NOT torch_prefix_result EQUAL 0)
+    message(FATAL_ERROR "Cannot query the pinned PyTorch CMake prefix")
+  endif()
+  list(PREPEND CMAKE_PREFIX_PATH "${torch_prefix}")
+  find_package(Torch REQUIRED CONFIG)
+  add_executable(
+    duel_evaluation_runner
+    cpp/evaluation/duel_evaluation_runner.cc
+    cpp/game/duel_rules.cc
+    cpp/game/seven_wonders_duel.cc
+    cpp/generated/action_registry.cc
+    cpp/generated/material_data.cc
+  )
+  target_include_directories(
+    duel_evaluation_runner
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}"
+      "${CMAKE_BINARY_DIR}/open_spiel-overlay"
+      "${CMAKE_BINARY_DIR}/open_spiel-overlay/open_spiel/json/include"
+  )
+  separate_arguments(torch_cxx_flags NATIVE_COMMAND "${TORCH_CXX_FLAGS}")
+  target_compile_options(duel_evaluation_runner PRIVATE ${torch_cxx_flags})
+  target_link_libraries(
+    duel_evaluation_runner
+    PRIVATE
+      ${TORCH_LIBRARIES}
+      open_spiel_core
+      absl::algorithm
+      absl::flags
+      absl::flags_parse
+      absl::flat_hash_map
+      absl::optional
+      absl::random_random
+      absl::str_format
+      absl::strings
+      absl::time
+      Threads::Threads
+  )
+endif()
+
 add_executable(
   duel_benchmark
   cpp/benchmarks/duel_benchmark.cc

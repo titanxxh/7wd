@@ -458,6 +458,7 @@ class DuelState final : public State {
   std::string ActionToString(Player player, Action action) const override;
   std::string ToString() const override;
   bool IsTerminal() const override;
+  const TerminalResult& Terminal() const { return data_.terminal; }
   std::vector<double> Returns() const override;
   std::unique_ptr<State> Clone() const override;
   std::string Serialize() const override;

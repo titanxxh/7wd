@@ -842,6 +842,9 @@ void TerminalProjectionAndSingleTensorObserverAreValid() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   auto state = testing::DuelFixtureBuilder(game).Build();
   Check(state->IsTerminal());
+  Check(state->Terminal() ==
+        duel::TerminalResult{duel::TerminalReason::kDraw,
+                             open_spiel::kInvalidPlayer});
   Check(state->LegalActions().empty());
   Check(state->Returns() == std::vector<double>({0, 0}));
   for (open_spiel::Player player = 0; player < 2; ++player) {
@@ -855,7 +858,10 @@ void TerminalProjectionAndSingleTensorObserverAreValid() {
   }
   testing::DuelFixtureBuilder winner_builder(game);
   winner_builder.SetTerminal({duel::TerminalReason::kMilitary, 1});
-  Check(winner_builder.Build()->Returns() == std::vector<double>({-1, 1}));
+  auto winner = winner_builder.Build();
+  Check(winner->Returns() == std::vector<double>({-1, 1}));
+  Check(winner->Terminal() ==
+        duel::TerminalResult{duel::TerminalReason::kMilitary, 1});
 }
 
 struct ExpectedSpielError {};
