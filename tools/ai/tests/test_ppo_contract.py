@@ -8,6 +8,7 @@ from pathlib import Path
 from tools.ai.ppo.contract import (
     STREAM_TAGS,
     ContractError,
+    _cmake_tool_name,
     collect_runtime,
     derive_seed,
     splitmix64,
@@ -63,6 +64,18 @@ def valid_runtime():
 
 
 class PpoContractTest(unittest.TestCase):
+    def test_normalizes_cmake_compiler_paths(self):
+        cache = (
+            "CMAKE_C_COMPILER:FILEPATH=/usr/bin/clang-17\n"
+            "CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/clang++-17\n"
+        )
+        self.assertEqual(
+            _cmake_tool_name(cache, "CMAKE_C_COMPILER"), "clang-17"
+        )
+        self.assertEqual(
+            _cmake_tool_name(cache, "CMAKE_CXX_COMPILER"), "clang++-17"
+        )
+
     def test_splitmix64_v1_fixed_vectors(self):
         self.assertEqual(splitmix64(0), 0xE220A8397B1DCDAF)
         self.assertEqual(splitmix64(1), 0x910A2DEC89025CC1)

@@ -2,6 +2,7 @@ import hashlib
 import json
 import math
 import subprocess
+import time
 from pathlib import Path
 
 from tools.ai.ppo.contract import MASK64, STREAM_TAGS, splitmix64
@@ -14,6 +15,7 @@ BOOTSTRAP_SEED = 20260715
 SPLITMIX_INCREMENT = 0x9E3779B97F4A7C15
 TERMINAL_REASONS = ("military", "science", "political", "civilian", "draw")
 UNIFORM_POLICY_ID = 0x554E49464F524D01
+BUILTIN_POLICY_TOKENS = frozenset(("uniform", "greedy:v1", "one_step:v1"))
 
 
 class EvaluationError(RuntimeError):
@@ -45,6 +47,54 @@ def _uint64(value, name):
     _require(
         isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MASK64,
         f"{name} must be an unsigned 64-bit integer",
+    )
+
+
+def _policy_argument(value, policy_id, name):
+    text = str(value)
+    if text in BUILTIN_POLICY_TOKENS:
+        if policy_id is not None:
+            _uint64(policy_id, f"{name} ID")
+        return text
+    path = Path(value)
+    _require(
+        path.is_file(),
+        f"unknown {name} token or missing policy file: {path}",
+    )
+    _require(policy_id is not None, f"{name} ID is required for a policy file")
+    _uint64(policy_id, f"{name} ID")
+    return str(path)
+
+
+def _policy_metadata(payload, name):
+    policy_id = _field(payload, f"{name}_id")
+    _uint64(policy_id, f"{name} ID")
+    token = _field(payload, f"{name}_token")
+    policy_hash = _field(payload, f"{name}_policy_hash")
+    _require(
+        isinstance(token, str) and token,
+        f"{name} token is invalid",
+    )
+    _require(
+        isinstance(policy_hash, str)
+        and len(policy_hash) == 16
+        and all(character in "0123456789abcdef" for character in policy_hash)
+        and int(policy_hash, 16) == policy_id,
+        f"{name} policy hash is invalid",
+    )
+    return policy_id, token, policy_hash
+
+
+def _validate_roots(root_start, root_count):
+    _require(
+        isinstance(root_start, int)
+        and not isinstance(root_start, bool)
+        and isinstance(root_count, int)
+        and not isinstance(root_count, bool)
+        and root_count > 0
+        and VALIDATION_START <= root_start < VALIDATION_STOP
+        and root_start + root_count <= VALIDATION_STOP,
+        "runner accepts Validation roots only",
     )
 
 
@@ -98,7 +148,7 @@ def _validate_game(item, root_seed, seat):
     terminal = _field(item, "terminal_reason")
     _require(terminal in TERMINAL_REASONS, "runner terminal reason is invalid")
     winner = _field(item, "winner")
-    expected_winner = -1 if score == 0.5 else (seat if score == 1.0 else 1 - seat)
+    expected_winner = -3 if score == 0.5 else (seat if score == 1.0 else 1 - seat)
     _require(winner == expected_winner, "runner winner does not match candidate score")
     _require((terminal == "draw") == (score == 0.5), "runner draw result is inconsistent")
     returns = _field(item, "returns")
@@ -113,6 +163,7 @@ def _validate_game(item, root_seed, seat):
     chance_count = _field(item, "chance_count")
     decision_count = _field(item, "player_decision_count")
     candidate_decision_count = _field(item, "candidate_decision_count")
+    opponent_decision_count = _field(item, "opponent_decision_count")
     _require(
         isinstance(chance_count, int) and chance_count >= 0,
         "runner chance count is invalid",
@@ -125,6 +176,12 @@ def _validate_game(item, root_seed, seat):
         isinstance(candidate_decision_count, int)
         and 0 < candidate_decision_count <= decision_count,
         "runner candidate decision count is invalid",
+    )
+    _require(
+        isinstance(opponent_decision_count, int)
+        and 0 <= opponent_decision_count <= decision_count
+        and candidate_decision_count + opponent_decision_count == decision_count,
+        "runner opponent decision count is invalid",
     )
     transcript = _field(item, "transcript")
     _require(
@@ -150,6 +207,18 @@ def _validate_game(item, root_seed, seat):
             and all(isinstance(value, int) and value >= 0 for value in samples),
             f"runner {name} samples are invalid",
         )
+    for name in (
+        "opponent_information_state_ns",
+        "opponent_inference_ns",
+        "opponent_decision_ns",
+    ):
+        samples = _field(item, name)
+        _require(
+            isinstance(samples, list)
+            and len(samples) == opponent_decision_count
+            and all(isinstance(value, int) and value >= 0 for value in samples),
+            f"runner {name} samples are invalid",
+        )
     game_ns = _field(item, "game_ns")
     _require(isinstance(game_ns, int) and game_ns >= 0, "runner game timing is invalid")
 
@@ -165,6 +234,7 @@ def _canonical_game(item):
         "chance_count",
         "player_decision_count",
         "candidate_decision_count",
+        "opponent_decision_count",
         "transcript",
     )
     return {name: item[name] for name in names}
@@ -188,18 +258,11 @@ def summarize_runner_output(payload):
         and all(character in "0123456789abcdef" for character in registry_hash),
         "chance scope registry hash is invalid",
     )
-    _uint64(_field(payload, "candidate_id"), "candidate ID")
-    _uint64(_field(payload, "opponent_id"), "opponent ID")
+    _policy_metadata(payload, "candidate")
+    _policy_metadata(payload, "opponent")
     root_start = _field(payload, "root_start")
     root_count = _field(payload, "root_count")
-    _require(
-        isinstance(root_start, int)
-        and isinstance(root_count, int)
-        and root_count > 0
-        and VALIDATION_START <= root_start < VALIDATION_STOP
-        and root_start + root_count <= VALIDATION_STOP,
-        "runner accepts Validation roots only",
-    )
+    _validate_roots(root_start, root_count)
     games = _field(payload, "games")
     _require(
         isinstance(games, list) and len(games) == root_count * 2,
@@ -245,7 +308,11 @@ def summarize_runner_output(payload):
             "policy_split_id",
             "chance_scope_registry_sha256",
             "candidate_id",
+            "candidate_token",
+            "candidate_policy_hash",
             "opponent_id",
+            "opponent_token",
+            "opponent_policy_hash",
             "root_start",
             "root_count",
         )
@@ -265,15 +332,48 @@ def summarize_runner_output(payload):
         "by_seat": by_seat,
         "terminal_counts": terminal_counts,
         "timings_ns": {
-            "information_state": _timing_summary(
-                [value for item in ordered_games for value in item["information_state_ns"]]
-            ),
-            "inference": _timing_summary(
-                [value for item in ordered_games for value in item["inference_ns"]]
-            ),
-            "decision": _timing_summary(
-                [value for item in ordered_games for value in item["decision_ns"]]
-            ),
+            "candidate": {
+                "information_state": _timing_summary(
+                    [
+                        value
+                        for item in ordered_games
+                        for value in item["information_state_ns"]
+                    ]
+                ),
+                "inference": _timing_summary(
+                    [
+                        value
+                        for item in ordered_games
+                        for value in item["inference_ns"]
+                    ]
+                ),
+                "decision": _timing_summary(
+                    [value for item in ordered_games for value in item["decision_ns"]]
+                ),
+            },
+            "opponent": {
+                "information_state": _timing_summary(
+                    [
+                        value
+                        for item in ordered_games
+                        for value in item["opponent_information_state_ns"]
+                    ]
+                ),
+                "inference": _timing_summary(
+                    [
+                        value
+                        for item in ordered_games
+                        for value in item["opponent_inference_ns"]
+                    ]
+                ),
+                "decision": _timing_summary(
+                    [
+                        value
+                        for item in ordered_games
+                        for value in item["opponent_decision_ns"]
+                    ]
+                ),
+            },
             "game": _timing_summary(
                 [item["game_ns"] for item in ordered_games], game=True
             ),
@@ -291,70 +391,148 @@ def run_validation(
     root_start=VALIDATION_START,
     root_count=VALIDATION_STOP - VALIDATION_START,
     expected_scope_registry_sha256=None,
+    root_batch_size=None,
+    progress=None,
 ):
     runner = Path(runner)
-    candidate = Path(candidate)
     _require(runner.is_file(), f"evaluation runner is missing: {runner}")
-    _require(candidate.is_file(), f"candidate policy is missing: {candidate}")
-    _uint64(candidate_id, "candidate ID")
-    _uint64(opponent_id, "opponent ID")
-    if opponent != "uniform":
-        opponent = Path(opponent)
-        _require(opponent.is_file(), f"opponent policy is missing: {opponent}")
-    command = [
+    _validate_roots(root_start, root_count)
+    if root_batch_size is None:
+        root_batch_size = root_count
+    _require(
+        isinstance(root_batch_size, int)
+        and not isinstance(root_batch_size, bool)
+        and root_batch_size > 0,
+        "root batch size must be a positive integer",
+    )
+    candidate = _policy_argument(candidate, candidate_id, "candidate")
+    opponent = _policy_argument(opponent, opponent_id, "opponent")
+    _require(
+        candidate != opponent
+        and not (
+            candidate_id is not None
+            and opponent_id is not None
+            and candidate_id == opponent_id
+        ),
+        "candidate and opponent policies must differ",
+    )
+    runner_sha256 = hashlib.sha256(runner.read_bytes()).hexdigest()
+    command_prefix = [
         str(runner),
         "--candidate",
-        str(candidate),
-        "--candidate-id",
-        str(candidate_id),
-        "--opponent",
-        str(opponent),
-        "--opponent-id",
-        str(opponent_id),
-        "--root-start",
-        str(root_start),
-        "--root-count",
-        str(root_count),
+        candidate,
     ]
-    completed = subprocess.run(command, capture_output=True, text=True)
-    if completed.returncode != 0:
-        detail = completed.stderr.strip() or completed.stdout.strip()
-        raise EvaluationError(f"evaluation runner failed: {detail}")
-    try:
-        payload = json.loads(completed.stdout)
-    except json.JSONDecodeError as error:
-        raise EvaluationError(f"evaluation runner returned invalid JSON: {error}") from error
-    expected = {
-        "candidate_id": candidate_id,
-        "opponent_id": opponent_id,
-        "root_start": root_start,
-        "root_count": root_count,
-    }
-    for name, value in expected.items():
-        _require(payload.get(name) == value, f"evaluation runner {name} mismatch")
-    peak_rss_kb = payload.get("peak_rss_kb")
-    _require(
-        isinstance(peak_rss_kb, int) and peak_rss_kb > 0,
-        "evaluation runner peak RSS is invalid",
-    )
-    if expected_scope_registry_sha256 is not None:
+    if candidate_id is not None:
+        command_prefix.extend(["--candidate-id", str(candidate_id)])
+    command_prefix.extend(["--opponent", opponent])
+    if opponent_id is not None:
+        command_prefix.extend(["--opponent-id", str(opponent_id)])
+    payloads = []
+    started = time.monotonic()
+    completed_roots = 0
+    while completed_roots < root_count:
+        batch_count = min(root_batch_size, root_count - completed_roots)
+        batch_start = root_start + completed_roots
+        command = [
+            *command_prefix,
+            "--root-start",
+            str(batch_start),
+            "--root-count",
+            str(batch_count),
+        ]
+        completed = subprocess.run(command, capture_output=True, text=True)
+        if completed.returncode != 0:
+            detail = completed.stderr.strip() or completed.stdout.strip()
+            raise EvaluationError(f"evaluation runner failed: {detail}")
+        try:
+            payload = json.loads(completed.stdout)
+        except json.JSONDecodeError as error:
+            raise EvaluationError(
+                f"evaluation runner returned invalid JSON: {error}"
+            ) from error
         _require(
-            payload.get("chance_scope_registry_sha256")
-            == expected_scope_registry_sha256,
-            "evaluation runner chance scope registry mismatch",
+            hashlib.sha256(runner.read_bytes()).hexdigest() == runner_sha256,
+            "evaluation runner hash changed during validation",
         )
+        expected = {
+            "candidate_token": candidate,
+            "opponent_token": opponent,
+            "root_start": batch_start,
+            "root_count": batch_count,
+        }
+        if candidate_id is not None:
+            expected["candidate_id"] = candidate_id
+        if opponent_id is not None:
+            expected["opponent_id"] = opponent_id
+        for name, value in expected.items():
+            _require(
+                payload.get(name) == value,
+                f"evaluation runner {name} mismatch",
+            )
+        peak_rss_kb = payload.get("peak_rss_kb")
+        _require(
+            isinstance(peak_rss_kb, int) and peak_rss_kb > 0,
+            "evaluation runner peak RSS is invalid",
+        )
+        if expected_scope_registry_sha256 is not None:
+            _require(
+                payload.get("chance_scope_registry_sha256")
+                == expected_scope_registry_sha256,
+                "evaluation runner chance scope registry mismatch",
+            )
+        summarize_runner_output(payload)
+        payloads.append(payload)
+        completed_roots += batch_count
+        if progress is not None:
+            progress(
+                completed_roots,
+                root_count,
+                time.monotonic() - started,
+            )
+
+    payload = dict(payloads[0])
+    metadata_names = (
+        "protocol_version",
+        "chance_split_id",
+        "policy_split_id",
+        "chance_scope_registry_sha256",
+        "candidate_id",
+        "candidate_token",
+        "candidate_policy_hash",
+        "opponent_id",
+        "opponent_token",
+        "opponent_policy_hash",
+    )
+    for batch in payloads[1:]:
+        for name in metadata_names:
+            _require(
+                batch.get(name) == payload.get(name),
+                f"evaluation runner {name} changed between batches",
+            )
+    payload["root_start"] = root_start
+    payload["root_count"] = root_count
+    payload["peak_rss_kb"] = max(
+        batch["peak_rss_kb"] for batch in payloads
+    )
+    payload["games"] = [
+        game for batch in payloads for game in batch["games"]
+    ]
     summary = summarize_runner_output(payload)
     return {
-        "runner_sha256": hashlib.sha256(runner.read_bytes()).hexdigest(),
+        "runner_sha256": runner_sha256,
         "protocol_version": payload["protocol_version"],
         "chance_split_id": payload["chance_split_id"],
         "policy_split_id": payload["policy_split_id"],
         "chance_scope_registry_sha256": payload["chance_scope_registry_sha256"],
-        "candidate_id": candidate_id,
-        "opponent_id": opponent_id,
+        "candidate_id": payload["candidate_id"],
+        "candidate_token": payload["candidate_token"],
+        "candidate_policy_hash": payload["candidate_policy_hash"],
+        "opponent_id": payload["opponent_id"],
+        "opponent_token": payload["opponent_token"],
+        "opponent_policy_hash": payload["opponent_policy_hash"],
         "root_start": root_start,
         "root_count": root_count,
-        "peak_rss_kb": peak_rss_kb,
+        "peak_rss_kb": payload["peak_rss_kb"],
         "games": payload["games"],
         "summary": summary,
     }

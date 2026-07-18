@@ -120,6 +120,10 @@ def _cmake_cache_value(cache, name):
     return match.group(1)
 
 
+def _cmake_tool_name(cache, name):
+    return Path(_cmake_cache_value(cache, name)).name
+
+
 def _open_spiel_commit(root):
     source = (root / "cpp/cmake/OpenSpiel.cmake").read_text()
     match = re.search(r"open_spiel/tar\.gz/([0-9a-f]{40})", source)
@@ -206,8 +210,8 @@ def collect_runtime(root, build_dir):
             "cuda_available": torch.cuda.is_available(),
         },
         "toolchain": {
-            "c_compiler": _cmake_cache_value(cache, "CMAKE_C_COMPILER"),
-            "cxx_compiler": _cmake_cache_value(cache, "CMAKE_CXX_COMPILER"),
+            "c_compiler": _cmake_tool_name(cache, "CMAKE_C_COMPILER"),
+            "cxx_compiler": _cmake_tool_name(cache, "CMAKE_CXX_COMPILER"),
             "build_type": _cmake_cache_value(cache, "CMAKE_BUILD_TYPE"),
         },
         "pyspiel": {

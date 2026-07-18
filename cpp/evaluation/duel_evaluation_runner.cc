@@ -7,12 +7,14 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <exception>
+#include <filesystem>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -20,6 +22,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "cpp/bots/duel_bots.h"
 #include "cpp/evaluation/protocol.h"
 #include "cpp/game/seven_wonders_duel.h"
 #include "open_spiel/spiel.h"
@@ -38,15 +41,29 @@ struct PolicyTiming {
 
 class Policy {
  public:
-  static Policy Uniform(std::uint64_t policy_id) {
-    return Policy(policy_id, std::nullopt);
+  static Policy Uniform() {
+    return Policy(protocol::kUniformPolicyId, "uniform",
+                  Kind::kUniform, std::nullopt);
   }
 
-  static Policy Scripted(std::uint64_t policy_id, const std::string& path) {
-    return Policy(policy_id, path);
+  static Policy Greedy() {
+    return Policy(game::GreedyPolicyId(), "greedy:v1",
+                  Kind::kGreedy, std::nullopt);
+  }
+
+  static Policy OneStep() {
+    return Policy(game::OneStepPolicyId(), "one_step:v1",
+                  Kind::kOneStep, std::nullopt);
+  }
+
+  static Policy Scripted(std::uint64_t policy_id,
+                         const std::string& path) {
+    return Policy(policy_id, path, Kind::kScripted, path);
   }
 
   std::uint64_t id() const { return policy_id_; }
+  const std::string& token() const { return token_; }
+  const std::string& hash() const { return policy_hash_; }
 
   open_spiel::Action Choose(const open_spiel::State& state, int seat,
                             std::uint64_t root_seed,
@@ -57,6 +74,22 @@ class Policy {
     std::sort(legal_actions.begin(), legal_actions.end());
     if (legal_actions.empty()) {
       throw std::runtime_error("policy decision has no legal actions");
+    }
+
+    if (bot_) {
+      timing.information_state_ns.push_back(0);
+      timing.inference_ns.push_back(0);
+      const open_spiel::Action action = bot_->Step(state);
+      if (!std::binary_search(legal_actions.begin(), legal_actions.end(),
+                              action)) {
+        throw std::runtime_error("bot returned an illegal action");
+      }
+      const std::int64_t elapsed_ns =
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - decision_started)
+              .count();
+      timing.decision_ns.push_back(elapsed_ns);
+      return action;
     }
 
     std::vector<double> probabilities;
@@ -123,16 +156,43 @@ class Policy {
     const double unit = protocol::UnitInterval(
         protocol::PolicyWord(root_seed, seat, policy_id_, decision_index));
     const std::size_t index = protocol::SampleIndex(probabilities, unit);
+    const open_spiel::Action action = legal_actions[index];
+    if (!std::binary_search(legal_actions.begin(), legal_actions.end(),
+                            action)) {
+      throw std::runtime_error("policy returned an illegal action");
+    }
     timing.decision_ns.push_back(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - decision_started)
             .count());
-    return legal_actions[index];
+    return action;
   }
 
  private:
-  Policy(std::uint64_t policy_id, const std::optional<std::string>& path)
-      : policy_id_(policy_id) {
+  enum class Kind {
+    kUniform,
+    kGreedy,
+    kOneStep,
+    kScripted,
+  };
+
+  static std::string HexId(std::uint64_t policy_id) {
+    std::ostringstream stream;
+    stream << std::hex << std::setfill('0') << std::setw(16)
+           << policy_id;
+    return stream.str();
+  }
+
+  Policy(std::uint64_t policy_id, std::string token, Kind kind,
+         const std::optional<std::string>& path)
+      : policy_id_(policy_id),
+        token_(std::move(token)),
+        policy_hash_(HexId(policy_id)) {
+    if (kind == Kind::kGreedy) {
+      bot_ = std::make_unique<game::GreedyBot>();
+    } else if (kind == Kind::kOneStep) {
+      bot_ = std::make_unique<game::OneStepBot>();
+    }
     if (path) {
       module_.emplace(torch::jit::load(*path, torch::kCPU));
       module_->eval();
@@ -140,6 +200,9 @@ class Policy {
   }
 
   std::uint64_t policy_id_;
+  std::string token_;
+  std::string policy_hash_;
+  std::unique_ptr<open_spiel::Bot> bot_;
   std::optional<torch::jit::Module> module_;
 };
 
@@ -153,7 +216,9 @@ std::map<std::string, std::string> ParseArguments(int argc, char** argv) {
     if (!name.starts_with("--")) {
       throw std::invalid_argument("argument names must start with --");
     }
-    arguments.emplace(name.substr(2), argv[index + 1]);
+    if (!arguments.emplace(name.substr(2), argv[index + 1]).second) {
+      throw std::invalid_argument("duplicate argument " + name);
+    }
   }
   return arguments;
 }
@@ -165,6 +230,67 @@ const std::string& Required(const std::map<std::string, std::string>& arguments,
     throw std::invalid_argument("missing --" + name);
   }
   return found->second;
+}
+
+const std::string* Optional(
+    const std::map<std::string, std::string>& arguments,
+    const std::string& name) {
+  auto found = arguments.find(name);
+  return found == arguments.end() ? nullptr : &found->second;
+}
+
+std::uint64_t ParseUint64(const std::string& value,
+                          const std::string& name) {
+  if (value.empty() || value.front() == '-') {
+    throw std::invalid_argument(name + " must be an unsigned 64-bit integer");
+  }
+  std::size_t consumed = 0;
+  std::uint64_t result;
+  try {
+    result = std::stoull(value, &consumed, 0);
+  } catch (const std::exception&) {
+    throw std::invalid_argument(name + " must be an unsigned 64-bit integer");
+  }
+  if (consumed != value.size()) {
+    throw std::invalid_argument(name + " must be an unsigned 64-bit integer");
+  }
+  return result;
+}
+
+Policy LoadPolicy(const std::map<std::string, std::string>& arguments,
+                  const std::string& name) {
+  const std::string& value = Required(arguments, name);
+  const std::string* id_text = Optional(arguments, name + "-id");
+  const auto check_builtin_id =
+      [&](std::uint64_t expected) {
+        if (id_text &&
+            ParseUint64(*id_text, name + " ID") != expected) {
+          throw std::invalid_argument(
+              name + " ID does not match built-in policy");
+        }
+      };
+  if (value == "uniform") {
+    check_builtin_id(protocol::kUniformPolicyId);
+    return Policy::Uniform();
+  }
+  if (value == "greedy:v1") {
+    check_builtin_id(game::GreedyPolicyId());
+    return Policy::Greedy();
+  }
+  if (value == "one_step:v1") {
+    check_builtin_id(game::OneStepPolicyId());
+    return Policy::OneStep();
+  }
+  if (!id_text) {
+    throw std::invalid_argument(
+        "missing --" + name + "-id for TorchScript policy");
+  }
+  std::error_code error;
+  if (!std::filesystem::is_regular_file(value, error) || error) {
+    throw std::invalid_argument(
+        "unknown policy token or missing TorchScript file: " + value);
+  }
+  return Policy::Scripted(ParseUint64(*id_text, name + " ID"), value);
 }
 
 std::string TerminalReasonName(game::TerminalReason reason) {
@@ -259,10 +385,15 @@ Json PlayGame(const std::shared_ptr<const open_spiel::Game>& game,
       {"chance_count", chance_count},
       {"player_decision_count", player_decision_count},
       {"candidate_decision_count", candidate_timing.decision_ns.size()},
+      {"opponent_decision_count", opponent_timing.decision_ns.size()},
       {"transcript", std::move(transcript)},
       {"information_state_ns", candidate_timing.information_state_ns},
       {"inference_ns", candidate_timing.inference_ns},
       {"decision_ns", candidate_timing.decision_ns},
+      {"opponent_information_state_ns",
+       opponent_timing.information_state_ns},
+      {"opponent_inference_ns", opponent_timing.inference_ns},
+      {"opponent_decision_ns", opponent_timing.decision_ns},
       {"game_ns",
        std::chrono::duration_cast<std::chrono::nanoseconds>(
            std::chrono::steady_clock::now() - game_started)
@@ -277,24 +408,19 @@ int main(int argc, char** argv) {
     at::set_num_threads(1);
     const auto arguments = ParseArguments(argc, argv);
     const std::uint64_t root_start =
-        std::stoull(Required(arguments, "root-start"));
+        ParseUint64(Required(arguments, "root-start"), "root start");
     const std::uint64_t root_count =
-        std::stoull(Required(arguments, "root-count"));
-    if (root_start < 30000 || root_start + root_count > 30256 ||
-        root_count == 0) {
+        ParseUint64(Required(arguments, "root-count"), "root count");
+    if (root_count == 0 || root_start < 30000 || root_start >= 30256 ||
+        root_count > 30256 - root_start) {
       throw std::invalid_argument("runner accepts Validation roots only");
     }
-    const std::uint64_t candidate_id =
-        std::stoull(Required(arguments, "candidate-id"), nullptr, 0);
-    const std::uint64_t opponent_id =
-        std::stoull(Required(arguments, "opponent-id"), nullptr, 0);
-    Policy candidate = Policy::Scripted(
-        candidate_id, Required(arguments, "candidate"));
-    const std::string opponent_path = Required(arguments, "opponent");
-    Policy opponent =
-        opponent_path == "uniform"
-            ? Policy::Uniform(opponent_id)
-            : Policy::Scripted(opponent_id, opponent_path);
+    Policy candidate = LoadPolicy(arguments, "candidate");
+    Policy opponent = LoadPolicy(arguments, "opponent");
+    if (candidate.id() == opponent.id()) {
+      throw std::invalid_argument(
+          "candidate and opponent policy IDs must differ");
+    }
     auto game = open_spiel::LoadGame("seven_wonders_duel");
     Json games = Json::array();
     for (std::uint64_t root_seed = root_start;
@@ -315,7 +441,11 @@ int main(int argc, char** argv) {
         {"chance_scope_registry_sha256",
          game::kChanceScopeRegistrySha256},
         {"candidate_id", candidate.id()},
+        {"candidate_token", candidate.token()},
+        {"candidate_policy_hash", candidate.hash()},
         {"opponent_id", opponent.id()},
+        {"opponent_token", opponent.token()},
+        {"opponent_policy_hash", opponent.hash()},
         {"root_start", root_start},
         {"root_count", root_count},
         {"peak_rss_kb", usage.ru_maxrss},

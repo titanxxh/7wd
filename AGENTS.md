@@ -15,7 +15,7 @@ The BGA server entry points are `sevenwondersduel.game.php`, `sevenwondersduel.a
 - `CC=clang-17 CXX=clang++-17 cmake -S . -B /tmp/seven-wonders-duel-clang -DCMAKE_BUILD_TYPE=Release` configures the only supported C++ toolchain.
 - `cmake --build /tmp/seven-wonders-duel-clang --parallel && ctest --test-dir /tmp/seven-wonders-duel-clang --output-on-failure` builds and tests the engine.
 - CMake `FetchContent` pins OpenSpiel and Abseil source revisions. Do not describe intentionally disabled upstream OpenSpiel tests as missing dependencies.
-- Before long Python or differential gates, run `PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python python3 -c 'import pyspiel'`; use that same `PYTHONPATH` for the gates.
+- CMake configuration alone does not build `pyspiel`. After configuring, run `cmake --build /tmp/seven-wonders-duel-clang --target pyspiel --parallel 2`, then verify with `PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python .venv/bin/python -c 'import pyspiel; pyspiel.load_game("seven_wonders_duel")'`; use that same `PYTHONPATH` for long Python or differential gates.
 - `python3 tools/ai/generate.py --check && python3 -m unittest tools/ai/tests/test_generation.py` checks generated materials and action tables.
 - `python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-ai.lock` recreates the pinned Python 3.11/x86_64 CPU training environment. Do not use the system Python for PPO tests or training.
 - `.venv/bin/python -m tools.ai.ppo.contract --output artifacts/ppo/preflight.json` verifies PyTorch, pyspiel, Clang, schemas, dependency lock, and stage-two/three report hashes before training.

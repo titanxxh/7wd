@@ -23,10 +23,11 @@ def game(root_seed, seat, score, terminal):
         if seat == 0
         else [1 - score * 2, score * 2 - 1],
         "terminal_reason": terminal,
-        "winner": -1 if score == 0.5 else (seat if score == 1 else 1 - seat),
+        "winner": -3 if score == 0.5 else (seat if score == 1 else 1 - seat),
         "chance_count": 1,
         "player_decision_count": 2,
         "candidate_decision_count": 1,
+        "opponent_decision_count": 1,
         "transcript": [
             [-1, root_seed % 4512],
             [seat, (root_seed + seat + 1) % 4512],
@@ -35,6 +36,9 @@ def game(root_seed, seat, score, terminal):
         "information_state_ns": [10 + seat],
         "inference_ns": [20 + seat],
         "decision_ns": [30 + seat],
+        "opponent_information_state_ns": [40 + seat],
+        "opponent_inference_ns": [50 + seat],
+        "opponent_decision_ns": [60 + seat],
         "game_ns": 100 + seat,
     }
 
@@ -46,7 +50,11 @@ def payload():
         "policy_split_id": STREAM_TAGS["policy"],
         "chance_scope_registry_sha256": "a" * 64,
         "candidate_id": 11,
+        "candidate_token": "candidate",
+        "candidate_policy_hash": "000000000000000b",
         "opponent_id": 22,
+        "opponent_token": "opponent",
+        "opponent_policy_hash": "0000000000000016",
         "root_start": 30000,
         "root_count": 3,
         "peak_rss_kb": 1234,
@@ -70,12 +78,17 @@ class PpoEvaluationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             runner = root / "runner"
-            runner.write_text(
-                "#!/usr/bin/env python3\nprint(" + repr(json.dumps(payload())) + ")\n"
-            )
-            os.chmod(runner, 0o755)
             candidate = root / "policy.ts"
             candidate.write_bytes(b"policy")
+            runner_payload = payload()
+            runner_payload["candidate_token"] = str(candidate)
+            runner_payload["opponent_token"] = "uniform"
+            runner.write_text(
+                "#!/usr/bin/env python3\nprint("
+                + repr(json.dumps(runner_payload))
+                + ")\n"
+            )
+            os.chmod(runner, 0o755)
 
             report = run_validation(
                 runner,
@@ -88,7 +101,7 @@ class PpoEvaluationTest(unittest.TestCase):
             )
 
             self.assertEqual(report["summary"]["pair_count"], 3)
-            self.assertEqual(report["games"], payload()["games"])
+            self.assertEqual(report["games"], runner_payload["games"])
             self.assertEqual(len(report["runner_sha256"]), 64)
             self.assertEqual(report["peak_rss_kb"], 1234)
             with self.assertRaisesRegex(EvaluationError, "scope registry"):
@@ -125,6 +138,9 @@ class PpoEvaluationTest(unittest.TestCase):
         changed["games"][0]["information_state_ns"] = [999]
         changed["games"][0]["inference_ns"] = [999]
         changed["games"][0]["decision_ns"] = [999]
+        changed["games"][0]["opponent_information_state_ns"] = [999]
+        changed["games"][0]["opponent_inference_ns"] = [999]
+        changed["games"][0]["opponent_decision_ns"] = [999]
         changed["games"][0]["game_ns"] = 999
 
         self.assertEqual(

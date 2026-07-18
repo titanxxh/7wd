@@ -5,18 +5,51 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace duel::evaluation {
 
 inline constexpr std::uint64_t kChanceSplitId = 0x4348414E43450001ULL;
 inline constexpr std::uint64_t kPolicySplitId = 0x504F4C4943590001ULL;
+inline constexpr std::uint64_t kBeliefSplitId = 0x42454C4945460001ULL;
+inline constexpr std::uint64_t kPlanningChanceSplitId =
+    0x504C414E43480001ULL;
+inline constexpr std::uint64_t kUniformPolicyId =
+    0x554E49464F524D01ULL;
 
 inline constexpr std::uint64_t SplitMix64(std::uint64_t value) {
   std::uint64_t mixed = value + 0x9E3779B97F4A7C15ULL;
   mixed = (mixed ^ (mixed >> 30)) * 0xBF58476D1CE4E5B9ULL;
   mixed = (mixed ^ (mixed >> 27)) * 0x94D049BB133111EBULL;
   return mixed ^ (mixed >> 31);
+}
+
+inline constexpr std::uint64_t StableBytesHash(std::string_view value) {
+  std::uint64_t hash = 0xCBF29CE484222325ULL;
+  for (unsigned char byte : value) {
+    hash ^= byte;
+    hash *= 0x100000001B3ULL;
+  }
+  return hash;
+}
+
+inline constexpr std::uint64_t BeliefWord(std::uint64_t knowledge_hash,
+                                          std::uint64_t sample_index) {
+  return SplitMix64(
+      SplitMix64(knowledge_hash ^ kBeliefSplitId) ^ sample_index);
+}
+
+inline constexpr std::uint64_t PlanningChanceWord(
+    std::uint64_t knowledge_hash, std::uint64_t action_id,
+    std::uint64_t world_id, std::uint64_t depth,
+    std::uint64_t invocation_index) {
+  std::uint64_t word =
+      SplitMix64(knowledge_hash ^ kPlanningChanceSplitId);
+  word = SplitMix64(word ^ action_id);
+  word = SplitMix64(word ^ world_id);
+  word = SplitMix64(word ^ depth);
+  return SplitMix64(word ^ invocation_index);
 }
 
 inline std::uint64_t ChanceWord(

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -26,9 +27,6 @@ namespace open_spiel::seven_wonders_duel {
 namespace {
 
 using Json = nlohmann::json;
-
-constexpr std::array<std::size_t, generated::kMaterialKindCount>
-    kMaterialOffsets{{0, 16, 107, 122, 138, 154, 170, 180}};
 
 constexpr std::array<ChanceScopeDefinition, kChanceScopeCount>
     kChanceScopes{{
@@ -5347,6 +5345,278 @@ Json PlayerViewJson(const DuelStateData& data, Player player) {
   return view;
 }
 
+class StableHashOutput {
+ public:
+  void push_back(char value) {
+    hash_ ^= static_cast<std::uint8_t>(value);
+    hash_ *= 0x100000001B3ULL;
+  }
+
+  void append(const char* begin, const char* end) {
+    for (const char* current = begin; current != end; ++current) {
+      push_back(*current);
+    }
+  }
+
+  StableHashOutput& operator+=(std::string_view value) {
+    append(value.data(), value.data() + value.size());
+    return *this;
+  }
+
+  std::uint64_t value() const { return hash_; }
+
+ private:
+  std::uint64_t hash_ = 0xCBF29CE484222325ULL;
+};
+
+template <typename Output>
+void AppendInteger(Output& output, long long value) {
+  std::array<char, 32> buffer;
+  const auto [end, error] =
+      std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
+  SPIEL_CHECK_TRUE(error == std::errc{});
+  output.append(buffer.data(), end);
+}
+
+template <typename Output, typename Range>
+void AppendIntegerArray(Output& output, const Range& values) {
+  output.push_back('[');
+  bool first = true;
+  for (const auto value : values) {
+    if (!first) output.push_back(',');
+    first = false;
+    AppendInteger(output, static_cast<long long>(value));
+  }
+  output.push_back(']');
+}
+
+template <typename Output>
+void AppendNode(Output& output, const NodeFrame& node) {
+  output.push_back('[');
+  AppendInteger(output, static_cast<int>(node.kind));
+  output.push_back(',');
+  AppendInteger(output, node.actor);
+  output.push_back(',');
+  AppendInteger(output, node.source);
+  output.push_back(']');
+}
+
+template <typename Output>
+void AppendEvent(Output& output, const VisibleEvent& event) {
+  output.push_back('[');
+  AppendInteger(output, static_cast<int>(event.kind));
+  output.push_back(',');
+  AppendInteger(output, event.actor);
+  output.push_back(',');
+  if (event.action == kInvalidAction) {
+    output += "null";
+  } else {
+    const std::optional<PlayerActionDescriptor> action =
+        DecodePlayerAction(event.action);
+    SPIEL_CHECK_TRUE(action.has_value());
+    output.push_back('[');
+    AppendInteger(output, action->kind);
+    output.push_back(',');
+    AppendInteger(output, action->argument_count);
+    for (std::int16_t argument : action->arguments) {
+      output.push_back(',');
+      AppendInteger(output, argument);
+    }
+    output.push_back(']');
+  }
+  output.push_back(',');
+  AppendInteger(output, event.material == kNoMaterialIndex
+                            ? 0
+                            : static_cast<int>(event.material) + 1);
+  output.push_back(',');
+  if (event.kind == VisibleEventKind::kMaterialDiscovered ||
+      (event.kind == VisibleEventKind::kPrivateActionOccurred &&
+       event.zone != Zone::kBox)) {
+    output.push_back('[');
+    AppendInteger(output, static_cast<int>(event.zone));
+    output.push_back(',');
+    AppendInteger(output, event.position);
+    output.push_back(',');
+    AppendInteger(output, event.owner);
+    output.push_back(',');
+    AppendInteger(output, event.flags);
+    output.push_back(']');
+  } else {
+    output += "null";
+  }
+  output.push_back(']');
+}
+
+template <typename Output>
+void AppendRefereePlayers(Output& output,
+                          const DuelStateData& data) {
+  output.push_back('[');
+  for (Player player = 0; player < 2; ++player) {
+    if (player != 0) output.push_back(',');
+    const std::array<int, 10> score_categories =
+        rules::ScoreCategories(data, player);
+    output += "{\"produced_resources\":";
+    AppendIntegerArray(output, rules::ProducedResources(data, player));
+    output += ",\"science_symbols\":";
+    AppendInteger(
+        output, rules::DistinctScientificSymbols(data, player));
+    output += ",\"score_categories\":";
+    AppendIntegerArray(output, score_categories);
+    output += ",\"score_total\":";
+    AppendInteger(
+        output,
+        std::accumulate(score_categories.begin(), score_categories.end(), 0));
+    output.push_back('}');
+  }
+  output.push_back(']');
+}
+
+template <typename Output>
+void AppendPlayerView(Output& output, const DuelStateData& data,
+                      Player player) {
+  output += "{\"current\":";
+  AppendNode(output, data.current);
+  output += ",\"materials\":[";
+  const std::vector<ProjectedPlacement> materials =
+      ProjectPlacements(data, player);
+  for (std::size_t index = 0; index < materials.size(); ++index) {
+    if (index != 0) output.push_back(',');
+    const ProjectedPlacement& placement = materials[index];
+    output.push_back('[');
+    AppendInteger(output, placement.material);
+    output.push_back(',');
+    AppendInteger(output, static_cast<int>(placement.zone));
+    output.push_back(',');
+    AppendInteger(output, placement.position);
+    output.push_back(',');
+    AppendInteger(output, placement.owner);
+    output.push_back(',');
+    AppendInteger(output, placement.flags);
+    output.push_back(']');
+  }
+  output += "],\"may_trigger_prepared_conspiracy\":";
+  AppendInteger(output, data.may_trigger_prepared_conspiracy ? 1 : 0);
+  output += ",\"pending\":[";
+  for (std::size_t index = 0; index < data.pending.size(); ++index) {
+    if (index != 0) output.push_back(',');
+    AppendNode(output, data.pending[index]);
+  }
+  output += "],\"pending_opponent_building_type\":";
+  AppendInteger(output,
+                static_cast<int>(data.pending_opponent_building_type));
+  output += ",\"pending_turn\":";
+  if (data.pending_turn) {
+    output.push_back('[');
+    AppendInteger(output, data.pending_turn->actor);
+    output.push_back(',');
+    AppendInteger(output, data.pending_turn->extra_turn ? 1 : 0);
+    output.push_back(']');
+  } else {
+    output += "null";
+  }
+  output += ",\"player\":";
+  AppendInteger(output, player);
+  output += ",\"players\":[[";
+  AppendInteger(output, data.players[0].coins);
+  output.push_back(',');
+  AppendInteger(output, data.players[0].astarte_coins);
+  output += "],[";
+  AppendInteger(output, data.players[1].coins);
+  output.push_back(',');
+  AppendInteger(output, data.players[1].astarte_coins);
+  output += "]],\"referee_players\":";
+  AppendRefereePlayers(output, data);
+  output += ",\"schema\":";
+  AppendInteger(output, kStateFormatVersion);
+  output += ",\"schema_hash\":\"";
+  output += kObservationSchemaSha256;
+  output += "\",\"senate\":[";
+  AppendIntegerArray(output, data.senate_influence[0]);
+  output.push_back(',');
+  AppendIntegerArray(output, data.senate_influence[1]);
+  output += "],\"senate_reserve\":";
+  AppendIntegerArray(output, data.senate_reserve);
+  output += ",\"terminal\":[";
+  AppendInteger(output, static_cast<int>(data.terminal.reason));
+  output.push_back(',');
+  AppendInteger(output, data.terminal.winner);
+  output += "],\"tracks\":[";
+  AppendInteger(output, data.tracks.age);
+  output.push_back(',');
+  AppendInteger(output, data.tracks.game_start_player);
+  output.push_back(',');
+  AppendInteger(output, data.tracks.age_start_player);
+  output.push_back(',');
+  AppendInteger(output, data.tracks.conflict_position);
+  output.push_back(',');
+  if (data.tracks.minerva_position) {
+    AppendInteger(output, *data.tracks.minerva_position);
+  } else {
+    output += "null";
+  }
+  output.push_back(',');
+  output.push_back('[');
+  for (std::size_t index = 0;
+       index < data.tracks.military_tokens.size(); ++index) {
+    if (index != 0) output.push_back(',');
+    AppendInteger(
+        output, static_cast<int>(data.tracks.military_tokens[index]));
+  }
+  output += "]]}";
+}
+
+template <typename Output>
+void AppendInformationState(Output& output, const DuelStateData& data,
+                            Player player) {
+  output += "{\"history\":[";
+  for (std::size_t index = 0;
+       index < data.visible_history[player].size(); ++index) {
+    if (index != 0) output.push_back(',');
+    AppendEvent(output, data.visible_history[player][index]);
+  }
+  output += "],\"observation\":";
+  AppendPlayerView(output, data, player);
+  output += ",\"player\":";
+  AppendInteger(output, player);
+  output += ",\"schema\":";
+  AppendInteger(output, kStateFormatVersion);
+  output += ",\"schema_hash\":\"";
+  output += kObservationSchemaSha256;
+  output += "\"}";
+}
+
+std::string CanonicalInformationStateString(
+    const DuelStateData& data, Player player) {
+  std::string output;
+  output.reserve(16384);
+  AppendInformationState(output, data, player);
+  return output;
+}
+
+std::uint64_t CanonicalInformationStateHash(
+    const DuelStateData& data, Player player) {
+  StableHashOutput output;
+  AppendInformationState(output, data, player);
+  return output.value();
+}
+
+#if !defined(NDEBUG) || defined(DUEL_ENABLE_INVARIANT_CHECKS)
+std::string ReferenceInformationStateString(
+    const DuelStateData& data, Player player) {
+  Json history = Json::array();
+  for (const VisibleEvent& event : data.visible_history[player]) {
+    history.push_back(EventJson(event));
+  }
+  Json info;
+  info["history"] = std::move(history);
+  info["observation"] = PlayerViewJson(data, player);
+  info["player"] = player;
+  info["schema"] = kStateFormatVersion;
+  info["schema_hash"] = kObservationSchemaSha256;
+  return info.dump();
+}
+#endif
+
 void WriteObservationTensor(const DuelStateData& data, Player player,
                             absl::Span<float> values) {
   SPIEL_CHECK_EQ(values.size(), kObservationTensorSize);
@@ -5755,45 +6025,6 @@ std::string_view ChanceScopeRegistryCanonicalBytes() {
   return canonical;
 }
 
-std::optional<DraftPosition> DecodeDraftPosition(std::int16_t position) {
-  const int age = position / 1000;
-  const int row = (position % 1000) / 100;
-  const int column = position % 100;
-  if (age < 1 || age > 3 || row < 1 ||
-      row > static_cast<int>(AgoraRows()[age - 1].size())) {
-    return std::nullopt;
-  }
-  const auto& columns = AgoraRows()[age - 1][row - 1];
-  if (std::find(columns.begin(), columns.end(), column) == columns.end()) {
-    return std::nullopt;
-  }
-  return DraftPosition{static_cast<std::int8_t>(age),
-                       static_cast<std::int8_t>(row),
-                       static_cast<std::int8_t>(column)};
-}
-
-std::optional<MaterialIndex> ToMaterialIndex(MaterialRef material) {
-  const std::size_t kind = static_cast<std::size_t>(material.kind);
-  if (kind >= generated::kMaterialKindCount || material.id < 1 ||
-      material.id > generated::kMaterialCategoryCounts[kind]) {
-    return std::nullopt;
-  }
-  return static_cast<MaterialIndex>(kMaterialOffsets[kind] + material.id - 1);
-}
-
-std::optional<MaterialRef> ToMaterialRef(MaterialIndex index) {
-  if (index >= generated::kMaterialCount) return std::nullopt;
-  for (std::size_t kind = 0; kind < generated::kMaterialKindCount; ++kind) {
-    const std::size_t offset = kMaterialOffsets[kind];
-    const std::size_t end = offset + generated::kMaterialCategoryCounts[kind];
-    if (index >= offset && index < end) {
-      return MaterialRef{static_cast<MaterialKind>(kind),
-                         static_cast<std::int16_t>(index - offset + 1)};
-    }
-  }
-  return std::nullopt;
-}
-
 DuelState::DuelState(std::shared_ptr<const Game> game)
     : DuelState(std::move(game), false) {}
 
@@ -6184,13 +6415,7 @@ Player DuelState::CurrentPlayer() const {
 }
 
 std::vector<Action> DuelState::LegalActions() const {
-  if (legal_action_cache_valid_) {
-    std::vector<Action> actions;
-    for (Action action = 0; action < kNumDistinctActions; ++action) {
-      if (legal_action_cache_.test(action)) actions.push_back(action);
-    }
-    return actions;
-  }
+  if (legal_action_cache_valid_) return legal_actions_cache_;
   std::vector<Action> actions = ComputeLegalActions();
   legal_action_cache_.reset();
   for (Action action : actions) {
@@ -6198,6 +6423,7 @@ std::vector<Action> DuelState::LegalActions() const {
     SPIEL_CHECK_LT(action, kNumDistinctActions);
     legal_action_cache_.set(action);
   }
+  legal_actions_cache_ = actions;
   legal_action_cache_valid_ = true;
   return actions;
 }
@@ -6930,17 +7156,19 @@ void DuelState::ObservationTensor(Player player,
 
 std::string DuelState::InformationStateString(Player player) const {
   CheckPlayer(player);
-  Json history = Json::array();
-  for (const VisibleEvent& event : data_.visible_history[player]) {
-    history.push_back(EventJson(event));
-  }
-  Json info;
-  info["history"] = std::move(history);
-  info["observation"] = PlayerViewJson(data_, player);
-  info["player"] = player;
-  info["schema"] = kStateFormatVersion;
-  info["schema_hash"] = kObservationSchemaSha256;
-  return info.dump();
+  std::string canonical =
+      CanonicalInformationStateString(data_, player);
+#if !defined(NDEBUG) || defined(DUEL_ENABLE_INVARIANT_CHECKS)
+  SPIEL_CHECK_EQ(canonical,
+                 ReferenceInformationStateString(data_, player));
+#endif
+  return canonical;
+}
+
+std::uint64_t DuelState::InformationStateCanonicalHash(
+    Player player) const {
+  CheckPlayer(player);
+  return CanonicalInformationStateHash(data_, player);
 }
 
 void DuelState::InformationStateTensor(Player player,
@@ -6956,6 +7184,26 @@ void DuelState::InformationStateTensor(Player player,
                      values.subspan(offset, kVisibleEventTensorWidth));
     offset += kVisibleEventTensorWidth;
   }
+}
+
+std::vector<float> DuelState::InformationStateHashTensor(
+    Player player) const {
+  CheckPlayer(player);
+  std::vector<float> values(
+      kObservationTensorSize +
+          data_.visible_history[player].size() *
+              kVisibleEventTensorWidth,
+      0.0f);
+  absl::Span<float> span(values);
+  WriteObservationTensor(
+      data_, player, span.subspan(0, kObservationTensorSize));
+  std::size_t offset = kObservationTensorSize;
+  for (const VisibleEvent& event : data_.visible_history[player]) {
+    WriteEventTensor(
+        event, span.subspan(offset, kVisibleEventTensorWidth));
+    offset += kVisibleEventTensorWidth;
+  }
+  return values;
 }
 
 void DuelState::DoApplyAction(Action action) {
@@ -7203,6 +7451,7 @@ void DuelState::DoApplyAction(Action action) {
 
 void DuelState::InvalidateLegalActions() {
   legal_action_cache_valid_ = false;
+  knowledge_hash_cache_valid_.reset();
 }
 
 DuelGame::DuelGame(const GameParameters& params) : Game(kGameType, params) {}

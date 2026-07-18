@@ -131,8 +131,33 @@ struct MaterialRef {
                                    const MaterialRef&) = default;
 };
 
-std::optional<MaterialIndex> ToMaterialIndex(MaterialRef material);
-std::optional<MaterialRef> ToMaterialRef(MaterialIndex index);
+inline constexpr std::array<std::size_t, generated::kMaterialKindCount>
+    kMaterialOffsets{{0, 16, 107, 122, 138, 154, 170, 180}};
+
+constexpr std::optional<MaterialIndex> ToMaterialIndex(
+    MaterialRef material) {
+  const std::size_t kind = static_cast<std::size_t>(material.kind);
+  if (kind >= generated::kMaterialKindCount || material.id < 1 ||
+      material.id > generated::kMaterialCategoryCounts[kind]) {
+    return std::nullopt;
+  }
+  return static_cast<MaterialIndex>(
+      kMaterialOffsets[kind] + material.id - 1);
+}
+
+constexpr std::optional<MaterialRef> ToMaterialRef(
+    MaterialIndex index) {
+  if (index >= generated::kMaterialCount) return std::nullopt;
+  std::size_t kind = 0;
+  while (kind + 1 < kMaterialOffsets.size() &&
+         index >= kMaterialOffsets[kind + 1]) {
+    ++kind;
+  }
+  return MaterialRef{
+      static_cast<MaterialKind>(kind),
+      static_cast<std::int16_t>(
+          index - kMaterialOffsets[kind] + 1)};
+}
 
 enum class ChanceScope : std::uint8_t {
   kSetupWonderInitialPool,
@@ -218,7 +243,35 @@ struct DraftPosition {
                                    const DraftPosition&) = default;
 };
 
-std::optional<DraftPosition> DecodeDraftPosition(std::int16_t position);
+constexpr std::optional<DraftPosition> DecodeDraftPosition(
+    std::int16_t position) {
+  const int age = position / 1000;
+  const int row = (position % 1000) / 100;
+  const int column = position % 100;
+  if (age < 1 || age > 3 || row < 1) return std::nullopt;
+  int minimum = 0;
+  int maximum = 0;
+  if (age == 1 && row <= 5) {
+    minimum = 6 - row;
+    maximum = 8 + row;
+  } else if (age == 2 && row <= 5) {
+    minimum = row;
+    maximum = 14 - row;
+  } else if (age == 3 && row <= 7) {
+    const int distance = row > 4 ? row - 4 : 4 - row;
+    minimum = distance + 3;
+    maximum = 14 - minimum;
+  } else {
+    return std::nullopt;
+  }
+  if (column < minimum || column > maximum ||
+      (column - minimum) % 2 != 0) {
+    return std::nullopt;
+  }
+  return DraftPosition{static_cast<std::int8_t>(age),
+                       static_cast<std::int8_t>(row),
+                       static_cast<std::int8_t>(column)};
+}
 
 enum class Zone : std::uint8_t {
   kBox,
@@ -443,6 +496,11 @@ class DuelFixtureBuilder;
 }
 
 class DuelGame;
+class DuelBeliefSampler;
+class DuelHeuristic;
+class DuelState;
+
+std::uint64_t KnowledgeHash(const DuelState& state, Player viewer);
 
 class DuelState final : public State {
  public:
@@ -459,6 +517,8 @@ class DuelState final : public State {
   std::string ToString() const override;
   bool IsTerminal() const override;
   const TerminalResult& Terminal() const { return data_.terminal; }
+  int Age() const { return data_.tracks.age; }
+  NodeKind CurrentNodeKind() const { return data_.current.kind; }
   std::vector<double> Returns() const override;
   std::unique_ptr<State> Clone() const override;
   std::string Serialize() const override;
@@ -483,6 +543,8 @@ class DuelState final : public State {
             bool enable_chance_ledger = false,
             std::vector<ChanceInvocation> chance_ledger = {});
   static void ValidateData(const DuelStateData& data);
+  std::uint64_t InformationStateCanonicalHash(Player player) const;
+  std::vector<float> InformationStateHashTensor(Player player) const;
   std::vector<Action> ComputeLegalActions() const;
   void InvalidateLegalActions();
   void StartShuffle(ChanceScope scope,
@@ -495,11 +557,17 @@ class DuelState final : public State {
 
   DuelStateData data_;
   mutable std::bitset<kNumDistinctActions> legal_action_cache_;
+  mutable std::vector<Action> legal_actions_cache_;
   mutable bool legal_action_cache_valid_ = false;
+  mutable std::array<std::uint64_t, 2> knowledge_hash_cache_{};
+  mutable std::bitset<2> knowledge_hash_cache_valid_;
   bool chance_ledger_enabled_ = false;
   std::vector<ChanceInvocation> chance_ledger_;
 
   friend class DuelGame;
+  friend class DuelBeliefSampler;
+  friend class DuelHeuristic;
+  friend std::uint64_t KnowledgeHash(const DuelState&, Player);
   friend class testing::DuelFixtureBuilder;
 };
 
