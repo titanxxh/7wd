@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "cpp/generated/action_registry.h"
+#include "cpp/testing/duel_subgame_fixtures.h"
 #include "open_spiel/policy.h"
 #include "open_spiel/spiel.h"
 #include "open_spiel/spiel_utils.h"
@@ -37,11 +38,32 @@ const GameType kSubgameType = [] {
       true,
       true,
       true,
-      {}};
+      {{"fixture",
+        GameParameter(GameParameter::Type::kString, true)}}};
   type.default_loadable = false;
   type.is_concrete = false;
   return type;
 }();
+
+std::shared_ptr<const Game> Factory(const GameParameters& params) {
+  const std::string fixture = params.at("fixture").string_value();
+  const auto underlying = LoadGame("seven_wonders_duel");
+  if (fixture == "age_three_hidden_building") {
+    return BuildAgeThreeHiddenBuildingFixture(underlying, params).game;
+  }
+  if (fixture == "private_conspiracy") {
+    return BuildPrivateConspiracyFixture(underlying, params).game;
+  }
+  if (fixture == "pantheon_private_selection") {
+    return BuildPantheonPrivateSelectionFixture(underlying, params).game;
+  }
+  if (fixture == "agora_senate_endgame") {
+    return BuildAgoraSenateEndgameFixture(underlying, params).game;
+  }
+  SpielFatalError("Unknown Duel subgame fixture: " + fixture);
+}
+
+REGISTER_SPIEL_GAME(kSubgameType, Factory);
 
 std::string StableHash(std::string_view value) {
   std::uint64_t hash = 1469598103934665603ULL;
@@ -229,8 +251,8 @@ class DuelSubgameState final : public State {
 
 DuelSubgame::DuelSubgame(std::shared_ptr<const Game> underlying,
                          std::vector<DuelSubgameWorld> worlds,
-                         std::string conditional_root)
-    : Game(kSubgameType, {}),
+                         std::string conditional_root, GameParameters params)
+    : Game(kSubgameType, std::move(params)),
       underlying_(std::move(underlying)),
       worlds_(std::move(worlds)),
       conditional_root_(std::move(conditional_root)) {

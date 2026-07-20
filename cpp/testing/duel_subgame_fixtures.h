@@ -54,13 +54,17 @@ struct DuelSubgameFixture {
 };
 
 DuelSubgameFixture BuildAgeThreeHiddenBuildingFixture(
-    const std::shared_ptr<const Game>& underlying);
+    const std::shared_ptr<const Game>& underlying,
+    GameParameters params = {});
 DuelSubgameFixture BuildPrivateConspiracyFixture(
-    const std::shared_ptr<const Game>& underlying);
+    const std::shared_ptr<const Game>& underlying,
+    GameParameters params = {});
 DuelSubgameFixture BuildPantheonPrivateSelectionFixture(
-    const std::shared_ptr<const Game>& underlying);
+    const std::shared_ptr<const Game>& underlying,
+    GameParameters params = {});
 DuelSubgameFixture BuildAgoraSenateEndgameFixture(
-    const std::shared_ptr<const Game>& underlying);
+    const std::shared_ptr<const Game>& underlying,
+    GameParameters params = {});
 
 std::unique_ptr<DuelState> ReplayFixtureWorld(
     const std::shared_ptr<const Game>& underlying,

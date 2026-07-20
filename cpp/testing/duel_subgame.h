@@ -41,7 +41,7 @@ class DuelSubgame final : public Game {
  public:
   DuelSubgame(std::shared_ptr<const Game> underlying,
               std::vector<DuelSubgameWorld> worlds,
-              std::string conditional_root);
+              std::string conditional_root, GameParameters params = {});
 
   int NumDistinctActions() const override;
   std::unique_ptr<State> NewInitialState() const override;

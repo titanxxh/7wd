@@ -1251,7 +1251,7 @@ DuelSubgameFixture FinalizeFixture(
     const std::shared_ptr<const Game>& underlying,
     const WorldCandidate& candidate, const std::string& name,
     const std::string& boundary_description, const std::string& hidden_axis,
-    const std::string& enumeration_rule) {
+    const std::string& enumeration_rule, const GameParameters& params) {
   const std::vector<std::pair<std::string, std::string>> root_conditions{
       {"boundary", boundary_description},
       {"public_state_hash", BuildPublicStateHash(*candidate.worlds.front())},
@@ -1305,7 +1305,7 @@ DuelSubgameFixture FinalizeFixture(
          scaled_weights[index] / weight_sum});
   }
   auto game = std::make_shared<DuelSubgame>(underlying, std::move(worlds),
-                                            root.str());
+                                            root.str(), params);
   DuelSubgameFixture fixture;
   fixture.name = name;
   fixture.game = std::move(game);
@@ -1319,7 +1319,7 @@ DuelSubgameFixture FinalizeFixture(
 
 DuelSubgameFixture BuildWorldFixture(
     const std::shared_ptr<const Game>& underlying, FixtureBoundary boundary,
-    std::string name) {
+    std::string name, const GameParameters& params) {
   std::vector<WorldCandidate> candidates =
       ReachWorldCandidates(underlying, boundary);
   const std::string hidden_axis =
@@ -1364,7 +1364,7 @@ DuelSubgameFixture BuildWorldFixture(
     DuelSubgameFixture fixture = FinalizeFixture(
         underlying, candidate, name,
         "reachable_fixed_seed_public_boundary_for_" + name, hidden_axis,
-        enumeration_rule);
+        enumeration_rule, params);
     if (fixture.node_count <= kNodeLimit) return fixture;
   }
   SpielFatalError("No bounded world fixture for " + name + "; candidates=" +
@@ -1923,14 +1923,15 @@ std::size_t CountSubgameNodes(const State& state, std::size_t limit) {
 }
 
 DuelSubgameFixture BuildAgeThreeHiddenBuildingFixture(
-    const std::shared_ptr<const Game>& underlying) {
+    const std::shared_ptr<const Game>& underlying, GameParameters params) {
   WorldCandidate candidate = ReachLateAgeThreeWorlds(underlying);
   DuelSubgameFixture fixture =
       FinalizeFixture(underlying, candidate, "age_three_hidden_building",
                       "reachable_age_3_boundary_with_five_draft_cards",
                       "unrevealed_age_three_building",
                       "baseline_plus_all_3_excluded_age_3_building_"
-                      "replacements_for_one_hidden_draft_slot");
+                      "replacements_for_one_hidden_draft_slot",
+                      params);
   fixture.counterfactuals.push_back(
       FindRootCounterfactual(underlying, fixture, "unrevealed_building",
                              MaterialKind::kBuilding, false));
@@ -1938,19 +1939,20 @@ DuelSubgameFixture BuildAgeThreeHiddenBuildingFixture(
 }
 
 DuelSubgameFixture BuildPrivateConspiracyFixture(
-    const std::shared_ptr<const Game>& underlying) {
+    const std::shared_ptr<const Game>& underlying, GameParameters params) {
   DuelSubgameFixture fixture = BuildWorldFixture(
-      underlying, FixtureBoundary::kPrivateConspiracy, "private_conspiracy");
+      underlying, FixtureBoundary::kPrivateConspiracy, "private_conspiracy",
+      params);
   fixture.counterfactuals.push_back(
       BuildOpponentConspiracyCounterfactual(underlying, fixture));
   return fixture;
 }
 
 DuelSubgameFixture BuildPantheonPrivateSelectionFixture(
-    const std::shared_ptr<const Game>& underlying) {
+    const std::shared_ptr<const Game>& underlying, GameParameters params) {
   DuelSubgameFixture fixture =
       BuildWorldFixture(underlying, FixtureBoundary::kPantheonPrivateSelection,
-                        "pantheon_private_selection");
+                        "pantheon_private_selection", params);
   fixture.counterfactuals.push_back(FindRootCounterfactual(
       underlying, fixture, "opponent_private_divinity_candidates",
       MaterialKind::kDivinity, true));
@@ -1961,9 +1963,10 @@ DuelSubgameFixture BuildPantheonPrivateSelectionFixture(
 }
 
 DuelSubgameFixture BuildAgoraSenateEndgameFixture(
-    const std::shared_ptr<const Game>& underlying) {
+    const std::shared_ptr<const Game>& underlying, GameParameters params) {
   DuelSubgameFixture fixture = BuildWorldFixture(
-      underlying, FixtureBoundary::kAgoraSenateEndgame, "agora_senate_endgame");
+      underlying, FixtureBoundary::kAgoraSenateEndgame, "agora_senate_endgame",
+      params);
   fixture.counterfactuals.push_back(FindRootCounterfactual(
       underlying, fixture, "unrevealed_decree", MaterialKind::kDecree, false));
   return fixture;

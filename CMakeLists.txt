@@ -29,6 +29,8 @@ target_sources(
     cpp/game/seven_wonders_duel.cc
     cpp/generated/action_registry.cc
     cpp/generated/material_data.cc
+    cpp/testing/duel_subgame.cc
+    cpp/testing/duel_subgame_fixtures.cc
 )
 target_include_directories(games PRIVATE "${CMAKE_SOURCE_DIR}")
 
@@ -150,6 +152,16 @@ target_sources(
     cpp/testing/duel_subgame.cc
     cpp/testing/duel_subgame_fixtures.cc
 )
+add_duel_test(
+  duel_subgame_factory_test
+  cpp/tests/duel_subgame_factory_test.cc
+)
+target_sources(
+  duel_subgame_factory_test
+  PRIVATE
+    cpp/testing/duel_subgame.cc
+    cpp/testing/duel_subgame_fixtures.cc
+)
 
 function(configure_open_spiel_algorithm_test target)
   target_include_directories(
@@ -188,8 +200,6 @@ configure_open_spiel_algorithm_test(duel_mccfr_kuhn_test)
 add_executable(
   duel_mccfr_subgame_test
   cpp/tests/duel_mccfr_subgame_test.cc
-  cpp/testing/duel_subgame.cc
-  cpp/testing/duel_subgame_fixtures.cc
 )
 target_include_directories(duel_mccfr_subgame_test PRIVATE "${CMAKE_SOURCE_DIR}")
 configure_open_spiel_algorithm_test(duel_mccfr_subgame_test)
