@@ -110,6 +110,23 @@ class DeepCfrCellTest(unittest.TestCase):
                 loaded.metrics["policy"]["information_sets"],
                 len(loaded.policy["entries"]),
             )
+            execution = loaded.manifest["execution"]
+            self.assertEqual(execution["paused_wall_seconds"], 0.0)
+            self.assertAlmostEqual(
+                execution["active_wall_seconds"],
+                execution["elapsed_wall_seconds"],
+                places=6,
+            )
+            self.assertEqual(
+                execution["completed_traversals"],
+                loaded.metrics["training"]["completed_traversals"],
+            )
+            self.assertEqual(
+                execution["visited_nodes"],
+                loaded.metrics["training"]["visited_nodes"],
+            )
+            self.assertEqual(execution["cpu_affinity"], list(range(24)))
+            self.assertEqual(execution["torch_threads"], 1)
             for entry in loaded.policy["entries"]:
                 self.assertAlmostEqual(
                     sum(probability for _, probability in entry["actions"]),

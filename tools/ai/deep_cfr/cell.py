@@ -4,8 +4,10 @@ import hashlib
 import json
 import math
 import os
+import resource
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 import pyspiel
@@ -98,7 +100,7 @@ def _sha256_file(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _runtime_fingerprint(runtime):
+def runtime_fingerprint(runtime):
     try:
         validate_runtime(runtime)
     except ContractError as error:
@@ -259,7 +261,17 @@ def _validate_state_dict(path):
         raise CellError(f"model state is invalid: {path.name}")
 
 
-def _commit_cell(target, solver, fixture, seed, config, runtime, metrics, policy):
+def _commit_cell(
+    target,
+    solver,
+    fixture,
+    seed,
+    config,
+    runtime,
+    metrics,
+    policy,
+    started_at,
+):
     target = Path(target)
     if target.exists():
         raise CellError(f"cell already exists: {target}")
@@ -286,6 +298,21 @@ def _commit_cell(target, solver, fixture, seed, config, runtime, metrics, policy
             name: _sha256_file(temporary / name)
             for name in (*MODEL_FILES, "metrics.json", "policy.json")
         }
+        elapsed = time.monotonic() - started_at
+        traversals = metrics["training"]["completed_traversals"]
+        nodes = metrics["training"]["visited_nodes"]
+        execution = {
+            "elapsed_wall_seconds": elapsed,
+            "paused_wall_seconds": 0.0,
+            "active_wall_seconds": elapsed,
+            "completed_traversals": traversals,
+            "visited_nodes": nodes,
+            "completed_traversals_per_second": traversals / elapsed,
+            "visited_nodes_per_second": nodes / elapsed,
+            "peak_rss_kb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+            "cpu_affinity": sorted(os.sched_getaffinity(0)),
+            "torch_threads": config.torch_threads,
+        }
         manifest = {
             "cell_version": CELL_VERSION,
             "algorithm_id": "deep_cfr",
@@ -297,9 +324,10 @@ def _commit_cell(target, solver, fixture, seed, config, runtime, metrics, policy
                 "derivation": "splitmix64_v1",
                 "tags": STREAM_TAGS,
             },
-            "runtime": _runtime_fingerprint(runtime),
+            "runtime": runtime_fingerprint(runtime),
             "policy_sha256": _canonical_hash(policy),
             "algorithm_metrics_sha256": _canonical_hash(metrics),
+            "execution": execution,
             "files": files,
         }
         manifest["cell_id"] = _canonical_hash(manifest)
@@ -321,7 +349,8 @@ def run_duel_cell(fixture, seed, config, target, runtime):
     target = Path(target)
     if target.exists():
         raise CellError(f"cell already exists: {target}")
-    _runtime_fingerprint(runtime)
+    runtime_fingerprint(runtime)
+    started_at = time.monotonic()
     game = _load_game(fixture)
     try:
         solver = DeepCfrSolver(game, config, seed).solve()
@@ -371,7 +400,15 @@ def run_duel_cell(fixture, seed, config, target, runtime):
         },
     }
     return _commit_cell(
-        target, solver, fixture, seed, config, runtime, metrics, policy
+        target,
+        solver,
+        fixture,
+        seed,
+        config,
+        runtime,
+        metrics,
+        policy,
+        started_at,
     )
 
 
@@ -390,7 +427,7 @@ def load_duel_cell(target, runtime):
         or manifest.get("algorithm_id") != "deep_cfr"
         or manifest.get("fixture") not in STAGE3_REFERENCES
         or manifest.get("seed") not in SOLVER_SEEDS
-        or manifest.get("runtime") != _runtime_fingerprint(runtime)
+        or manifest.get("runtime") != runtime_fingerprint(runtime)
     ):
         raise CellError("cell manifest contract mismatch")
     files = manifest.get("files")
