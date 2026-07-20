@@ -4,7 +4,7 @@
 
 前置：[External-Sampling MCCFR 与信息集验证](2026-07-14-03-mccfr-information-set-validation.md)
 
-第二方案：[单机 Deep CFR 均衡与鲁棒性训练](2026-07-14-04-deep-cfr-single-machine-training.md)
+平行诊断：[封闭子博弈 Deep CFR](2026-07-14-04-deep-cfr-single-machine-training.md)
 
 后续：[AI 强度评测与交付](2026-07-14-05-agent-evaluation.md)
 
@@ -12,7 +12,7 @@
 
 在一台机器上训练出第一个可重复、可恢复、可评测的完整 Duel + Pantheon + Agora 策略 checkpoint。Masked PPO 是首个训练方案，因为它只依赖已经验证的 information state、合法动作 mask、自博弈轨迹和终局回报；它不需要显式信念采样器或搜索树。
 
-本方案只建立强度基线，不声称收敛到纳什均衡。Deep CFR 作为独立的第二方案，用于比较策略鲁棒性和受限公共子博弈中的可利用度。
+本方案只建立强度基线，不声称收敛到纳什均衡。阶段 4B Deep CFR 只在受限公共子博弈中诊断 neural CFR 的可利用度，不是完整游戏对手或发布候选。
 
 完整游戏始终同时启用 Pantheon 与 Agora。训练、历史策略池和评测均不得使用 `base_only`、`one_age`、`reduced_deck` 或其他删减规则配置。
 
@@ -146,7 +146,7 @@ loss = policy_loss + value_coefficient * value_loss
 - 新 milestone 入池时删除最旧的非 champion；
 - 训练 manifest 保存每局双方 `policy_id`、座位和选择概率。
 
-Greedy、OneStep、Deep CFR 和人工策略第一版不进入训练池。它们可以进入阶段五对手矩阵，但不能让 PPO 更新变成未记录的混合训练分布。
+Greedy、OneStep 和人工策略不进入训练池；它们可以进入阶段五对手矩阵，但不能让 PPO 更新变成未记录的混合训练分布。阶段 4B Deep CFR 不产生完整游戏策略，因此不进入训练池或对手矩阵。
 
 ## 并行与确定性
 

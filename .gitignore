@@ -1,4 +1,5 @@
 .idea
+.scratch/
 - graphics
 - backup
 *.json

@@ -1,297 +1,306 @@
-# 阶段 4B：单机 Deep CFR 均衡与鲁棒性训练
+# 阶段 4B：封闭子博弈 Deep CFR 诊断
 
-## 路线位置
+> 状态：待实施。本规格执行 [ADR-0001](../../adr/0001-limit-deep-cfr-to-closed-subgames.md)；它不是完整游戏训练方案，也不阻塞后续完整游戏 AI 工作。
 
-前置：[External-Sampling MCCFR 与信息集验证](2026-07-14-03-mccfr-information-set-validation.md)
+## Problem Statement
 
-第一方案：[单机 Masked PPO 主训练方案](2026-07-15-04a-masked-ppo-single-machine-training.md)
+用户需要验证 Deep CFR 是否能在真实 Duel 规则与信息集上稳定工作，但原规格把它直接扩展成完整游戏训练方案，无法在当前单机资源和 upstream 实现边界内兑现。
 
-后续：[AI 强度评测与交付](2026-07-14-05-agent-evaluation.md)
+原规格把 upstream Python Deep CFR 直接扩展到完整游戏，并预设 `10^4` 至 `10^8` 次 traversal、百万样本 reservoir、多进程、mmap、WAL 和完整 checkpoint。当前实现与 PPO 实测表明这些承诺不成立：
 
-## 目标
+- 固定 seed 的无网络结构探针在 20 秒内展开约 220 万节点，仍未完成一次完整游戏 traversal；
+- `18134` 维 information state、`4512` 维目标和 legal mask 的 dense sample 约占 92.9 KiB，100 万样本约占 88.6 GiB；
+- upstream `DeepCFRSolver` 的平均策略对全部动作做 softmax，没有本项目要求的严格 legal mask；
+- upstream Python 模块还需要当前依赖锁没有包含的 `dm-tree`、Abseil Python 等包；
+- 50M PPO 虽优于 10M PPO，但对 GreedyBot 和 OneStepBot 的固定 Validation 分数仅为 `0.123046875` 和 `0.10546875`，说明小型 Deep CFR 诊断不能代替完整游戏强度路线。
 
-在一台机器上训练出可重复、可恢复、可评测的完整 Duel + Pantheon + Agora Deep CFR checkpoint。规则遍历使用前三阶段已验证的 C++ OpenSpiel 游戏，PHP 不进入训练进程。
+因此本阶段只回答一个问题：在已知可精确求解的真实 Duel 子博弈上，本地 neural CFR 实现能否稳定复现阶段三的收敛方向。
 
-Deep CFR 是 Masked PPO 之后的第二训练方案，不负责提供第一个可玩 checkpoint。它主要回答两个问题：CFR 目标是否能降低阶段三封闭公共子博弈中的可利用度，以及它是否能在历史策略 cross-play 中提供比策略梯度更鲁棒的混合策略。完整游戏无法计算精确 exploitability，因此不能仅凭算法名称声称达到均衡。
+用户还需要在运行其他 CPU benchmark 时立即暂停训练，并在 benchmark 结束后原地恢复；CPU-only 暂停不能伪装成持久 checkpoint，内存敏感 benchmark 也需要一个可释放内存的 cell 边界停止方式。
 
-Deep CFR 用神经网络近似 CFR 的 advantage 和平均策略，从而避免为完整博弈树保存 tabular information set。[Deep CFR 论文](https://proceedings.mlr.press/v97/brown19b)
+## Solution
 
-“完整 Duel + Pantheon + Agora”始终是两个扩展同时启用的唯一训练配置，不存在按模式拆分的训练或 checkpoint。
+把阶段 4B 收窄为非阻塞的封闭子博弈鲁棒性实验：复用阶段三四个条件子博弈与完整 C++ 规则，用本地最小 Deep CFR 适配训练独立策略，并以 native exact exploitability 对五个固定 seeds 验收。运行先 smoke、再校准并冻结单一 candidate 配置，最后顺序执行 `4×5` 矩阵。
 
-## 完成前提
+训练协调器提供进程组级 `pause`、`resume`、`status` 和 `stop-after-cell` 控制。CPU-only benchmark 使用 OS 暂停让训练立即停止调度；内存敏感 benchmark 在当前 cell 原子提交后退出。两种方式都保留固定 seed、矩阵恢复和证据边界。
 
-以下条件必须同时满足：
+### 证明边界
 
-- 阶段二的 PHP/C++ 固定轨迹和扩展 seed 差分零失败；
-- 阶段二报告 `16/16 wonder contracts`、`10/10 cross-contracts` 且 hash 匹配；
-- 阶段三 information-set、perfect-recall 和 MCCFR 门槛全部通过；
-- C++ Release benchmark 达到阶段一门槛；
-- information-state schema 和 action schema 已冻结为版本 1；
-- schema hash、OpenSpiel commit 和 C++ engine commit 可写入 checkpoint；
-- 阶段 4A 已生成可由阶段五 runner 加载的 Masked PPO Baseline，作为跨算法比较基线。
+四个 fixture 继续使用完整基础规则、Pantheon 与 Agora，但只覆盖各自声明的条件根分布：
 
-任一前提失败时不得通过增加训练步数掩盖。
+| Fixture | 根世界 | 节点 | 信息集 |
+| --- | ---: | ---: | ---: |
+| `age_three_hidden_building` | 4 | 2,509 | 841 |
+| `private_conspiracy` | 11 | 14,719 | 1,291 |
+| `pantheon_private_selection` | 2 | 2,675 | 274 |
+| `agora_senate_endgame` | 11 | 683 | 7 |
 
-## 实现基线
+结果只证明这些 fixture 内的算法鲁棒性，不证明完整游戏全部公共历史的信息集封闭，也不产生完整游戏策略。
 
-首个正确性基线直接使用固定 OpenSpiel 提交中的 PyTorch `DeepCFRSolver`。上游实现已经提供：
+### 完成前提
 
-- 每位玩家一个 advantage network；
-- 一个平均策略 network；
-- advantage 和 strategy reservoir buffers；
-- chance/opponent sampling；
-- regret matching；
-- PyTorch CPU/CUDA device；
-- 固定 NumPy/PyTorch seed。
+- 阶段二差分、`16/16` wonder contracts 和 `10/10` cross-contracts 继续通过；
+- 阶段三四个 fixture 的来源、条件根、信息集封闭和 tabular MCCFR 门禁继续通过；
+- Clang 17 Release 构建可生成 `pyspiel`，且 `.venv` 能按项目约定的 `PYTHONPATH` 导入它；
+- information-state schema、action registry、material、wonder-contract 和 OpenSpiel commit hash 可核对；
+- PPO 的 `signed_log1p_v1` 预处理实现及版本常量保持可复用。
 
-本项目只增加完整游戏必须具备、上游 runner 未提供的能力：
+完整阶段二、三门禁在 candidate 矩阵前后各运行一次，不在每个 fixture/seed cell 中重复。
 
-- legal-action mask；
-- checkpoint/resume；
-- 固定顺序的多进程 traversal；
-- memory-mapped reservoir；
-- 训练与评测 seed 隔离；
-- schema/engine/version metadata；
-- 结构化指标与失败恢复。
+## User Stories
 
-不重新实现 Deep CFR 数学公式。
+1. 作为项目维护者，我希望阶段 4B 明确是非阻塞诊断，从而不会把小型子博弈模型误当成完整游戏 AI。
+2. 作为 AI 研究者，我希望实验使用真实基础规则、Pantheon 与 Agora，从而结论不依赖删减规则。
+3. 作为规则维护者，我希望子博弈继续委托唯一 C++ 规则引擎，从而 Python 不会产生第二套规则实现。
+4. 作为 AI 研究者，我希望四个阶段三 fixture 全部进入实验，从而同时覆盖暗牌、私有阴谋、Pantheon 私有选择和 Agora 议会终局。
+5. 作为 AI 研究者，我希望每个 fixture 使用五个固定 seeds 独立训练，从而可以观察神经拟合的稳定性。
+6. 作为 solver 开发者，我希望第一版保持 upstream Deep CFR 的算法语义，从而实现偏差不会被错误归因给算法。
+7. 作为模型开发者，我希望复用已验证的 `signed_log1p_v1`，从而避免 PPO 已暴露的原始整数输入饱和。
+8. 作为模型开发者，我希望 legal mask 同时约束 loss、目标分布、softmax 和推理，从而非法动作概率始终为零。
+9. 作为评审者，我希望每个策略在合法动作上的概率和可验证，从而 exact evaluation 不接受损坏策略。
+10. 作为依赖维护者，我希望复用现有 NumPy、PyTorch 和 `pyspiel`，从而不为一个诊断实验扩大 Python 依赖面。
+11. 作为训练操作员，我希望所有运行固定在 CPU `0-23` 且最多使用 24 个 Torch 线程，从而不占用整台机器。
+12. 作为训练操作员，我希望训练进程 RSS 不超过 40 GiB，从而无 swap 主机仍保留安全余量。
+13. 作为 benchmark 操作员，我希望发送 `pause` 后训练立即停止消耗 CPU，从而 CPU benchmark 不受干扰。
+14. 作为 benchmark 操作员，我希望发送 `resume` 后训练从同一指令继续，从而不浪费当前 cell 的计算。
+15. 作为内存 benchmark 操作员，我希望请求 `stop-after-cell`，从而训练能在安全边界退出并释放内存与 cache。
+16. 作为操作员，我希望查询明确的控制状态，从而能区分运行、暂停、边界停止、空闲和过期记录。
+17. 作为主机用户，我希望控制命令拒绝 stale PID 或复用 PID，从而不会暂停无关进程。
+18. 作为 AI 研究者，我希望暂停时间不进入吞吐和训练时间门槛，从而 benchmark 让渡不会扭曲性能结论。
+19. 作为评审者，我希望带 pause/resume 的运行与连续运行产生相同模型和算法指标 hash，从而暂停不改变训练语义。
+20. 作为训练操作员，我希望机器重启或进程终止后只重跑未提交的当前 cell，从而已完成证据不会丢失。
+21. 作为维护者，我希望每个 cell 通过临时目录和原子提交完成，从而半写产物不会被当作成功。
+22. 作为维护者，我希望协调器重启后验证并跳过已完成 cell，从而矩阵可以按 cell 边界恢复。
+23. 作为 solver 开发者，我希望先在 Kuhn Poker 上验证 Deep CFR 管线，从而 Duel 失败可以与算法实现错误分流。
+24. 作为训练操作员，我希望先用最大 fixture 校准吞吐、样本和内存，从而 candidate 预算来自实测。
+25. 作为评审者，我希望校准后冻结一套配置供全部 20 个 cell 使用，从而结果可比较且不存在逐 fixture 调参。
+26. 作为评审者，我希望门槛失败时保留结果而不是自动增加预算，从而诊断结论不会被事后调整污染。
+27. 作为 evaluator 开发者，我希望穷举每个可达 information set，从而 exact exploitability 使用完整策略。
+28. 作为 evaluator 开发者，我希望缺失 information set 时直接失败，从而 uniform fallback 不会掩盖模型缺口。
+29. 作为 AI 研究者，我希望结果同时报告 uniform 与 tabular MCCFR 参考值，从而 neural CFR 有同作用域基线。
+30. 作为评审者，我希望每个 fixture 达到 median exploitability `<=0.05` 且较 uniform 下降至少 80%，从而“诊断通过”有预注册含义。
+31. 作为规则维护者，我希望矩阵前后继续运行 `16/16 + 10/10` 奇迹门禁，从而算法工作不能掩盖规则回退。
+32. 作为发布负责人，我希望阶段 4B 不读取 Validation/Test roots、不导出完整游戏策略，从而它不能误入阶段五。
+33. 作为发布负责人，我希望 OneStepBot 继续作为完整游戏实用基线，从而小型 Deep CFR 结果不会降低发布标准。
+34. 作为测试维护者，我希望通过诊断 game 到完整 cell 结果以及控制 CLI 到进程状态两个高层 seam 验证行为，从而测试不绑定内部实现。
+35. 作为项目维护者，我希望分别记录 execution status 与 diagnostic status，从而“实验执行完”不会被误报成“算法通过”。
 
-## 模型输入与动作
+## Implementation Decisions
 
-### Information-state tensor
+### 子博弈入口
 
-模型只能读取阶段一 `InformationStateTensor(player)`，其中包含：
+复用既有 `DuelSubgame` 与四个 fixture builder，注册名为 `seven_wonders_duel_subgame` 的显式诊断 game，并通过 `fixture` 参数选择条件子博弈。
 
-- 当前玩家可见的公开局面；
-- 当前玩家的私有知识与 perfect-recall 事件历史；
-- 当前规则阶段及版本化 padding。
+factory 只选择既有四个 fixture，后续状态转移仍委托 C++ `DuelState`。它不增加规则开关，不把 fixture 或规则复制到 Python，也不成为生产游戏入口。
 
-完整 `DuelState`、chance tape、对手私牌、未公开牌序和 PHP snapshot 都不能进入样本。
+### Solver
 
-### 动作 mask
+仓库内实现一个基于固定 upstream Deep CFR 算法的最小 Python/PyTorch 适配层。规则遍历继续通过 C++ `pyspiel`；不修改 FetchContent 源码，不 import upstream `open_spiel.python.pytorch.deep_cfr`，不新增 `dm-tree`、Abseil Python、SciPy 或 ML Collections。
 
-网络输出宽度等于全局 action registry 的 `NumDistinctActions()`，legal-action mask 使用同一组上下文无关 Action ID。非法 Action ID：
+每个 fixture/seed 独立创建：
 
-- 不参与 advantage loss；
-- policy softmax 前被设为负无穷；
-- 不进入 reservoir 的目标概率；
-- 推理时概率严格为零。
+- 玩家 0、玩家 1 各一个 advantage network；
+- 一个双方共享的平均 strategy network；
+- 两个 advantage reservoirs 和一个 strategy reservoir。
 
-合法 Action ID 上的策略概率和与 1 的误差不超过 `1e-6`。
+四个 fixture 不共享网络或 reservoir。阶段 4B 不实现 C++ Deep CFR；只有校准证明 Python traversal 是瓶颈时，才另写决策记录重新评估。
 
-## 初始网络与优化参数
+### 模型与动作合同
 
-第一条 scaling curve 固定使用 OpenSpiel PyTorch 基线参数，避免先做超参数搜索：
+固定第一版配置：
 
-| 参数 | 值 |
+| 项目 | 值 |
 | --- | --- |
-| Policy hidden layers | `[256, 256]` |
+| Information preprocessing | 直接复用 `signed_log1p_v1` |
 | Advantage hidden layers | `[128, 128]` |
-| Optimizer | Adam：`betas=(0.9, 0.999)`、`eps=1e-8`、`weight_decay=0`、`amsgrad=false`、`foreach=false`、`fused=false` |
+| Strategy hidden layers | `[256, 256]` |
+| Optimizer | Adam |
 | Learning rate | `1e-4` |
-| Loss reduction | MSE mean |
-| Gradient clipping | 无 |
-| Advantage networks | 玩家 0、玩家 1 各一份 |
-| Strategy network | 双方共享一份 |
-| Advantage reinitialize | 每个 CFR iteration 重新初始化 |
-| Traversals / iteration / player | `5000` |
-| Advantage batch size | `2048` |
-| Advantage train steps / iteration / player | `750` |
-| Strategy batch size | `2048` |
-| Strategy train steps / milestone | `5000` |
-| Reservoir sampling | uniform reservoir |
-| Master seed | `20260714` |
-| Device | CPU 默认；CUDA 仅在明确检测并锁定版本时启用 |
+| Loss | legal actions 上的 MSE mean |
+| Advantage networks | 每位玩家一份 |
+| Strategy network | 双方共享 |
+| Device | CPU |
 
-第一轮不得同时修改网络宽度、learning rate、buffer 大小和 traversal 数。只有 scaling curve 显示模型 loss 不下降或评测平台期时，才允许一次改变一个参数，并保留对照运行。
+其余算法语义保持 Deep CFR 基线：external-sampling traversal、regret matching、按 iteration 加权的 strategy sample，以及每个 CFR iteration 重新初始化并拟合对应 advantage network。
 
-一次完整 CFR iteration 固定先为玩家 0 执行 5000 次 traversal 并训练其 advantage network，再为玩家 1 执行同样流程，因此每个 iteration 恰好包含 10,000 次 traversal。每次 advantage 更新从对应 reservoir 确定性采样 2048 条，共执行 750 个 optimizer step；进入训练前不足 2048 条时直接失败，不缩小 batch 或跳过更新。worker 样本先按任务 ID、节点访问序号排序，再由单 learner 以 float32 前向/反向和 mean reduction 更新。
+网络输出宽度等于 `NumDistinctActions()`。对每个样本：
 
-所有 tuple seed 派生都使用[阶段五定义的 SplitMix64 v1](2026-07-14-05-agent-evaluation.md#随机样本隔离)：`x = splitmix64(master_seed XOR stream_tag)`，再按 tuple 字段顺序重复执行 `x = splitmix64(x XOR field)`。`stream_tag` 是 chance traversal、opponent sampling、reservoir replacement、advantage batch、strategy batch 等版本化 64 位枚举，不能复用；其 registry hash、iteration、player、step 和 sample stream 写入 manifest。
+- 只能读取行动玩家的 `InformationStateTensor(player)`；
+- 非法 Action ID 不参与 advantage 或 strategy loss；
+- 非法 Action ID 不进入目标分布；
+- policy softmax 前把非法 logits 设为负无穷；
+- 推理时非法动作概率严格为零；
+- 合法动作概率和与 1 的误差不超过 `1e-6`。
 
-## 样本结构
+不得读取完整裁判状态、chance tape、对手私有信息、未来牌序或 PHP snapshot。
 
-Advantage 样本：
+### Reservoir 与资源
 
-```text
-information_state
-legal_action_mask
-iteration
-sampled_advantages
-player
-```
+第一版使用进程内 deterministic uniform reservoir 和普通 dense arrays。容量由校准结果一次性冻结；不预设 100 万样本，不实现压缩、mmap、WAL 或跨进程共享。
 
-Strategy 样本：
+- 单进程峰值 RSS 硬上限为 `40 GiB`；
+- 所有 smoke、校准、训练和评测命令使用 `taskset -c 0-23`；
+- Torch CPU 线程数最多为 `24`；
+- fixture/seed cell 顺序执行，不并发训练；
+- PyTorch 开启 deterministic algorithms，并把 affinity、线程数和依赖版本写入 manifest。
 
-```text
-information_state
-legal_action_mask
-iteration
-strategy_probabilities
-player
-```
+若校准预计超过内存上限，缩小并重新冻结 reservoir 容量；不得降低规则、information state 或 legal mask 精度。
 
-样本记录 schema version 和 tensor hash，不记录完整规则状态。
+### 随机性与确定性
 
-## Reservoir 与内存
+正式 solver seeds 固定为 `11`、`23`、`37`、`53`、`71`。
 
-参考主机内存为 62 GiB，训练进程的硬上限为 48 GiB RSS。reservoir 使用 memory-mapped arrays，避免 checkpoint 时复制整块内存。
+每个 cell 使用其 solver seed，通过阶段五定义的 SplitMix64 v1 为网络初始化、chance/opponent sampling、reservoir replacement、advantage batch 和 strategy batch 派生互不复用的随机流。阶段五 Validation/Test roots 完全不进入本阶段。
 
-- advantage：每位玩家独立 reservoir；
-- strategy：双方共享 reservoir；
-- 默认总容量为 1,000,000 samples，按三类 reservoir 的实际字节数分配；
-- 当 1,000,000 samples 会超过 40 GiB 时，按字节预算等比例降低容量并记录最终值；
-- 采样序号单调递增，reservoir replacement 使用 master seed 派生的独立随机流；
-- active mmap 只作为可重建缓存，checkpoint 不直接信任会被后续原地修改的 active 文件；
-- 每次实际 insert/replace 先向 append-only WAL 写入 reservoir ID、stream 序号、slot、完整 sample 和 checksum，再修改 mmap；
-- checkpoint 先 fsync 并封口当前 WAL segment，再原子提交引用“不可变 base generation + 有序 WAL segment 前缀”的 metadata；
-- restore 从该不可变前缀重建新的 mmap，并核对 reservoir hash、写入计数和 replacement RNG state；
-- compaction 可生成新的不可变 base，但只有没有任何保留 checkpoint 引用时才能删除旧 base/WAL；因此后续训练和写入失败都不能改变上一个 checkpoint。
+`private_conspiracy/seed-11` 作为代表性重放 cell。相同源码、配置、构建、affinity 和线程数下重复运行，必须得到相同的 policy hash、算法指标 hash 和 exact evaluation 结果。算法指标 hash 只包含任务/样本序列、reservoir、loss 和评测值，不包含时间戳、wall time、吞吐、RSS 或暂停记录。单进程实现不保留无意义的 1/16 worker 等价测试。
 
-容量变化属于运行配置，必须写入 checkpoint 和评测报告。
+### 暂停与资源让渡
 
-## 单机并行
+协调器把自身和 active cell 放入独立进程组。控制 CLI 以 run root 定位运行，并提供无需 HTTP 服务的 `pause`、`resume`、`stop-after-cell` 和 `status` 动作。
 
-训练使用同步 iteration：
+`pause` 对已验证的训练进程组发送 `SIGSTOP`，使协调器、Torch 线程和 active cell 立即停止调度；`resume` 发送 `SIGCONT`，从同一指令继续。二者不保存 checkpoint，不改变 RNG、reservoir、optimizer 或模型状态，重复请求必须幂等。
 
-1. learner 冻结当前 advantage network；
-2. traversal worker 接收相同权重；
-3. 每个任务由 `(iteration, player, traversal_index)` 唯一标识；
-4. worker seed 由 master seed 和任务标识确定；
-5. worker 只返回 advantage/strategy samples 与统计；
-6. learner 按任务标识排序后写入 reservoir；
-7. learner 完成本 iteration 的网络训练并保存 checkpoint。
+控制文件使用临时文件加原子 rename，至少记录 run ID、进程组 leader PID、Linux start time、PGID、状态、暂停开始时间、累计暂停时间和 `stop-after-cell` 请求。`status` 只返回 `running`、`paused`、`stop_after_cell`、`idle` 或 `stale`。控制命令在发信号前必须核对进程仍属于当前用户、PID start time 和 run ID 均匹配；记录过期或 PID 已复用时拒绝发信号，不能影响无关进程。
 
-默认 worker 数为 16，保留其余 CPU 给 learner、内存映射和评测。`--workers 1` 与 `--workers 16` 必须产生相同的任务 ID 集合和样本 multiset；浮点归约顺序不同不要求网络参数 bitwise 相同。
+暂停期间：
 
-worker 不共享可变 `DuelState`，每条 traversal 使用独立 clone。
+- 训练进程组 CPU 消耗为零，但已分配 RSS、文件句柄和 page cache 保留；
+- 总报告同时记录 elapsed wall time、paused wall time 和 active wall time；
+- 吞吐与时间门槛只使用 active wall time；
+- 机器重启、OOM 或进程被终止仍会丢失当前 cell，并按矩阵级恢复语义从该 cell 重新开始。
 
-## 随机性
+CPU-only benchmark 使用 `pause/resume`。内存或 cache 敏感的 benchmark 使用 `stop-after-cell`：协调器完成当前 cell 的原子提交后退出并释放内存，下一次启动继续跳过已完成 cell。若请求时已经暂停，必须先 `resume` 才能推进到 cell 边界。
 
-测试和训练都可复现，但用途不同：
+### 运行计划
 
-- 单元与回归测试使用少量固定 seed；
-- 训练从 master seed 派生大量 chance sampler seed；
-- traversal 和权重拟合禁止使用第五阶段的 Validation/Test seed；Validation 只用于里程碑比较、checkpoint 选择和 Stretch gate，Test 始终封存；
-- 座位和 player network 都由 traversal 轮次自然覆盖；
-- 不允许把所有训练局固定到 seed 1。
+#### 1. Smoke
 
-PyTorch 开启 deterministic algorithms；CPU 线程数、worker 数和依赖版本写入 run manifest。
+- 在 Kuhn Poker 上验证本地 solver、mask 和 exact exploitability 管线；
+- 在一个 Duel fixture 上完成最小 iteration；
+- 验证 loss 有限、reservoir 可读、非法概率为零、结果可原子写入。
 
-## Checkpoint
+Kuhn 使用五个固定 seeds，median exploitability 必须不高于 `0.02`。
 
-每个 checkpoint 包含：
+#### 2. 单 fixture 校准
 
-- 两个 advantage network；
-- strategy network 的训练 state dict 和只读 TorchScript export；
-- optimizer state；
-- CFR iteration 和已完成 traversal 数；
-- 三个 reservoir 的路径、写入计数和 replacement RNG state；
-- NumPy、PyTorch 和任务 seed 状态；
-- 完整训练配置；
-- information schema version/hash、完整 game action registry version/hash，以及 generated action hash；
-- C++ engine commit；
-- OpenSpiel commit；
-- chance scope registry version 与 hash；
-- Python 依赖 lock hash；
-- 最近一次阶段二规则差分结果 hash；
-- wonder-contract 版本、`16/16 + 10/10` 报告 hash 和官方规则裁决版本。
+使用最大的 `private_conspiracy/seed-11` 测量：
 
-checkpoint 在每个 iteration 结束时保存；累计每 100,000 traversals 额外保留一个里程碑 checkpoint。写入使用临时目录加原子 rename，失败时上一个 checkpoint 保持可加载。
-
-训练启动和每次 resume 都先运行奇迹 P0 门禁的快速集。wonder-contract hash、material hash 或 C++ handler hash 与 checkpoint 不一致时拒绝继续；必须重新完成阶段二/三验证，再由人工决定旧样本能否迁移，不能静默复用。
-
-每个可评测里程碑导出 TorchScript 后，在 10,000 个固定 Validation information-state/mask 上与 Python state dict 推理逐项比较。这些样本按阶段 4B 小赛的 root seed、座位、decision index 顺序截取；不足 10,000 时继续使用 Validation `[30064, 30255]`，绝不读取 Test。合法动作概率最大绝对误差不超过 `1e-6`，argmax Action ID 零差异；未通过时不得进入阶段五。
-
-## Scaling curve
-
-按固定配置依次执行：
-
-| 级别 | 累计 traversals | 用途 |
-| --- | ---: | --- |
-| Smoke | `10^4`（1 iteration） | 数据、mask、loss、checkpoint 往返 |
-| Baseline | `10^6`（100 iterations） | 首个可评测策略 |
-| Candidate | `10^7`（1000 iterations） | 本阶段正式候选 |
-| Stretch | `10^8`（10000 iterations） | 只有 `10^6 -> 10^7` 的 held-out 指标继续改善时执行 |
-
-每个级别都从上一级 checkpoint 继续，不重新开始训练。每个里程碑保留独立不可变副本。
-
-每个里程碑的可评测 strategy network 使用同一固定拟合协议：冻结当时的 strategy reservoir，以 `splitmix64(master seed XOR cumulative_traversals)` 初始化一张新 policy network，再按 `(master seed, cumulative_traversals, optimizer_step)` 顺序派生确定性 sample stream，batch size 固定为 2048，执行恰好 5000 个 optimizer step。reservoir 不足 2048 条时该里程碑失败。该网络不沿用上一里程碑的 policy 权重，防止较晚 checkpoint 额外继承拟合步数；advantage network、reservoir 和 traversal 状态仍从训练 checkpoint 正常续跑。拟合协议和 optimizer state 写入里程碑 manifest。
-
-参考主机的时间门槛：
-
-- `10^4` smoke 在 15 分钟内完成；
-- `10^6` baseline 在 24 小时内完成；
-- `10^7` candidate 在 7 天内完成；
-- resume 后的首个 iteration 不重复或跳过 traversal。
-
-若 `10^6` 超过 24 小时，先分析 traversal、inference、reservoir 和 learner 四类耗时；不能直接降低规则精度或 information-state 历史。
-
-## 训练指标
-
-每个 iteration 记录：
-
-- 每位玩家 traversal 数；
 - visited nodes/s 和 completed traversals/s；
-- chance、当前玩家和对手节点比例；
-- advantage/strategy reservoir 大小与 replacement 次数；
-- advantage loss、strategy loss；
-- 非法动作概率总量；
-- action entropy；
-- peak RSS；
-- checkpoint 时间。
+- 每次 traversal 产生的 advantage/strategy sample 数；
+- 网络拟合时间；
+- 每样本实际字节数和 peak RSS；
+- exact evaluation 时间。
 
-loss 只用于诊断，不能单独作为强度或收敛证明。
+校准后只冻结一套 candidate 配置：iterations、traversals per player、batch size、train steps 和三个 reservoir 容量。配置及 hash 必须在启动完整矩阵前写入校准结果；后续 20 个 cell 不得各自调参。
 
-每 10 个 iterations 及每个里程碑，使用第五阶段 deterministic schedule 和 sampled-policy 协议，在 Validation root seed `[30000, 30063]` 上对 `uniform_random` 和阶段 4A Masked PPO Baseline 分别运行双座位 `64 × 2 = 128` 局。该固定小赛只生成曲线和故障信号，不代替第五阶段发布统计。
+#### 3. Candidate 矩阵
 
-## 确定性检查
+按固定 fixture 顺序和 seed 顺序执行 `4 × 5 = 20` 个独立 cell。每个 cell 在临时目录完成后原子 rename；协调器重启时验证 manifest 后跳过已完成 cell。每个 cell 提交后检查 `stop-after-cell` 请求，存在时先写入停止状态再正常退出。
 
-使用专用的 `2 × 10^4`、两 iteration 确定性配置运行三种流程：
+第一版不保存单个 cell 内部的 optimizer/reservoir checkpoint。若校准显示一个 cell 超过两小时，暂停矩阵并先更新本规格，再决定是否增加 cell 内 checkpoint。没有 Baseline、Stretch 或自动追加预算。
 
-1. 1 worker 连续完成两个 iterations；
-2. 16 worker 连续完成两个 iterations；
-3. 16 worker 完成第一个 iteration 并提交 checkpoint，随后从该边界 resume 完成第二个 iteration。
+### Exact evaluation
 
-流程 2 与 3 必须 bitwise 得到相同：
+对每个完成的 cell，穷举其缓存树的全部玩家信息集：
 
-- 样本任务序列；
-- reservoir 内容 hash；
-- 网络参数 hash；
-- optimizer state hash；
-- 结构化指标。
+1. 验证同一 information-state key 的 legal Action ID 和顺序完全一致；
+2. 用最终 strategy network 计算严格 masked 概率；
+3. 构造 `pyspiel.exploitability` 和 `pyspiel.nash_conv` 接受的完整 policy mapping；
+4. 若任一可达信息集缺失、重复冲突或概率不合法，直接失败，不使用 uniform fallback；
+5. 同时报告 Stage 3 uniform 和 tabular MCCFR 参考值。
 
-流程 1 与 2 必须具有相同任务 ID 集合和样本 multiset；里程碑 action probability 的最大绝对误差不超过 `1e-6`，loss 与评测指标在预先固定的 `1e-6` 绝对容差内。该检查固定 CPU thread 数；跨编译器或不同 CPU 同样只要求数值容差，不要求 hash 相同。
+两人零和条件下继续验证 `NashConv = 2 × exploitability`。
 
-## 验收标准
+每个 fixture 的五个 seed 必须同时满足：
 
-- `10^4`、`10^6`、`10^7` 三个预算全部生成可加载 checkpoint；
-- 两 iteration 确定性夹具的同 worker 数 resume 结果 bitwise 相同；1/16 worker 的任务和样本等价且数值达到容差；
-- 训练过程无 NaN、Inf、非法动作采样或规则断言；
-- legal-action 概率和始终为 1；
-- 峰值 RSS 不超过 48 GiB；
-- `10^6` 和 `10^7` 达到时间门槛；
-- `10^7` candidate 的 traversal 和权重拟合未使用 Validation/Test；可在固定 Validation 上选择 checkpoint，但未接触 Test；
-- 阶段二和阶段三的规则、隐私与信息集测试继续全部通过；
-- 奇迹 P0 门禁保持 `16/16 + 10/10`，训练日志中没有任何 wonder contract assertion；
-- candidate 交给第五阶段统一决定是否晋级，不能仅凭训练 loss 发布；
-- candidate 必须与 Masked PPO candidate 进入同一份跨算法报告；头对头胜率、阶段三子博弈 exploitability 和资源成本分别报告，不能只选对本算法有利的单项指标。
+- median exploitability `<= 0.05`；
+- median exploitability 不高于该 fixture uniform 值的 20%，即相对下降至少 80%。
 
-## Stretch gate
+tabular MCCFR 数值只作为同作用域参考；Deep CFR 不需要追平其接近零的绝对值。PPO 对战、完整游戏胜率和训练 loss 都不是本阶段验收证据。
 
-使用第五阶段 Validation 的 256 个 root seed、双座位 schedule 和同一 bootstrap 协议，直接进行 `10^7` candidate 对 `10^6` baseline 的配对对局。只有 paired mean score 相比 0.5 至少提高 2 个百分点，且该改善的 95% confidence interval 下界高于 0，才执行 `10^8`。若未达到，先检查表示、网络容量和对手评测，不盲目增加十倍计算。
+### 产物与指标
 
-## 非目标
+每个 cell 在忽略目录保存：
 
-- 不做超参数大搜索；
-- 不修改阶段 4A Masked PPO，不实现 ReBeL、Student of Games、R-NaD 或 AlphaZero；
-- 不计算完整游戏精确 exploitability；
-- 不做多机或云端训练；
-- 不接入 BGA 线上对局或浏览器 UI；
-- 不把 PHP 规则调用放进 traversal。
+- 最终 advantage/strategy state dict；
+- 冻结配置、seed、随机流版本和依赖信息；
+- schema、action、engine、OpenSpiel、material 和 wonder-contract hash；
+- 完整 information-set policy mapping 及 hash；
+- traversal/sample/reservoir 计数；
+- advantage/strategy loss、entropy 和非法概率；
+- 吞吐、elapsed/paused/active wall time、暂停次数和 peak RSS；
+- exploitability、NashConv 及 Stage 3 参考值。
 
-## 参考资料
+仓库只提交实现、测试、冻结后的配置和一份阶段 4B 验收报告；不提交大型模型、reservoir 或失败 artifact。不导出 TorchScript，不调用完整游戏 C++ 对局 runner。
+
+## Testing Decisions
+
+测试优先验证外部可观察行为，并尽量落在最高层 seam，而不是绑定 solver 内部方法调用。两个核心 seam 是：诊断 game factory → 完整原子 cell → 完整 policy mapping → native exact exploitability；控制 CLI → 进程组状态 → 恢复后的确定性结果。测试实现沿用阶段三 `DuelSubgame`/MCCFR 测试以及阶段 4A checkpoint、编排和 parity 测试的既有模式。
+
+至少覆盖：
+
+- `signed_log1p_v1` 复用且版本一致；
+- legal mask 作用于 loss、softmax、reservoir target 和推理；
+- deterministic reservoir replacement 与 batch sampling；
+- 四个 factory 参数加载到既有 fixture，未知参数失败；
+- Kuhn 五 seed sanity；
+- 完整 information-set policy mapping 零缺失、零冲突；
+- native exploitability/NashConv 关系；
+- cell 原子提交、损坏拒绝和矩阵级跳过恢复；
+- `pause/resume/status` 的进程组状态、幂等性和 stale PID/PGID 拒绝；
+- 暂停观察窗口内 `/proc` CPU ticks 不增长，resume 后进度继续；
+- 相同固定 seed 的连续运行与中途 pause/resume 运行产生相同 policy 和算法指标 hash，运行时间与暂停字段不参与比较；
+- `stop-after-cell` 只在原子提交后退出，重启后不重复已完成 cell；
+- 代表性 cell 固定 seed 精确重放。
+
+最终再次运行阶段二、阶段三和生成物全量门禁。`16/16 + 10/10` 证明底层规则仍可用于实验；四个子博弈本身不触发全部奇迹，报告不得把继承门禁表述为 Deep CFR 训练覆盖。
+
+## Out of Scope
+
+- 不生成完整游戏 Deep CFR policy；
+- 不进入阶段五或读取 Validation/Test roots；
+- 不做 PPO、GreedyBot、OneStepBot cross-play；
+- 不实现多进程、多机、mmap、WAL 或 C++ Deep CFR；
+- 不增加 HTTP 控制服务或把 OS 暂停冒充为 checkpoint；
+- 不做超参数搜索、Stretch 或部署；
+- 不把 PHP 放进 traversal；
+- 不声称完整游戏或四个条件根之外达到 Nash equilibrium。
+
+## Further Notes
+
+### 完成与失败语义
+
+阶段记录两个独立状态：
+
+- `execution_status`：smoke、校准和 20 个 cell 是否完整执行；
+- `diagnostic_status`：四个 fixture 是否达到 exploitability 门槛。
+
+冻结预算未达到门槛时，记录“实验完成、诊断未通过”，保留失败证据，不自动扩大预算、搜索超参数或改模型。无论诊断通过与否，阶段 4B 都不阻塞完整游戏 AI 路线。
+
+### 验收标准
+
+- 诊断 factory 复用既有 C++ fixture，Python 没有规则副本；
+- Kuhn median exploitability `<= 0.02`；
+- 单一冻结配置完成 20 个 cell，无 NaN、Inf、非法动作或规则断言；
+- 四个 fixture 均达到 `<= 0.05` 和相对 uniform 下降至少 80%；
+- `private_conspiracy/seed-11` 精确重放 hash 一致；
+- pause 后训练进程组停止消耗 CPU，resume 后结果不变，stop-after-cell 可释放内存并继续矩阵；
+- peak RSS `<= 40 GiB`，CPU affinity 为 `0-23`，Torch threads `<= 24`；
+- 阶段二、三、奇迹和生成物门禁继续通过；
+- 报告明确条件根边界、命令、seed、配置、hash、耗时和失败状态。
+
+### 后续完整游戏路线
+
+[阶段 4A 报告](2026-07-16-04a-training-report.md)已经证明 50M PPO 尚未达到 OneStepBot 实用基线。阶段 4B 不处理这个强度缺口。搜索、蒸馏、PPO 重构或其他完整游戏方法必须另立规格并单独评审，不能藏在本诊断的“优化”中。
+
+### 路线位置
+
+- 前置阶段：[阶段 3：MCCFR 信息集正确性验证](2026-07-14-03-mccfr-information-set-validation.md)；
+- 并行完整游戏路线：[阶段 4A：Masked PPO 单机训练](2026-07-15-04a-masked-ppo-single-machine-training.md)；
+- 阶段 4B 不进入阶段 5，不与 PPO 做候选 cross-play，也不消耗 Validation/Test roots。
+
+### 参考资料
 
 - [Deep Counterfactual Regret Minimization](https://proceedings.mlr.press/v97/brown19b)
-- [OpenSpiel PyTorch Deep CFR](https://github.com/google-deepmind/open_spiel/tree/6a1458e8a7d52b1f38265fc7ed85cfb1a3dbc85f/open_spiel/python/pytorch)
-- [OpenSpiel algorithms 列表](https://github.com/google-deepmind/open_spiel/blob/6a1458e8a7d52b1f38265fc7ed85cfb1a3dbc85f/docs/algorithms.md)
+- [Pinned OpenSpiel PyTorch Deep CFR](https://github.com/google-deepmind/open_spiel/blob/6a1458e8a7d52b1f38265fc7ed85cfb1a3dbc85f/open_spiel/python/pytorch/deep_cfr.py)
+- [阶段 3 验收报告](../../reports/ai-training/2026-07-15-stage3-validation.md)

@@ -8,10 +8,10 @@
 2. [PHP/C++ 规则差分验证](2026-07-14-02-php-cpp-rule-parity.md)；
 3. [External-Sampling MCCFR 与信息集验证](2026-07-14-03-mccfr-information-set-validation.md)；
 4A. [单机 Masked PPO 主训练方案](2026-07-15-04a-masked-ppo-single-machine-training.md)；
-4B. [单机 Deep CFR 均衡与鲁棒性训练](2026-07-14-04-deep-cfr-single-machine-training.md)；
+4B. [封闭子博弈 Deep CFR 诊断](2026-07-14-04-deep-cfr-single-machine-training.md)；
 5. [AI 强度评测与交付](2026-07-14-05-agent-evaluation.md)。
 
-第二、三阶段均已通过，验收证据见[阶段 2 报告](../../reports/ai-training/2026-07-15-stage2-validation.md)与[阶段 3 报告](../../reports/ai-training/2026-07-15-stage3-validation.md)。规则、差分和信息集前置门禁已解除，后续训练须继续遵守阶段 4A/4B 规格。
+第二、三阶段均已通过，验收证据见[阶段 2 报告](../../reports/ai-training/2026-07-15-stage2-validation.md)与[阶段 3 报告](../../reports/ai-training/2026-07-15-stage3-validation.md)。规则、差分和信息集前置门禁已解除；完整游戏训练遵守阶段 4A，封闭子博弈诊断遵守阶段 4B。
 
 ## 目标
 

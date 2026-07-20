@@ -6,7 +6,7 @@
 
 前置：[PHP/C++ 规则差分验证](2026-07-14-02-php-cpp-rule-parity.md)
 
-后续：[单机 Masked PPO 主训练方案](2026-07-15-04a-masked-ppo-single-machine-training.md)；第二方案：[单机 Deep CFR 均衡与鲁棒性训练](2026-07-14-04-deep-cfr-single-machine-training.md)
+后续：[单机 Masked PPO 主训练方案](2026-07-15-04a-masked-ppo-single-machine-training.md)；平行诊断：[封闭子博弈 Deep CFR](2026-07-14-04-deep-cfr-single-machine-training.md)
 
 ## 目标
 
@@ -205,7 +205,7 @@ MCCFR 收敛失败必须保留 solver seed、iteration 数、每个检查点的 
 
 现有 MCCFR 数值结果继续证明当前条件根分布下的受限子树可收敛，但不等同于完整游戏所有公共信息兼容历史的全局封闭证明。以下测试继续使用完整基础规则、Pantheon 与 Agora，且全部随机过程固定 seed。
 
-> 完成状态：P0/P1/P2 已于 2026-07-16 全部通过，满足启动阶段 4A/4B 的前置条件；证明边界仍限定为下述条件根分布。
+> 完成状态：P0/P1/P2 已于 2026-07-16 全部通过，满足启动阶段 4A 完整游戏训练和阶段 4B 子博弈诊断的前置条件；证明边界仍限定为下述条件根分布。
 
 ### P0：训练前完成
 
@@ -222,7 +222,7 @@ MCCFR 收敛失败必须保留 solver seed、iteration 数、每个检查点的 
 
 6. **扩充固定 benchmark 状态集。** 复用现有 `BuildSamples`，加入复杂支付、W06、W13、W16、Senate/Influence 和即时胜利状态；继续使用相同五轮吞吐与 p95 门槛，不通过增加随机局数替代代表状态。
 
-执行顺序固定为 P0 来源证明、成对反事实、子树穷举，再处理 P1/P2；上述门禁现已全部通过，可启动阶段 4A/4B 的训练运行。
+执行顺序固定为 P0 来源证明、成对反事实、子树穷举，再处理 P1/P2；上述门禁现已全部通过，可启动阶段 4A 完整游戏训练和阶段 4B 子博弈诊断。
 
 ## 非目标
 
