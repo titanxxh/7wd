@@ -109,6 +109,46 @@ class DeepCfrTest(unittest.TestCase):
             metrics.nash_conv, 2.0 * metrics.exploitability, places=12
         )
 
+    def test_solver_algorithm_metrics_are_replayable(self):
+        config = DeepCfrConfig(
+            iterations=2,
+            traversals=8,
+            advantage_train_steps=4,
+            strategy_train_steps=4,
+            advantage_batch_size=None,
+            strategy_batch_size=None,
+            advantage_capacity=256,
+            strategy_capacity=256,
+            torch_threads=1,
+        )
+        first = DeepCfrSolver(
+            pyspiel.load_game("kuhn_poker"), config, seed=11
+        ).solve()
+        second = DeepCfrSolver(
+            pyspiel.load_game("kuhn_poker"), config, seed=11
+        ).solve()
+
+        self.assertEqual(first.training_metrics(), second.training_metrics())
+        self.assertEqual(first.training_metrics()["completed_traversals"], 32)
+        self.assertRegex(
+            first.training_metrics()["sample_sequence_sha256"],
+            r"^[0-9a-f]{64}$",
+        )
+        small_batches = first.policy_mapping(batch_size=3)
+        large_batches = first.policy_mapping(batch_size=64)
+        self.assertEqual(small_batches.keys(), large_batches.keys())
+        for key in small_batches:
+            self.assertEqual(
+                [action for action, _ in small_batches[key]],
+                [action for action, _ in large_batches[key]],
+            )
+            np.testing.assert_allclose(
+                [probability for _, probability in small_batches[key]],
+                [probability for _, probability in large_batches[key]],
+                rtol=0.0,
+                atol=1e-6,
+            )
+
     def test_kuhn_smoke_meets_the_five_seed_exploitability_gate(self):
         result = run_kuhn_smoke()
 

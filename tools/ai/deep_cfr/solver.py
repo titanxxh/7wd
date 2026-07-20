@@ -1,5 +1,8 @@
 from dataclasses import dataclass
+import hashlib
+import math
 import statistics
+import struct
 
 import numpy as np
 import pyspiel
@@ -17,7 +20,8 @@ STREAM_TAGS = {
     "batch": 0x4443465242415401,
     "network": 0x444346524E455401,
 }
-KUHN_SEEDS = (11, 23, 37, 53, 71)
+SOLVER_SEEDS = (11, 23, 37, 53, 71)
+KUHN_SEEDS = SOLVER_SEEDS
 
 
 class DeepCfrError(RuntimeError):
@@ -173,6 +177,73 @@ class _Sample:
     legal_mask: np.ndarray
 
 
+def enumerate_information_sets(game):
+    input_size = len(game.new_initial_state().information_state_tensor(0))
+    information_sets = {}
+    pending = [game.new_initial_state()]
+    while pending:
+        state = pending.pop()
+        if state.is_terminal():
+            continue
+        if state.is_chance_node():
+            pending.extend(
+                state.child(action) for action, _ in state.chance_outcomes()
+            )
+            continue
+        player = state.current_player()
+        key = state.information_state_string(player)
+        legal_actions = tuple(state.legal_actions(player))
+        information = np.asarray(
+            state.information_state_tensor(player), dtype=np.float32
+        )
+        if (
+            information.shape != (input_size,)
+            or not np.all(np.isfinite(information))
+            or not legal_actions
+            or tuple(sorted(set(legal_actions))) != legal_actions
+        ):
+            raise DeepCfrError("information set violates the game contract")
+        previous = information_sets.setdefault(
+            key, (player, legal_actions, information)
+        )
+        if (
+            previous[0] != player
+            or previous[1] != legal_actions
+            or not np.array_equal(previous[2], information)
+        ):
+            raise DeepCfrError("information set is not closed")
+        pending.extend(state.child(action) for action in legal_actions)
+    return information_sets
+
+
+def validate_policy_mapping(game, mapping, information_sets=None):
+    if information_sets is None:
+        information_sets = enumerate_information_sets(game)
+    if mapping.keys() != information_sets.keys():
+        raise DeepCfrError("policy mapping is incomplete")
+    maximum_error = 0.0
+    for key, (_, legal_actions, _) in information_sets.items():
+        actions = mapping[key]
+        if tuple(action for action, _ in actions) != legal_actions:
+            raise DeepCfrError("policy actions do not match the information set")
+        probabilities = np.asarray(
+            [probability for _, probability in actions], dtype=np.float64
+        )
+        error = abs(float(probabilities.sum()) - 1.0)
+        maximum_error = max(maximum_error, error)
+        if (
+            not np.all(np.isfinite(probabilities))
+            or np.any(probabilities < 0.0)
+            or error > 1e-6
+        ):
+            raise DeepCfrError("policy probabilities are invalid")
+    return {
+        "information_sets": len(information_sets),
+        "max_probability_error": maximum_error,
+        "illegal_probability_mass": 0.0,
+    }
+
+
 class _Network(nn.Module):
     def __init__(self, input_size, hidden, output_size, seed):
         super().__init__()
@@ -227,6 +298,11 @@ class DeepCfrSolver:
         self.strategy_optimizer = torch.optim.Adam(
             self.strategy_network.parameters(), lr=config.learning_rate
         )
+        self.advantage_losses = [[], []]
+        self.strategy_loss = None
+        self.visited_nodes = 0
+        self.completed_traversals = 0
+        self._sample_digest = hashlib.sha256()
         self.solved = False
 
     def _random(self, stream, *fields):
@@ -281,7 +357,20 @@ class DeepCfrSolver:
             strategy[legal_actions[int(np.argmax(raw[list(legal_actions)]))]] = 1.0
         return information, self._legal_mask(legal_actions), strategy
 
+    def _record_sample(self, kind, player, sample):
+        self._sample_digest.update(kind.encode() + b"\0")
+        self._sample_digest.update(struct.pack(">Id", player, sample.iteration))
+        for value, dtype in (
+            (sample.information_state, ">f4"),
+            (sample.target, ">f4"),
+            (sample.legal_mask, "u1"),
+        ):
+            array = np.asarray(value, dtype=dtype)
+            self._sample_digest.update(struct.pack(">I", array.size))
+            self._sample_digest.update(array.tobytes())
+
     def _traverse(self, state, target_player, iteration):
+        self.visited_nodes += 1
         if state.is_terminal():
             return state.returns()[target_player]
         if state.is_chance_node():
@@ -302,13 +391,17 @@ class DeepCfrSolver:
             expected = float(np.dot(strategy, values))
             target = np.zeros(self.action_count, dtype=np.float32)
             target[list(legal_actions)] = values[list(legal_actions)] - expected
-            self.advantage_reservoirs[player].append(
-                _Sample(information, float(iteration), target, legal_mask)
+            sample = _Sample(
+                information, float(iteration), target, legal_mask
             )
+            self._record_sample("advantage", player, sample)
+            self.advantage_reservoirs[player].append(sample)
             return expected
-        self.strategy_reservoir.append(
-            _Sample(information, float(iteration), strategy, legal_mask)
+        sample = _Sample(
+            information, float(iteration), strategy, legal_mask
         )
+        self._record_sample("strategy", player, sample)
+        self.strategy_reservoir.append(sample)
         probabilities = strategy[list(legal_actions)].astype(np.float64)
         probabilities /= probabilities.sum()
         action = int(
@@ -401,23 +494,30 @@ class DeepCfrSolver:
     def solve(self):
         for iteration in range(1, self.config.iterations + 1):
             for player in range(2):
-                for _ in range(self.config.traversals):
+                for traversal in range(self.config.traversals):
+                    self._sample_digest.update(
+                        b"task\0"
+                        + struct.pack(">III", iteration, player, traversal)
+                    )
                     self._traverse(self.root, player, iteration)
+                    self.completed_traversals += 1
                 network = self._network(
                     self.config.advantage_hidden, player, iteration
                 )
                 optimizer = torch.optim.Adam(
                     network.parameters(), lr=self.config.learning_rate
                 )
-                self._train(
-                    network,
-                    optimizer,
-                    self.advantage_reservoirs[player],
-                    self.config.advantage_train_steps,
-                    self.config.advantage_batch_size,
+                self.advantage_losses[player].append(
+                    self._train(
+                        network,
+                        optimizer,
+                        self.advantage_reservoirs[player],
+                        self.config.advantage_train_steps,
+                        self.config.advantage_batch_size,
+                    )
                 )
                 self.advantage_networks[player] = network
-        self._train(
+        self.strategy_loss = self._train(
             self.strategy_network,
             self.strategy_optimizer,
             self.strategy_reservoir,
@@ -428,57 +528,83 @@ class DeepCfrSolver:
         self.solved = True
         return self
 
-    def _strategy_probabilities(self, information, legal_actions):
-        legal_mask = torch.zeros((1, self.action_count), dtype=torch.bool)
-        legal_mask[0, list(legal_actions)] = True
-        with torch.inference_mode():
-            probabilities = masked_softmax(
-                self.strategy_network(
-                    torch.from_numpy(information).unsqueeze(0)
-                ),
-                legal_mask,
-            )[0]
-        return [
-            (action, float(probabilities[action])) for action in legal_actions
-        ]
-
-    def policy_mapping(self):
+    def training_metrics(self):
         if not self.solved:
             raise DeepCfrError("solver has not completed")
-        information_sets = {}
-        pending = [self.game.new_initial_state()]
-        while pending:
-            state = pending.pop()
-            if state.is_terminal():
-                continue
-            if state.is_chance_node():
-                pending.extend(
-                    state.child(action) for action, _ in state.chance_outcomes()
-                )
-                continue
-            player = state.current_player()
-            key = state.information_state_string(player)
-            legal_actions = tuple(state.legal_actions(player))
-            information = self._information_state(state, player)
-            previous = information_sets.setdefault(
-                key, (player, legal_actions, information)
-            )
-            if (
-                previous[0] != player
-                or previous[1] != legal_actions
-                or not np.array_equal(previous[2], information)
-            ):
-                raise DeepCfrError("information set is not closed")
-            pending.extend(state.child(action) for action in legal_actions)
+        losses = [
+            loss
+            for player_losses in self.advantage_losses
+            for loss in player_losses
+        ] + [self.strategy_loss]
+        if not all(math.isfinite(loss) for loss in losses):
+            raise DeepCfrError("training produced a non-finite loss")
         return {
-            key: self._strategy_probabilities(information, legal_actions)
-            for key, (_, legal_actions, information) in sorted(
-                information_sets.items()
-            )
+            "version": 1,
+            "completed_traversals": self.completed_traversals,
+            "visited_nodes": self.visited_nodes,
+            "sample_sequence_sha256": self._sample_digest.hexdigest(),
+            "advantage": [
+                {
+                    "seen": reservoir.seen,
+                    "retained": len(reservoir),
+                    "losses": list(self.advantage_losses[player]),
+                }
+                for player, reservoir in enumerate(
+                    self.advantage_reservoirs
+                )
+            ],
+            "strategy": {
+                "seen": self.strategy_reservoir.seen,
+                "retained": len(self.strategy_reservoir),
+                "loss": self.strategy_loss,
+            },
         }
 
-    def exact_metrics(self):
-        mapping = self.policy_mapping()
+    def policy_mapping(self, batch_size=128):
+        if not self.solved:
+            raise DeepCfrError("solver has not completed")
+        if batch_size <= 0:
+            raise DeepCfrError("policy batch size must be positive")
+        information_sets = enumerate_information_sets(self.game)
+        entries = sorted(information_sets.items())
+        mapping = {}
+        for offset in range(0, len(entries), batch_size):
+            batch = entries[offset : offset + batch_size]
+            information = torch.from_numpy(
+                np.stack([value[2] for _, value in batch])
+            )
+            legal_masks = torch.from_numpy(
+                np.stack(
+                    [
+                        self._legal_mask(value[1])
+                        for _, value in batch
+                    ]
+                )
+            )
+            with torch.inference_mode():
+                probabilities = masked_softmax(
+                    self.strategy_network(information), legal_masks
+                )
+            if not torch.all(probabilities[~legal_masks] == 0.0):
+                raise DeepCfrError("policy assigns probability to an illegal action")
+            for row, (key, (_, legal_actions, _)) in enumerate(batch):
+                values = probabilities[row, list(legal_actions)]
+                if (
+                    not torch.all(torch.isfinite(values))
+                    or not torch.all(values >= 0.0)
+                    or abs(float(values.sum()) - 1.0) > 1e-6
+                ):
+                    raise DeepCfrError("policy probabilities are invalid")
+                mapping[key] = [
+                    (action, float(probabilities[row, action]))
+                    for action in legal_actions
+                ]
+        validate_policy_mapping(self.game, mapping, information_sets)
+        return mapping
+
+    def exact_metrics(self, mapping=None):
+        if mapping is None:
+            mapping = self.policy_mapping()
         return ExactMetrics(
             pyspiel.exploitability(self.game, mapping),
             pyspiel.nash_conv(self.game, mapping),

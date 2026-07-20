@@ -3,6 +3,7 @@ from tools.ai.deep_cfr.solver import (
     DeepCfrSolver,
     KUHN_SEEDS,
     Reservoir,
+    SOLVER_SEEDS,
     run_kuhn_smoke,
 )
 
@@ -11,5 +12,6 @@ __all__ = [
     "DeepCfrSolver",
     "KUHN_SEEDS",
     "Reservoir",
+    "SOLVER_SEEDS",
     "run_kuhn_smoke",
 ]
