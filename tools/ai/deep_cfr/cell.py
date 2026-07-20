@@ -271,6 +271,8 @@ def _commit_cell(
     metrics,
     policy,
     started_at,
+    paused_at_start,
+    pause_reader,
 ):
     target = Path(target)
     if target.exists():
@@ -298,17 +300,29 @@ def _commit_cell(
             name: _sha256_file(temporary / name)
             for name in (*MODEL_FILES, "metrics.json", "policy.json")
         }
+        paused = (
+            float(pause_reader()) - paused_at_start
+            if pause_reader is not None
+            else 0.0
+        )
         elapsed = time.monotonic() - started_at
+        if (
+            not math.isfinite(paused)
+            or paused < 0.0
+            or paused > elapsed
+        ):
+            raise CellError("cell paused wall time is invalid")
+        active = elapsed - paused
         traversals = metrics["training"]["completed_traversals"]
         nodes = metrics["training"]["visited_nodes"]
         execution = {
             "elapsed_wall_seconds": elapsed,
-            "paused_wall_seconds": 0.0,
-            "active_wall_seconds": elapsed,
+            "paused_wall_seconds": paused,
+            "active_wall_seconds": active,
             "completed_traversals": traversals,
             "visited_nodes": nodes,
-            "completed_traversals_per_second": traversals / elapsed,
-            "visited_nodes_per_second": nodes / elapsed,
+            "completed_traversals_per_second": traversals / active,
+            "visited_nodes_per_second": nodes / active,
             "peak_rss_kb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
             "cpu_affinity": sorted(os.sched_getaffinity(0)),
             "torch_threads": config.torch_threads,
@@ -341,7 +355,14 @@ def _commit_cell(
         raise CellError(f"cell save failed atomically: {error}") from error
 
 
-def run_duel_cell(fixture, seed, config, target, runtime):
+def run_duel_cell(
+    fixture,
+    seed,
+    config,
+    target,
+    runtime,
+    pause_reader=None,
+):
     if not isinstance(config, DeepCfrConfig):
         raise CellError("cell requires a DeepCfrConfig")
     if isinstance(seed, bool) or seed not in SOLVER_SEEDS:
@@ -351,6 +372,11 @@ def run_duel_cell(fixture, seed, config, target, runtime):
         raise CellError(f"cell already exists: {target}")
     runtime_fingerprint(runtime)
     started_at = time.monotonic()
+    paused_at_start = (
+        float(pause_reader()) if pause_reader is not None else 0.0
+    )
+    if not math.isfinite(paused_at_start) or paused_at_start < 0.0:
+        raise CellError("cell pause clock is invalid")
     game = _load_game(fixture)
     try:
         solver = DeepCfrSolver(game, config, seed).solve()
@@ -409,6 +435,8 @@ def run_duel_cell(fixture, seed, config, target, runtime):
         metrics,
         policy,
         started_at,
+        paused_at_start,
+        pause_reader,
     )
 
 

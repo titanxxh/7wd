@@ -268,6 +268,7 @@ def _run_matrix(
     *,
     cell_runner=None,
     cell_loader=None,
+    control=None,
 ):
     if not isinstance(config, DeepCfrConfig):
         raise MatrixError("matrix requires a DeepCfrConfig")
@@ -281,10 +282,40 @@ def _run_matrix(
     _write_json_atomic(progress, root / "progress.json")
     runner = cell_runner or run_duel_cell
     loader = cell_loader or load_duel_cell
+    if control is not None:
+        control.start(plan["plan_id"])
+    try:
+        return _execute_cells(
+            root,
+            config,
+            runtime,
+            plan,
+            progress,
+            runner,
+            loader,
+            control,
+        )
+    finally:
+        if control is not None:
+            control.finish()
+
+
+def _execute_cells(
+    root,
+    config,
+    runtime,
+    plan,
+    progress,
+    runner,
+    loader,
+    control,
+):
     for cell in plan["schedule"]:
         fixture = cell["fixture"]
         seed = cell["seed"]
         path = root / cell["relative_path"]
+        if control is not None:
+            control.set_active_cell(cell["relative_path"])
         artifact = None
         recovered = False
         if path.exists():
@@ -295,9 +326,19 @@ def _run_matrix(
                 _quarantine(path)
         try:
             if artifact is None:
-                artifact = runner(
-                    fixture, seed, config, path, runtime
-                )
+                if control is None:
+                    artifact = runner(
+                        fixture, seed, config, path, runtime
+                    )
+                else:
+                    artifact = runner(
+                        fixture,
+                        seed,
+                        config,
+                        path,
+                        runtime,
+                        pause_reader=control.paused_seconds,
+                    )
             execution = _validated_execution(artifact.manifest, config)
             cell_id = artifact.manifest.get("cell_id")
             policy_hash = artifact.manifest.get("policy_sha256")
@@ -338,6 +379,13 @@ def _run_matrix(
         }
         progress["summary"] = _summary(progress["cells"])
         _write_json_atomic(progress, root / "progress.json")
+        if (
+            control is not None
+            and control.stop_after_cell_requested()
+        ):
+            progress["status"] = "stopped_after_cell"
+            _write_json_atomic(progress, root / "progress.json")
+            return progress
     if len(progress["cells"]) != len(plan["schedule"]):
         raise MatrixError("matrix did not complete the fixed schedule")
     progress["status"] = "complete"
@@ -353,6 +401,7 @@ def run_matrix(
     *,
     cell_runner=None,
     cell_loader=None,
+    control=None,
 ):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -370,6 +419,7 @@ def run_matrix(
                 runtime,
                 cell_runner=cell_runner,
                 cell_loader=cell_loader,
+                control=control,
             )
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)

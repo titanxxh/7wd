@@ -84,7 +84,68 @@ class TinyCellStore:
         return SimpleNamespace(manifest=manifest)
 
 
+class StopAfterFirstControl:
+    def __init__(self):
+        self.started = False
+        self.finished = False
+
+    def start(self, run_id):
+        self.started = True
+
+    def set_active_cell(self, relative_path):
+        pass
+
+    def paused_seconds(self):
+        return 0.0
+
+    def stop_after_cell_requested(self):
+        return True
+
+    def finish(self):
+        self.finished = True
+
+
 class DeepCfrMatrixTest(unittest.TestCase):
+    def test_stop_after_cell_exits_after_commit_and_then_resumes(self):
+        runtime = collect_cell_runtime(ROOT, BUILD_DIR)
+        config = matrix_config()
+        expected = [
+            (fixture, seed)
+            for fixture in MATRIX_FIXTURES
+            for seed in SOLVER_SEEDS
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first_store = TinyCellStore()
+            control = StopAfterFirstControl()
+            stopped = run_matrix(
+                root,
+                config,
+                runtime,
+                cell_runner=first_store.run,
+                cell_loader=first_store.load,
+                control=control,
+            )
+
+            self.assertEqual(first_store.calls, expected[:1])
+            self.assertEqual(stopped["status"], "stopped_after_cell")
+            self.assertTrue(control.started)
+            self.assertTrue(control.finished)
+            self.assertTrue(
+                matrix_cell_path(root, *expected[0]).is_dir()
+            )
+
+            resumed_store = TinyCellStore()
+            resumed = run_matrix(
+                root,
+                config,
+                runtime,
+                cell_runner=resumed_store.run,
+                cell_loader=resumed_store.load,
+            )
+            self.assertEqual(resumed_store.calls, expected[1:])
+            self.assertEqual(resumed["status"], "complete")
+
     def test_matrix_rejects_a_second_coordinator_for_the_same_root(self):
         runtime = collect_cell_runtime(ROOT, BUILD_DIR)
         config = matrix_config()
