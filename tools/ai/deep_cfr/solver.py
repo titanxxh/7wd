@@ -501,6 +501,9 @@ class DeepCfrSolver:
                     )
                     self._traverse(self.root, player, iteration)
                     self.completed_traversals += 1
+                if not self.advantage_reservoirs[player]:
+                    self.advantage_losses[player].append(None)
+                    continue
                 network = self._network(
                     self.config.advantage_hidden, player, iteration
                 )
@@ -535,6 +538,7 @@ class DeepCfrSolver:
             loss
             for player_losses in self.advantage_losses
             for loss in player_losses
+            if loss is not None
         ] + [self.strategy_loss]
         if not all(math.isfinite(loss) for loss in losses):
             raise DeepCfrError("training produced a non-finite loss")

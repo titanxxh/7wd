@@ -135,6 +135,8 @@ def collect_cell_runtime(root, build_dir):
         (
             "requirements-ai.lock",
             "tools/ai/deep_cfr/*.py",
+            "tools/ai/deep_cfr/*.json",
+            "tools/ai/run_deep_cfr.py",
             "docs/specs/ai-training/2026-07-14-04-deep-cfr-single-machine-training.md",
         ),
     )

@@ -6,6 +6,7 @@
 !package.json
 !tools/ai/action_schema.json
 !tools/ai/wonder_contracts.json
+!tools/ai/deep_cfr/candidate_config.json
 !cpp/generated/schema_manifest.json
 node_modules
 .venv/

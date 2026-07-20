@@ -149,6 +149,30 @@ class DeepCfrTest(unittest.TestCase):
                 atol=1e-6,
             )
 
+    def test_sparse_player_without_samples_keeps_previous_advantage_network(self):
+        solver = DeepCfrSolver(
+            pyspiel.load_game(
+                "seven_wonders_duel_subgame",
+                {"fixture": "private_conspiracy"},
+            ),
+            DeepCfrConfig(
+                iterations=1,
+                traversals=1,
+                advantage_train_steps=1,
+                strategy_train_steps=1,
+                advantage_batch_size=None,
+                strategy_batch_size=None,
+                advantage_capacity=256,
+                strategy_capacity=256,
+                torch_threads=1,
+            ),
+            seed=23,
+        ).solve()
+
+        metrics = solver.training_metrics()
+        self.assertEqual(metrics["advantage"][1]["seen"], 0)
+        self.assertEqual(metrics["advantage"][1]["losses"], [None])
+
     def test_kuhn_smoke_meets_the_five_seed_exploitability_gate(self):
         result = run_kuhn_smoke()
 

@@ -1,0 +1,28 @@
+{
+  "config": {
+    "advantage_batch_size": null,
+    "advantage_capacity": 20000,
+    "advantage_hidden": [
+      128,
+      128
+    ],
+    "advantage_train_steps": 20,
+    "iterations": 10,
+    "learning_rate": 0.0001,
+    "strategy_batch_size": 256,
+    "strategy_capacity": 50000,
+    "strategy_hidden": [
+      256,
+      256
+    ],
+    "strategy_train_steps": 500,
+    "torch_threads": 24,
+    "traversals": 16
+  },
+  "config_sha256": "e66dad262433f6bb46c18c3ef2cee9c951885083148250820b6162d069243521",
+  "selection": {
+    "fixture": "private_conspiracy",
+    "seed": 11
+  },
+  "version": 1
+}
