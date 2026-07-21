@@ -1,21 +1,84 @@
+import concurrent.futures
 import hashlib
 import json
 import math
+import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
 from tools.ai.ppo.contract import MASK64, STREAM_TAGS, splitmix64
 
 
-VALIDATION_START = 30000
-VALIDATION_STOP = 30256
+ROOT_DOMAINS = {
+    "tune": (20000, 20064),
+    "holdout": (20064, 20128),
+    "validation": (30000, 30256),
+}
+VALIDATION_START, VALIDATION_STOP = ROOT_DOMAINS["validation"]
+CALIBRATION_TOKENS = frozenset(
+    ("ismcts:l0", "ismcts:l1", "ismcts:l2", "ismcts:l3")
+)
+FINAL_SEARCH_TOKENS = frozenset(("ismcts:v1",))
+BUILTIN_POLICY_TOKENS = frozenset(
+    ("uniform", "greedy:v1", "one_step:v1")
+) | CALIBRATION_TOKENS | FINAL_SEARCH_TOKENS
+POLICY_KINDS = frozenset(
+    ("builtin_stochastic", "builtin_deterministic", "torchscript_stochastic")
+)
+PROTOCOL_FIELDS = (
+    "protocol_version",
+    "trace_hash_contract",
+    "chance_split_id",
+    "policy_split_id",
+    "state_schema_sha256",
+    "observation_schema_sha256",
+    "action_registry_sha256",
+    "material_sha256",
+    "wonder_contract_sha256",
+    "chance_scope_registry_sha256",
+)
+POLICY_FIELDS = (
+    "id",
+    "token",
+    "policy_hash",
+    "policy_kind",
+    "policy_contract_sha256",
+    "policy_canonical_bytes",
+)
+GAME_FIELDS = frozenset(
+    (
+        "root_seed",
+        "candidate_seat",
+        "candidate_score",
+        "returns",
+        "terminal_reason",
+        "winner",
+        "chance_count",
+        "player_decision_count",
+        "candidate_decision_count",
+        "opponent_decision_count",
+        "candidate_policy_kind",
+        "opponent_policy_kind",
+        "candidate_verbose_trace_hash",
+        "opponent_verbose_trace_hash",
+        "transcript",
+        "information_state_ns",
+        "inference_ns",
+        "decision_ns",
+        "opponent_information_state_ns",
+        "opponent_inference_ns",
+        "opponent_decision_ns",
+        "game_ns",
+    )
+)
 BOOTSTRAP_REPLICATES = 10000
 BOOTSTRAP_SEED = 20260715
 SPLITMIX_INCREMENT = 0x9E3779B97F4A7C15
 TERMINAL_REASONS = ("military", "science", "political", "civilian", "draw")
 UNIFORM_POLICY_ID = 0x554E49464F524D01
-BUILTIN_POLICY_TOKENS = frozenset(("uniform", "greedy:v1", "one_step:v1"))
+MAX_WORKERS = 24
 
 
 class EvaluationError(RuntimeError):
@@ -50,6 +113,23 @@ def _uint64(value, name):
     )
 
 
+def _lower_hex(value, length, name):
+    _require(
+        isinstance(value, str)
+        and len(value) == length
+        and all(character in "0123456789abcdef" for character in value),
+        f"{name} is invalid",
+    )
+
+
+def _canonical_bytes(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _canonical_sha256(value):
+    return hashlib.sha256(_canonical_bytes(value)).hexdigest()
+
+
 def _policy_argument(value, policy_id, name):
     text = str(value)
     if text in BUILTIN_POLICY_TOKENS:
@@ -57,45 +137,344 @@ def _policy_argument(value, policy_id, name):
             _uint64(policy_id, f"{name} ID")
         return text
     path = Path(value)
-    _require(
-        path.is_file(),
-        f"unknown {name} token or missing policy file: {path}",
-    )
+    _require(path.is_file(), f"unknown {name} token or missing policy file: {path}")
     _require(policy_id is not None, f"{name} ID is required for a policy file")
     _uint64(policy_id, f"{name} ID")
-    return str(path)
+    return str(path.resolve())
 
 
-def _policy_metadata(payload, name):
-    policy_id = _field(payload, f"{name}_id")
-    _uint64(policy_id, f"{name} ID")
-    token = _field(payload, f"{name}_token")
-    policy_hash = _field(payload, f"{name}_policy_hash")
+def _policy_artifact_sha256(token, name):
+    if token in BUILTIN_POLICY_TOKENS:
+        return None
+    try:
+        return hashlib.sha256(Path(token).read_bytes()).hexdigest()
+    except OSError as error:
+        raise EvaluationError(f"cannot hash {name} policy file: {error}") from error
+
+
+def _expected_policy_kind(token):
+    if token == "uniform":
+        return "builtin_stochastic"
+    if token in BUILTIN_POLICY_TOKENS:
+        return "builtin_deterministic"
+    return "torchscript_stochastic"
+
+
+def _validate_policy_domain(token, evaluation_set):
+    if token in CALIBRATION_TOKENS:
+        _require(
+            evaluation_set in ("tune", "holdout"),
+            "ISMCTS calibration policies accept Tune/Holdout roots only",
+        )
+    if token in FINAL_SEARCH_TOKENS:
+        _require(
+            evaluation_set == "validation",
+            "ISMCTS final policy accepts Validation roots only",
+        )
+
+
+def _validate_roots(evaluation_set, root_start, root_count):
     _require(
-        isinstance(token, str) and token,
-        f"{name} token is invalid",
+        isinstance(evaluation_set, str) and evaluation_set in ROOT_DOMAINS,
+        "unknown evaluation set",
     )
-    _require(
-        isinstance(policy_hash, str)
-        and len(policy_hash) == 16
-        and all(character in "0123456789abcdef" for character in policy_hash)
-        and int(policy_hash, 16) == policy_id,
-        f"{name} policy hash is invalid",
-    )
-    return policy_id, token, policy_hash
-
-
-def _validate_roots(root_start, root_count):
+    begin, end = ROOT_DOMAINS[evaluation_set]
     _require(
         isinstance(root_start, int)
         and not isinstance(root_start, bool)
         and isinstance(root_count, int)
         and not isinstance(root_count, bool)
         and root_count > 0
-        and VALIDATION_START <= root_start < VALIDATION_STOP
-        and root_start + root_count <= VALIDATION_STOP,
-        "runner accepts Validation roots only",
+        and begin <= root_start < end
+        and root_count <= end - root_start,
+        f"{evaluation_set} root domain mismatch",
     )
+
+
+def _policy_metadata(payload, name, expected_token=None, expected_id=None):
+    result = {field: _field(payload, f"{name}_{field}") for field in POLICY_FIELDS}
+    policy_id = result["id"]
+    token = result["token"]
+    policy_hash = result["policy_hash"]
+    kind = result["policy_kind"]
+    contract = result["policy_contract_sha256"]
+    canonical = result["policy_canonical_bytes"]
+    _uint64(policy_id, f"{name} ID")
+    _require(isinstance(token, str) and token, f"{name} token is invalid")
+    _lower_hex(policy_hash, 16, f"{name} policy hash")
+    _require(int(policy_hash, 16) == policy_id, f"{name} policy hash is invalid")
+    _require(kind in POLICY_KINDS, f"{name} policy kind is invalid")
+    _require(kind == _expected_policy_kind(token), f"{name} policy kind mismatch")
+    if canonical is None:
+        _require(contract is None, f"{name} policy contract is incomplete")
+    else:
+        _require(
+            isinstance(canonical, str) and canonical,
+            f"{name} policy canonical bytes are invalid",
+        )
+        _lower_hex(contract, 64, f"{name} policy contract")
+        _require(
+            hashlib.sha256(canonical.encode()).hexdigest() == contract,
+            f"{name} policy contract hash mismatch",
+        )
+        _require(
+            int(contract[:16], 16) == policy_id,
+            f"{name} policy contract ID mismatch",
+        )
+    if token in CALIBRATION_TOKENS | FINAL_SEARCH_TOKENS:
+        _require(canonical is not None, f"{name} ISMCTS policy contract is missing")
+    if expected_token is not None:
+        _require(token == expected_token, f"evaluation runner {name}_token mismatch")
+    if expected_id is not None:
+        _require(policy_id == expected_id, f"evaluation runner {name}_id mismatch")
+    return result
+
+
+def _protocol_metadata(payload):
+    protocol_version = _field(payload, "protocol_version")
+    _require(
+        isinstance(protocol_version, int)
+        and not isinstance(protocol_version, bool)
+        and protocol_version == 2,
+        "protocol version mismatch",
+    )
+    chance_split_id = _field(payload, "chance_split_id")
+    _uint64(chance_split_id, "chance split")
+    policy_split_id = _field(payload, "policy_split_id")
+    _uint64(policy_split_id, "policy split")
+    _require(
+        _field(payload, "trace_hash_contract") == "evaluation-trace:v2",
+        "trace hash contract mismatch",
+    )
+    _require(
+        chance_split_id == STREAM_TAGS["chance"],
+        "chance split mismatch",
+    )
+    _require(
+        policy_split_id == STREAM_TAGS["policy"],
+        "policy split mismatch",
+    )
+    for name in PROTOCOL_FIELDS[4:]:
+        _lower_hex(_field(payload, name), 64, name.replace("_", " "))
+    return {name: payload[name] for name in PROTOCOL_FIELDS}
+
+
+def _description_metadata(payload, candidate, candidate_id, opponent, opponent_id):
+    _require(isinstance(payload, dict), "policy description must be an object")
+    expected_fields = set(PROTOCOL_FIELDS)
+    for name in ("candidate", "opponent"):
+        expected_fields.update(f"{name}_{field}" for field in POLICY_FIELDS)
+    _require(set(payload) == expected_fields, "policy description fields mismatch")
+    protocol = _protocol_metadata(payload)
+    candidate_metadata = _policy_metadata(
+        payload, "candidate", candidate, candidate_id
+    )
+    opponent_metadata = _policy_metadata(payload, "opponent", opponent, opponent_id)
+    _require(
+        candidate_metadata["id"] != opponent_metadata["id"],
+        "candidate and opponent policies must differ",
+    )
+    return protocol, candidate_metadata, opponent_metadata
+
+
+def _timing_samples(value, count, name, required):
+    if not required:
+        _require(value is None, f"runner {name} must be null")
+        return
+    _require(
+        isinstance(value, list)
+        and len(value) == count
+        and all(
+            isinstance(sample, int) and not isinstance(sample, bool) and sample >= 0
+            for sample in value
+        ),
+        f"runner {name} samples are invalid",
+    )
+
+
+def _trace_hash(value, kind, name):
+    if kind == "builtin_deterministic":
+        _lower_hex(value, 16, f"runner {name}")
+    else:
+        _require(value is None, f"runner {name} must be null")
+
+
+def _validate_game(item, root_seed, seat, candidate_kind, opponent_kind):
+    _require(isinstance(item, dict), "runner game must be an object")
+    _require(set(item) == GAME_FIELDS, "runner game fields mismatch")
+    item_root_seed = _field(item, "root_seed")
+    _require(
+        isinstance(item_root_seed, int)
+        and not isinstance(item_root_seed, bool)
+        and item_root_seed == root_seed,
+        "runner root seed mismatch",
+    )
+    item_seat = _field(item, "candidate_seat")
+    _require(
+        isinstance(item_seat, int)
+        and not isinstance(item_seat, bool)
+        and item_seat == seat,
+        "runner seat mismatch",
+    )
+    score = _field(item, "candidate_score")
+    _require(
+        not isinstance(score, bool) and score in (0.0, 0.5, 1.0),
+        "candidate score must be win, draw, or loss",
+    )
+    terminal = _field(item, "terminal_reason")
+    _require(terminal in TERMINAL_REASONS, "runner terminal reason is invalid")
+    winner = _field(item, "winner")
+    expected_winner = -3 if score == 0.5 else (seat if score == 1.0 else 1 - seat)
+    _require(
+        isinstance(winner, int)
+        and not isinstance(winner, bool)
+        and winner == expected_winner,
+        "runner winner does not match candidate score",
+    )
+    _require((terminal == "draw") == (score == 0.5), "runner draw result is inconsistent")
+    returns = _field(item, "returns")
+    expected_return = score * 2 - 1
+    _require(
+        isinstance(returns, list)
+        and len(returns) == 2
+        and all(
+            isinstance(value, (int, float)) and not isinstance(value, bool)
+            for value in returns
+        )
+        and returns[seat] == expected_return
+        and returns[1 - seat] == -expected_return,
+        "runner returns do not match candidate score",
+    )
+    chance_count = _field(item, "chance_count")
+    decision_count = _field(item, "player_decision_count")
+    candidate_decision_count = _field(item, "candidate_decision_count")
+    opponent_decision_count = _field(item, "opponent_decision_count")
+    _require(
+        isinstance(chance_count, int)
+        and not isinstance(chance_count, bool)
+        and chance_count >= 0,
+        "runner chance count is invalid",
+    )
+    _require(
+        isinstance(decision_count, int)
+        and not isinstance(decision_count, bool)
+        and 0 < decision_count <= 512,
+        "runner player decision count is invalid",
+    )
+    _require(
+        isinstance(candidate_decision_count, int)
+        and not isinstance(candidate_decision_count, bool)
+        and 0 < candidate_decision_count <= decision_count,
+        "runner candidate decision count is invalid",
+    )
+    _require(
+        isinstance(opponent_decision_count, int)
+        and not isinstance(opponent_decision_count, bool)
+        and 0 <= opponent_decision_count <= decision_count
+        and candidate_decision_count + opponent_decision_count == decision_count,
+        "runner opponent decision count is invalid",
+    )
+    _require(
+        _field(item, "candidate_policy_kind") == candidate_kind,
+        "runner candidate policy kind mismatch",
+    )
+    _require(
+        _field(item, "opponent_policy_kind") == opponent_kind,
+        "runner opponent policy kind mismatch",
+    )
+    _trace_hash(
+        _field(item, "candidate_verbose_trace_hash"),
+        candidate_kind,
+        "candidate verbose trace hash",
+    )
+    _trace_hash(
+        _field(item, "opponent_verbose_trace_hash"),
+        opponent_kind,
+        "opponent verbose trace hash",
+    )
+    transcript = _field(item, "transcript")
+    _require(
+        isinstance(transcript, list)
+        and len(transcript) == chance_count + decision_count
+        and len(transcript) <= 1024,
+        "runner transcript length is invalid",
+    )
+    for entry in transcript:
+        _require(
+            isinstance(entry, list)
+            and len(entry) == 2
+            and isinstance(entry[0], int)
+            and not isinstance(entry[0], bool)
+            and entry[0] in (-1, 0, 1)
+            and isinstance(entry[1], int)
+            and not isinstance(entry[1], bool)
+            and 0 <= entry[1] < 4512,
+            "runner transcript action is invalid",
+        )
+    candidate_torch = candidate_kind == "torchscript_stochastic"
+    opponent_torch = opponent_kind == "torchscript_stochastic"
+    _timing_samples(
+        _field(item, "information_state_ns"),
+        candidate_decision_count,
+        "information_state_ns",
+        candidate_torch,
+    )
+    _timing_samples(
+        _field(item, "inference_ns"),
+        candidate_decision_count,
+        "inference_ns",
+        candidate_torch,
+    )
+    _timing_samples(
+        _field(item, "decision_ns"),
+        candidate_decision_count,
+        "decision_ns",
+        True,
+    )
+    _timing_samples(
+        _field(item, "opponent_information_state_ns"),
+        opponent_decision_count,
+        "opponent_information_state_ns",
+        opponent_torch,
+    )
+    _timing_samples(
+        _field(item, "opponent_inference_ns"),
+        opponent_decision_count,
+        "opponent_inference_ns",
+        opponent_torch,
+    )
+    _timing_samples(
+        _field(item, "opponent_decision_ns"),
+        opponent_decision_count,
+        "opponent_decision_ns",
+        True,
+    )
+    game_ns = _field(item, "game_ns")
+    _require(
+        isinstance(game_ns, int) and not isinstance(game_ns, bool) and game_ns >= 0,
+        "runner game timing is invalid",
+    )
+
+
+def _canonical_game(item):
+    names = (
+        "root_seed",
+        "candidate_seat",
+        "candidate_score",
+        "returns",
+        "terminal_reason",
+        "winner",
+        "chance_count",
+        "player_decision_count",
+        "candidate_decision_count",
+        "opponent_decision_count",
+        "candidate_policy_kind",
+        "opponent_policy_kind",
+        "candidate_verbose_trace_hash",
+        "opponent_verbose_trace_hash",
+        "transcript",
+    )
+    return {name: item[name] for name in names}
 
 
 def _type7(values, probability):
@@ -140,129 +519,55 @@ def _timing_summary(values, game=False):
     return result
 
 
-def _validate_game(item, root_seed, seat):
-    _require(_field(item, "root_seed") == root_seed, "runner root seed mismatch")
-    _require(_field(item, "candidate_seat") == seat, "runner seat mismatch")
-    score = _field(item, "candidate_score")
-    _require(score in (0.0, 0.5, 1.0), "candidate score must be win, draw, or loss")
-    terminal = _field(item, "terminal_reason")
-    _require(terminal in TERMINAL_REASONS, "runner terminal reason is invalid")
-    winner = _field(item, "winner")
-    expected_winner = -3 if score == 0.5 else (seat if score == 1.0 else 1 - seat)
-    _require(winner == expected_winner, "runner winner does not match candidate score")
-    _require((terminal == "draw") == (score == 0.5), "runner draw result is inconsistent")
-    returns = _field(item, "returns")
-    expected_return = score * 2 - 1
-    _require(
-        isinstance(returns, list)
-        and len(returns) == 2
-        and returns[seat] == expected_return
-        and returns[1 - seat] == -expected_return,
-        "runner returns do not match candidate score",
-    )
-    chance_count = _field(item, "chance_count")
-    decision_count = _field(item, "player_decision_count")
-    candidate_decision_count = _field(item, "candidate_decision_count")
-    opponent_decision_count = _field(item, "opponent_decision_count")
-    _require(
-        isinstance(chance_count, int) and chance_count >= 0,
-        "runner chance count is invalid",
-    )
-    _require(
-        isinstance(decision_count, int) and 0 < decision_count <= 512,
-        "runner player decision count is invalid",
-    )
-    _require(
-        isinstance(candidate_decision_count, int)
-        and 0 < candidate_decision_count <= decision_count,
-        "runner candidate decision count is invalid",
-    )
-    _require(
-        isinstance(opponent_decision_count, int)
-        and 0 <= opponent_decision_count <= decision_count
-        and candidate_decision_count + opponent_decision_count == decision_count,
-        "runner opponent decision count is invalid",
-    )
-    transcript = _field(item, "transcript")
-    _require(
-        isinstance(transcript, list)
-        and len(transcript) == chance_count + decision_count
-        and len(transcript) <= 1024,
-        "runner transcript length is invalid",
-    )
-    for entry in transcript:
-        _require(
-            isinstance(entry, list)
-            and len(entry) == 2
-            and entry[0] in (-1, 0, 1)
-            and isinstance(entry[1], int)
-            and 0 <= entry[1] < 4512,
-            "runner transcript action is invalid",
+def _policy_timing_summary(games, prefix, kind):
+    information_name = f"{prefix}information_state_ns"
+    inference_name = f"{prefix}inference_ns"
+    decision_name = f"{prefix}decision_ns"
+    information = None
+    inference = None
+    if kind == "torchscript_stochastic":
+        information = _timing_summary(
+            [sample for item in games for sample in item[information_name]]
         )
-    for name in ("information_state_ns", "inference_ns", "decision_ns"):
-        samples = _field(item, name)
-        _require(
-            isinstance(samples, list)
-            and len(samples) == candidate_decision_count
-            and all(isinstance(value, int) and value >= 0 for value in samples),
-            f"runner {name} samples are invalid",
+        inference = _timing_summary(
+            [sample for item in games for sample in item[inference_name]]
         )
-    for name in (
-        "opponent_information_state_ns",
-        "opponent_inference_ns",
-        "opponent_decision_ns",
-    ):
-        samples = _field(item, name)
-        _require(
-            isinstance(samples, list)
-            and len(samples) == opponent_decision_count
-            and all(isinstance(value, int) and value >= 0 for value in samples),
-            f"runner {name} samples are invalid",
-        )
-    game_ns = _field(item, "game_ns")
-    _require(isinstance(game_ns, int) and game_ns >= 0, "runner game timing is invalid")
-
-
-def _canonical_game(item):
-    names = (
-        "root_seed",
-        "candidate_seat",
-        "candidate_score",
-        "returns",
-        "terminal_reason",
-        "winner",
-        "chance_count",
-        "player_decision_count",
-        "candidate_decision_count",
-        "opponent_decision_count",
-        "transcript",
-    )
-    return {name: item[name] for name in names}
+    return {
+        "information_state": information,
+        "inference": inference,
+        "decision": _timing_summary(
+            [sample for item in games for sample in item[decision_name]]
+        ),
+    }
 
 
 def summarize_runner_output(payload):
     _require(isinstance(payload, dict), "runner output must be an object")
-    _require(_field(payload, "protocol_version") == 1, "protocol version mismatch")
-    _require(
-        _field(payload, "chance_split_id") == STREAM_TAGS["chance"],
-        "chance split mismatch",
+    _protocol_metadata(payload)
+    candidate = _policy_metadata(payload, "candidate")
+    opponent = _policy_metadata(payload, "opponent")
+    artifact_fields = (
+        "candidate_artifact_sha256",
+        "opponent_artifact_sha256",
     )
+    artifact_presence = [name in payload for name in artifact_fields]
     _require(
-        _field(payload, "policy_split_id") == STREAM_TAGS["policy"],
-        "policy split mismatch",
+        all(artifact_presence) or not any(artifact_presence),
+        "runner policy artifact identity is incomplete",
     )
-    registry_hash = _field(payload, "chance_scope_registry_sha256")
-    _require(
-        isinstance(registry_hash, str)
-        and len(registry_hash) == 64
-        and all(character in "0123456789abcdef" for character in registry_hash),
-        "chance scope registry hash is invalid",
-    )
-    _policy_metadata(payload, "candidate")
-    _policy_metadata(payload, "opponent")
+    if all(artifact_presence):
+        for name, metadata in (("candidate", candidate), ("opponent", opponent)):
+            artifact = payload[f"{name}_artifact_sha256"]
+            if metadata["policy_kind"] == "torchscript_stochastic":
+                _lower_hex(artifact, 64, f"{name} artifact hash")
+            else:
+                _require(artifact is None, f"{name} artifact hash must be null")
+    evaluation_set = _field(payload, "evaluation_set")
     root_start = _field(payload, "root_start")
     root_count = _field(payload, "root_count")
-    _validate_roots(root_start, root_count)
+    _validate_roots(evaluation_set, root_start, root_count)
+    _validate_policy_domain(candidate["token"], evaluation_set)
+    _validate_policy_domain(opponent["token"], evaluation_set)
     games = _field(payload, "games")
     _require(
         isinstance(games, list) and len(games) == root_count * 2,
@@ -281,7 +586,13 @@ def summarize_runner_output(payload):
         for seat in (0, 1):
             item = grouped.get((root_seed, seat))
             _require(item is not None, "runner output has an incomplete double-seat pair")
-            _validate_game(item, root_seed, seat)
+            _validate_game(
+                item,
+                root_seed,
+                seat,
+                candidate["policy_kind"],
+                opponent["policy_kind"],
+            )
             ordered_games.append(item)
             pair.append(item["candidate_score"])
         pairs.append(tuple(pair))
@@ -300,25 +611,14 @@ def summarize_runner_output(payload):
             "wins_draws_losses": _score_counts(seat_scores),
             "confidence_interval_95": seat_intervals[seat],
         }
-    canonical = {
-        name: payload[name]
-        for name in (
-            "protocol_version",
-            "chance_split_id",
-            "policy_split_id",
-            "chance_scope_registry_sha256",
-            "candidate_id",
-            "candidate_token",
-            "candidate_policy_hash",
-            "opponent_id",
-            "opponent_token",
-            "opponent_policy_hash",
-            "root_start",
-            "root_count",
-        )
-    }
+    canonical_names = list(PROTOCOL_FIELDS)
+    for name in ("candidate", "opponent"):
+        canonical_names.extend(f"{name}_{field}" for field in POLICY_FIELDS)
+    canonical_names.extend(("evaluation_set", "root_start", "root_count"))
+    if all(artifact_presence):
+        canonical_names.extend(artifact_fields)
+    canonical = {name: payload[name] for name in canonical_names}
     canonical["games"] = [_canonical_game(item) for item in ordered_games]
-    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
     return {
         "game_count": len(ordered_games),
         "pair_count": len(pairs),
@@ -332,54 +632,308 @@ def summarize_runner_output(payload):
         "by_seat": by_seat,
         "terminal_counts": terminal_counts,
         "timings_ns": {
-            "candidate": {
-                "information_state": _timing_summary(
-                    [
-                        value
-                        for item in ordered_games
-                        for value in item["information_state_ns"]
-                    ]
-                ),
-                "inference": _timing_summary(
-                    [
-                        value
-                        for item in ordered_games
-                        for value in item["inference_ns"]
-                    ]
-                ),
-                "decision": _timing_summary(
-                    [value for item in ordered_games for value in item["decision_ns"]]
-                ),
-            },
-            "opponent": {
-                "information_state": _timing_summary(
-                    [
-                        value
-                        for item in ordered_games
-                        for value in item["opponent_information_state_ns"]
-                    ]
-                ),
-                "inference": _timing_summary(
-                    [
-                        value
-                        for item in ordered_games
-                        for value in item["opponent_inference_ns"]
-                    ]
-                ),
-                "decision": _timing_summary(
-                    [
-                        value
-                        for item in ordered_games
-                        for value in item["opponent_decision_ns"]
-                    ]
-                ),
-            },
+            "candidate": _policy_timing_summary(
+                ordered_games, "", candidate["policy_kind"]
+            ),
+            "opponent": _policy_timing_summary(
+                ordered_games, "opponent_", opponent["policy_kind"]
+            ),
             "game": _timing_summary(
                 [item["game_ns"] for item in ordered_games], game=True
             ),
         },
-        "canonical_result_sha256": hashlib.sha256(encoded).hexdigest(),
+        "canonical_result_sha256": _canonical_sha256(canonical),
     }
+
+
+def _run_json(command, description):
+    completed = subprocess.run(command, capture_output=True, text=True)
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or completed.stdout.strip()
+        raise EvaluationError(f"{description} failed: {detail}")
+    try:
+        return json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise EvaluationError(f"{description} returned invalid JSON: {error}") from error
+
+
+def _policy_command(name, token, policy_id):
+    command = [f"--{name}", token]
+    if policy_id is not None:
+        command.extend([f"--{name}-id", str(policy_id)])
+    return command
+
+
+def _describe_policies(runner, candidate, candidate_id, opponent, opponent_id):
+    command = [
+        str(runner),
+        "--describe-policies",
+        "true",
+        *_policy_command("candidate", candidate, candidate_id),
+        *_policy_command("opponent", opponent, opponent_id),
+    ]
+    return _run_json(command, "policy description")
+
+
+def _atomic_json_write(value, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="wb", dir=path.parent, prefix=f".{path.name}.", delete=False
+    ) as temporary:
+        temporary.write(_canonical_bytes(value))
+        temporary.write(b"\n")
+        temporary_path = Path(temporary.name)
+    os.replace(temporary_path, path)
+
+
+def _read_json(path, name):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise EvaluationError(f"{name} is invalid: {error}") from error
+
+
+def _manifest(
+    runner_sha256,
+    protocol,
+    candidate,
+    opponent,
+    evaluation_set,
+    root_start,
+    root_count,
+    root_batch_size,
+):
+    return {
+        "manifest_version": 1,
+        "runner_sha256": runner_sha256,
+        "protocol": protocol,
+        "candidate": candidate,
+        "opponent": opponent,
+        "evaluation_set": evaluation_set,
+        "root_start": root_start,
+        "root_count": root_count,
+        "root_batch_size": root_batch_size,
+        "workers_limit": MAX_WORKERS,
+        "schedule": {
+            "chance_split_id": protocol["chance_split_id"],
+            "policy_split_id": protocol["policy_split_id"],
+            "chance_scope_registry_sha256": protocol[
+                "chance_scope_registry_sha256"
+            ],
+        },
+    }
+
+
+def _prepare_scratch(scratch_dir, manifest):
+    scratch_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = scratch_dir / "manifest.json"
+    root_dir = scratch_dir / "roots"
+    if manifest_path.exists():
+        existing = _read_json(manifest_path, "evaluation manifest")
+        _require(
+            _canonical_bytes(existing) == _canonical_bytes(manifest),
+            "evaluation manifest mismatch",
+        )
+        canonical_manifest = existing
+    else:
+        _require(
+            not root_dir.exists() or not any(root_dir.iterdir()),
+            "evaluation manifest is missing for existing shards",
+        )
+        _atomic_json_write(manifest, manifest_path)
+        canonical_manifest = manifest
+    root_dir.mkdir(parents=True, exist_ok=True)
+    return root_dir, _canonical_sha256(canonical_manifest)
+
+
+def _validate_runner_payload(payload, manifest, root_seed):
+    expected_fields = set(PROTOCOL_FIELDS)
+    for name in ("candidate", "opponent"):
+        expected_fields.update(f"{name}_{field}" for field in POLICY_FIELDS)
+    expected_fields.update(
+        ("evaluation_set", "root_start", "root_count", "peak_rss_kb", "games")
+    )
+    _require(isinstance(payload, dict), "runner payload must be an object")
+    _require(set(payload) == expected_fields, "runner payload fields mismatch")
+    protocol = _protocol_metadata(payload)
+    candidate = _policy_metadata(payload, "candidate")
+    opponent = _policy_metadata(payload, "opponent")
+    _require(protocol == manifest["protocol"], "runner protocol metadata mismatch")
+    expected_candidate = {
+        field: manifest["candidate"][field] for field in POLICY_FIELDS
+    }
+    expected_opponent = {
+        field: manifest["opponent"][field] for field in POLICY_FIELDS
+    }
+    _require(candidate == expected_candidate, "runner candidate metadata mismatch")
+    _require(opponent == expected_opponent, "runner opponent metadata mismatch")
+    _require(
+        payload["evaluation_set"] == manifest["evaluation_set"],
+        "evaluation runner evaluation_set mismatch",
+    )
+    _require(payload["root_start"] == root_seed, "evaluation runner root_start mismatch")
+    _require(payload["root_count"] == 1, "evaluation runner root_count mismatch")
+    peak_rss_kb = payload["peak_rss_kb"]
+    _require(
+        isinstance(peak_rss_kb, int)
+        and not isinstance(peak_rss_kb, bool)
+        and peak_rss_kb > 0,
+        "evaluation runner peak RSS is invalid",
+    )
+    summarize_runner_output(payload)
+    return payload
+
+
+def _shard_path(root_dir, root_seed):
+    return root_dir / f"root-{root_seed:020d}.json"
+
+
+def _load_shard(path, manifest, manifest_sha256, root_seed):
+    shard = _read_json(path, "evaluation shard")
+    _require(
+        isinstance(shard, dict)
+        and set(shard) == {"manifest_sha256", "payload_sha256", "payload"},
+        "evaluation shard fields mismatch",
+    )
+    _require(
+        shard["manifest_sha256"] == manifest_sha256,
+        "evaluation shard manifest hash mismatch",
+    )
+    _lower_hex(shard["payload_sha256"], 64, "evaluation shard payload hash")
+    _require(
+        _canonical_sha256(shard["payload"]) == shard["payload_sha256"],
+        "evaluation shard payload hash mismatch",
+    )
+    return _validate_runner_payload(shard["payload"], manifest, root_seed)
+
+
+def _run_root(
+    runner,
+    runner_sha256,
+    command_prefix,
+    manifest,
+    manifest_sha256,
+    root_dir,
+    root_seed,
+):
+    for name in ("candidate", "opponent"):
+        _require(
+            _policy_artifact_sha256(manifest[name]["token"], name)
+            == manifest[name]["artifact_sha256"],
+            f"{name} policy hash changed during validation",
+        )
+    payload = _run_json(
+        [
+            *command_prefix,
+            "--evaluation-set",
+            manifest["evaluation_set"],
+            "--root-start",
+            str(root_seed),
+            "--root-count",
+            "1",
+        ],
+        "evaluation runner",
+    )
+    _require(
+        hashlib.sha256(runner.read_bytes()).hexdigest() == runner_sha256,
+        "evaluation runner hash changed during validation",
+    )
+    payload = _validate_runner_payload(payload, manifest, root_seed)
+    for name in ("candidate", "opponent"):
+        _require(
+            _policy_artifact_sha256(manifest[name]["token"], name)
+            == manifest[name]["artifact_sha256"],
+            f"{name} policy hash changed during validation",
+        )
+    shard = {
+        "manifest_sha256": manifest_sha256,
+        "payload_sha256": _canonical_sha256(payload),
+        "payload": payload,
+    }
+    path = _shard_path(root_dir, root_seed)
+    _atomic_json_write(shard, path)
+    return _load_shard(path, manifest, manifest_sha256, root_seed)
+
+
+def _evaluate_roots(
+    runner,
+    runner_sha256,
+    command_prefix,
+    manifest,
+    scratch_dir,
+    workers,
+    progress,
+):
+    root_dir, manifest_sha256 = _prepare_scratch(scratch_dir, manifest)
+    payloads = {}
+    missing = []
+    root_seeds = range(
+        manifest["root_start"], manifest["root_start"] + manifest["root_count"]
+    )
+    expected_paths = {_shard_path(root_dir, root_seed) for root_seed in root_seeds}
+    unexpected_paths = set(root_dir.glob("root-*.json")) - expected_paths
+    _require(not unexpected_paths, "evaluation shard is outside the root domain")
+    for root_seed in root_seeds:
+        path = _shard_path(root_dir, root_seed)
+        if path.exists():
+            payloads[root_seed] = _load_shard(
+                path, manifest, manifest_sha256, root_seed
+            )
+        else:
+            missing.append(root_seed)
+    started = time.monotonic()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = {
+            executor.submit(
+                _run_root,
+                runner,
+                runner_sha256,
+                command_prefix,
+                manifest,
+                manifest_sha256,
+                root_dir,
+                root_seed,
+            ): root_seed
+            for root_seed in missing
+        }
+        for future in concurrent.futures.as_completed(futures):
+            root_seed = futures[future]
+            payloads[root_seed] = future.result()
+            if progress is not None:
+                progress(
+                    len(payloads),
+                    manifest["root_count"],
+                    time.monotonic() - started,
+                )
+    return payloads, manifest_sha256
+
+
+def _merge_payloads(
+    description,
+    payloads,
+    evaluation_set,
+    root_start,
+    root_count,
+    candidate_artifact_sha256,
+    opponent_artifact_sha256,
+):
+    merged = dict(description)
+    merged.update(
+        {
+            "evaluation_set": evaluation_set,
+            "root_start": root_start,
+            "root_count": root_count,
+            "candidate_artifact_sha256": candidate_artifact_sha256,
+            "opponent_artifact_sha256": opponent_artifact_sha256,
+            "peak_rss_kb": max(item["peak_rss_kb"] for item in payloads.values()),
+            "games": sorted(
+                [game for item in payloads.values() for game in item["games"]],
+                key=lambda item: (item["root_seed"], item["candidate_seat"]),
+            ),
+        }
+    )
+    summary = summarize_runner_output(merged)
+    return merged, summary
 
 
 def run_validation(
@@ -393,20 +947,31 @@ def run_validation(
     expected_scope_registry_sha256=None,
     root_batch_size=None,
     progress=None,
+    evaluation_set="validation",
+    workers=1,
+    scratch_dir=None,
 ):
-    runner = Path(runner)
+    runner = Path(runner).resolve()
     _require(runner.is_file(), f"evaluation runner is missing: {runner}")
-    _validate_roots(root_start, root_count)
+    _validate_roots(evaluation_set, root_start, root_count)
     if root_batch_size is None:
-        root_batch_size = root_count
+        root_batch_size = 1
     _require(
         isinstance(root_batch_size, int)
         and not isinstance(root_batch_size, bool)
-        and root_batch_size > 0,
-        "root batch size must be a positive integer",
+        and root_batch_size == 1,
+        "root batch size must be exactly 1",
+    )
+    _require(
+        isinstance(workers, int)
+        and not isinstance(workers, bool)
+        and 1 <= workers <= MAX_WORKERS,
+        "workers must be in [1,24]",
     )
     candidate = _policy_argument(candidate, candidate_id, "candidate")
     opponent = _policy_argument(opponent, opponent_id, "opponent")
+    _validate_policy_domain(candidate, evaluation_set)
+    _validate_policy_domain(opponent, evaluation_set)
     _require(
         candidate != opponent
         and not (
@@ -416,123 +981,94 @@ def run_validation(
         ),
         "candidate and opponent policies must differ",
     )
+    candidate_artifact_sha256 = _policy_artifact_sha256(candidate, "candidate")
+    opponent_artifact_sha256 = _policy_artifact_sha256(opponent, "opponent")
     runner_sha256 = hashlib.sha256(runner.read_bytes()).hexdigest()
+    description = _describe_policies(
+        runner, candidate, candidate_id, opponent, opponent_id
+    )
+    _require(
+        hashlib.sha256(runner.read_bytes()).hexdigest() == runner_sha256,
+        "evaluation runner hash changed during policy description",
+    )
+    protocol, candidate_metadata, opponent_metadata = _description_metadata(
+        description, candidate, candidate_id, opponent, opponent_id
+    )
+    _require(
+        _policy_artifact_sha256(candidate, "candidate")
+        == candidate_artifact_sha256,
+        "candidate policy hash changed during policy description",
+    )
+    _require(
+        _policy_artifact_sha256(opponent, "opponent")
+        == opponent_artifact_sha256,
+        "opponent policy hash changed during policy description",
+    )
+    if expected_scope_registry_sha256 is not None:
+        _require(
+            protocol["chance_scope_registry_sha256"]
+            == expected_scope_registry_sha256,
+            "evaluation runner chance scope registry mismatch",
+        )
+    manifest = _manifest(
+        runner_sha256,
+        protocol,
+        {
+            **candidate_metadata,
+            "artifact_sha256": candidate_artifact_sha256,
+        },
+        {
+            **opponent_metadata,
+            "artifact_sha256": opponent_artifact_sha256,
+        },
+        evaluation_set,
+        root_start,
+        root_count,
+        root_batch_size,
+    )
     command_prefix = [
         str(runner),
-        "--candidate",
-        candidate,
+        *_policy_command("candidate", candidate, candidate_id),
+        *_policy_command("opponent", opponent, opponent_id),
     ]
-    if candidate_id is not None:
-        command_prefix.extend(["--candidate-id", str(candidate_id)])
-    command_prefix.extend(["--opponent", opponent])
-    if opponent_id is not None:
-        command_prefix.extend(["--opponent-id", str(opponent_id)])
-    payloads = []
-    started = time.monotonic()
-    completed_roots = 0
-    while completed_roots < root_count:
-        batch_count = min(root_batch_size, root_count - completed_roots)
-        batch_start = root_start + completed_roots
-        command = [
-            *command_prefix,
-            "--root-start",
-            str(batch_start),
-            "--root-count",
-            str(batch_count),
-        ]
-        completed = subprocess.run(command, capture_output=True, text=True)
-        if completed.returncode != 0:
-            detail = completed.stderr.strip() or completed.stdout.strip()
-            raise EvaluationError(f"evaluation runner failed: {detail}")
-        try:
-            payload = json.loads(completed.stdout)
-        except json.JSONDecodeError as error:
-            raise EvaluationError(
-                f"evaluation runner returned invalid JSON: {error}"
-            ) from error
-        _require(
-            hashlib.sha256(runner.read_bytes()).hexdigest() == runner_sha256,
-            "evaluation runner hash changed during validation",
-        )
-        expected = {
-            "candidate_token": candidate,
-            "opponent_token": opponent,
-            "root_start": batch_start,
-            "root_count": batch_count,
-        }
-        if candidate_id is not None:
-            expected["candidate_id"] = candidate_id
-        if opponent_id is not None:
-            expected["opponent_id"] = opponent_id
-        for name, value in expected.items():
-            _require(
-                payload.get(name) == value,
-                f"evaluation runner {name} mismatch",
-            )
-        peak_rss_kb = payload.get("peak_rss_kb")
-        _require(
-            isinstance(peak_rss_kb, int) and peak_rss_kb > 0,
-            "evaluation runner peak RSS is invalid",
-        )
-        if expected_scope_registry_sha256 is not None:
-            _require(
-                payload.get("chance_scope_registry_sha256")
-                == expected_scope_registry_sha256,
-                "evaluation runner chance scope registry mismatch",
-            )
-        summarize_runner_output(payload)
-        payloads.append(payload)
-        completed_roots += batch_count
-        if progress is not None:
-            progress(
-                completed_roots,
-                root_count,
-                time.monotonic() - started,
-            )
 
-    payload = dict(payloads[0])
-    metadata_names = (
-        "protocol_version",
-        "chance_split_id",
-        "policy_split_id",
-        "chance_scope_registry_sha256",
-        "candidate_id",
-        "candidate_token",
-        "candidate_policy_hash",
-        "opponent_id",
-        "opponent_token",
-        "opponent_policy_hash",
-    )
-    for batch in payloads[1:]:
-        for name in metadata_names:
-            _require(
-                batch.get(name) == payload.get(name),
-                f"evaluation runner {name} changed between batches",
-            )
-    payload["root_start"] = root_start
-    payload["root_count"] = root_count
-    payload["peak_rss_kb"] = max(
-        batch["peak_rss_kb"] for batch in payloads
-    )
-    payload["games"] = [
-        game for batch in payloads for game in batch["games"]
-    ]
-    summary = summarize_runner_output(payload)
-    return {
-        "runner_sha256": runner_sha256,
-        "protocol_version": payload["protocol_version"],
-        "chance_split_id": payload["chance_split_id"],
-        "policy_split_id": payload["policy_split_id"],
-        "chance_scope_registry_sha256": payload["chance_scope_registry_sha256"],
-        "candidate_id": payload["candidate_id"],
-        "candidate_token": payload["candidate_token"],
-        "candidate_policy_hash": payload["candidate_policy_hash"],
-        "opponent_id": payload["opponent_id"],
-        "opponent_token": payload["opponent_token"],
-        "opponent_policy_hash": payload["opponent_policy_hash"],
-        "root_start": root_start,
-        "root_count": root_count,
-        "peak_rss_kb": payload["peak_rss_kb"],
-        "games": payload["games"],
-        "summary": summary,
-    }
+    def evaluate(directory):
+        payloads, manifest_sha256 = _evaluate_roots(
+            runner,
+            runner_sha256,
+            command_prefix,
+            manifest,
+            Path(directory),
+            workers,
+            progress,
+        )
+        _require(
+            _policy_artifact_sha256(candidate, "candidate")
+            == candidate_artifact_sha256,
+            "candidate policy hash changed during validation",
+        )
+        _require(
+            _policy_artifact_sha256(opponent, "opponent")
+            == opponent_artifact_sha256,
+            "opponent policy hash changed during validation",
+        )
+        merged, summary = _merge_payloads(
+            description,
+            payloads,
+            evaluation_set,
+            root_start,
+            root_count,
+            candidate_artifact_sha256,
+            opponent_artifact_sha256,
+        )
+        return {
+            "runner_sha256": runner_sha256,
+            "manifest_sha256": manifest_sha256,
+            **merged,
+            "summary": summary,
+        }
+
+    if scratch_dir is not None:
+        return evaluate(scratch_dir)
+    with tempfile.TemporaryDirectory(prefix="duel-evaluation-") as directory:
+        return evaluate(directory)
