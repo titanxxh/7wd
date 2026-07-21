@@ -12,12 +12,13 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -983,7 +984,867 @@ std::size_t IsmctsProfileIndex(IsmctsProfile profile) {
   throw std::invalid_argument("unknown ISMCTS profile");
 }
 
+enum class RootTacticalProof {
+  kProvenImmediateWin,
+  kProvenImmediateLoss,
+  kUnresolved,
+};
+
+enum class ProofResult {
+  kProven,
+  kDisproven,
+  kUnresolved,
+};
+
+struct ProofWorld {
+  std::unique_ptr<DuelState> state;
+  bool opponent_control_started = false;
+};
+
+struct ProofContext {
+  Player root_player;
+  std::uint64_t transition_limit;
+  std::uint64_t transitions = 0;
+  std::map<std::string, ProofResult> memo;
+};
+
+struct RootActionSearch {
+  Action action;
+  RootTacticalProof proof = RootTacticalProof::kUnresolved;
+  std::uint64_t proof_work = 0;
+  std::uint64_t visits = 0;
+  double value_sum = 0;
+};
+
+struct SearchActionStats {
+  Action action;
+  std::uint64_t visits = 0;
+  double value_sum = 0;
+};
+
+struct SearchNode {
+  Player player;
+  std::vector<Action> legal_actions;
+  std::vector<SearchActionStats> actions;
+  std::uint64_t visits = 0;
+};
+
+using SearchNodeKey = std::pair<Player, std::string>;
+using SearchTree = std::map<SearchNodeKey, SearchNode>;
+
+struct SearchMetrics {
+  std::uint64_t expanded_nodes = 0;
+  std::uint64_t maximum_choice_depth = 0;
+  std::uint64_t maximum_transition_count = 0;
+  std::uint64_t chance_samples = 0;
+  std::uint64_t maximum_chance_ordinal = 0;
+  std::set<std::tuple<std::uint64_t, std::uint64_t, Action>>
+      chance_outcomes;
+  std::vector<Action> root_expansion_order;
+};
+
+struct SearchPathEntry {
+  SearchNode* node;
+  std::size_t action_index;
+};
+
+std::unique_ptr<DuelState> CloneDuelState(const DuelState& state) {
+  std::unique_ptr<State> clone = state.Clone();
+  auto* duel_state = dynamic_cast<DuelState*>(clone.release());
+  if (!duel_state) {
+    throw std::runtime_error("ISMCTS clone is not a duel state");
+  }
+  return std::unique_ptr<DuelState>(duel_state);
 }
+
+std::vector<Action> SortedLegalActions(const DuelState& state) {
+  std::vector<Action> legal = state.LegalActions();
+  std::sort(legal.begin(), legal.end());
+  return legal;
+}
+
+std::vector<ProofWorld> CloneProofWorlds(
+    const std::vector<ProofWorld>& worlds) {
+  std::vector<ProofWorld> clones;
+  clones.reserve(worlds.size());
+  for (const ProofWorld& world : worlds) {
+    clones.push_back(
+        {CloneDuelState(*world.state), world.opponent_control_started});
+  }
+  return clones;
+}
+
+bool ApplyCountedAction(DuelState& state, Action action,
+                        std::uint64_t& transitions,
+                        std::uint64_t transition_limit) {
+  if (transitions >= transition_limit) return false;
+  const std::vector<Action> legal = SortedLegalActions(state);
+  if (!std::binary_search(legal.begin(), legal.end(), action)) {
+    throw std::runtime_error("ISMCTS selected an illegal action");
+  }
+  state.ApplyAction(action);
+  ++transitions;
+  return true;
+}
+
+std::string ProofMemoKey(bool prove_win, const ProofContext& context,
+                         const std::vector<ProofWorld>& worlds) {
+  std::vector<std::string> serialized;
+  serialized.reserve(worlds.size());
+  for (const ProofWorld& world : worlds) {
+    const std::string bytes = world.state->Serialize();
+    serialized.push_back(
+        std::string(world.opponent_control_started ? "1:" : "0:") +
+        std::to_string(bytes.size()) + ":" + bytes);
+  }
+  std::sort(serialized.begin(), serialized.end());
+  std::string key = prove_win ? "win:" : "loss:";
+  key += std::to_string(context.root_player);
+  for (const std::string& bytes : serialized) {
+    key += ":" + std::to_string(bytes.size()) + ":" + bytes;
+  }
+  return key;
+}
+
+ProofResult ProveFrontier(std::vector<ProofWorld> worlds, bool prove_win,
+                          ProofContext& context);
+
+struct ProofInformationGroup {
+  Player player;
+  std::vector<Action> legal_actions;
+  std::vector<ProofWorld> worlds;
+};
+
+bool ProofGroupUsesExistentialAction(const ProofInformationGroup& group,
+                                     bool prove_win,
+                                     const ProofContext& context) {
+  const Player opponent = 1 - context.root_player;
+  return prove_win || group.player == opponent;
+}
+
+ProofResult ProveExistentialGroupAssignments(
+    const std::vector<ProofInformationGroup>& groups,
+    std::size_t group_index, std::vector<ProofWorld> successors,
+    bool prove_win, ProofContext& context) {
+  if (group_index == groups.size()) {
+    return ProveFrontier(std::move(successors), prove_win, context);
+  }
+  const ProofInformationGroup& group = groups[group_index];
+  bool saw_unresolved = false;
+  for (Action action : group.legal_actions) {
+    std::vector<ProofWorld> branch = CloneProofWorlds(successors);
+    std::vector<ProofWorld> children = CloneProofWorlds(group.worlds);
+    bool exhausted = false;
+    for (ProofWorld& child : children) {
+      if (!ApplyCountedAction(*child.state, action, context.transitions,
+                              context.transition_limit)) {
+        exhausted = true;
+        break;
+      }
+      branch.push_back(std::move(child));
+    }
+    const ProofResult result =
+        exhausted
+            ? ProofResult::kUnresolved
+            : ProveExistentialGroupAssignments(
+                  groups, group_index + 1, std::move(branch), prove_win,
+                  context);
+    if (result == ProofResult::kProven) {
+      return ProofResult::kProven;
+    }
+    saw_unresolved = saw_unresolved || result == ProofResult::kUnresolved;
+  }
+  if (saw_unresolved) return ProofResult::kUnresolved;
+  return ProofResult::kDisproven;
+}
+
+ProofResult ProveFrontier(std::vector<ProofWorld> worlds, bool prove_win,
+                          ProofContext& context) {
+  const Player opponent = 1 - context.root_player;
+  std::vector<ProofWorld> live;
+  live.reserve(worlds.size());
+  for (ProofWorld& world : worlds) {
+    if (world.state->IsTerminal()) {
+      const std::vector<double> returns = world.state->Returns();
+      const bool desired = prove_win
+                               ? returns[context.root_player] > 0
+                               : returns[opponent] > 0;
+      if (!desired) return ProofResult::kDisproven;
+      continue;
+    }
+    if (!world.state->IsChanceNode()) {
+      const Player player = world.state->CurrentPlayer();
+      if (prove_win && player != context.root_player) {
+        return ProofResult::kDisproven;
+      }
+      if (!prove_win) {
+        if (player == opponent) {
+          world.opponent_control_started = true;
+        } else if (player != context.root_player ||
+                   world.opponent_control_started) {
+          return ProofResult::kDisproven;
+        }
+      }
+    }
+    live.push_back(std::move(world));
+  }
+  if (live.empty()) return ProofResult::kProven;
+
+  const std::string memo_key = ProofMemoKey(prove_win, context, live);
+  const auto memoized = context.memo.find(memo_key);
+  if (memoized != context.memo.end()) return memoized->second;
+
+  const bool has_chance = std::any_of(
+      live.begin(), live.end(),
+      [](const ProofWorld& world) { return world.state->IsChanceNode(); });
+  if (has_chance) {
+    std::vector<ProofWorld> expanded;
+    for (ProofWorld& world : live) {
+      if (!world.state->IsChanceNode()) {
+        expanded.push_back(std::move(world));
+        continue;
+      }
+      if (!world.state->CurrentChanceDescriptor()) {
+        throw std::runtime_error(
+            "ISMCTS proof chance node has no descriptor");
+      }
+      ActionsAndProbs outcomes = world.state->ChanceOutcomes();
+      std::sort(outcomes.begin(), outcomes.end());
+      bool found_positive = false;
+      for (const auto& [action, probability] : outcomes) {
+        if (!std::isfinite(probability) || probability < 0) {
+          throw std::runtime_error(
+              "ISMCTS proof chance probability is invalid");
+        }
+        if (probability == 0) continue;
+        found_positive = true;
+        ProofWorld child{CloneDuelState(*world.state),
+                         world.opponent_control_started};
+        if (!ApplyCountedAction(*child.state, action, context.transitions,
+                                context.transition_limit)) {
+          return ProofResult::kUnresolved;
+        }
+        expanded.push_back(std::move(child));
+      }
+      if (!found_positive) {
+        throw std::runtime_error(
+            "ISMCTS proof chance node has no positive outcome");
+      }
+    }
+    const ProofResult result =
+        ProveFrontier(std::move(expanded), prove_win, context);
+    if (result != ProofResult::kUnresolved) {
+      context.memo.emplace(memo_key, result);
+    }
+    return result;
+  }
+
+  std::map<SearchNodeKey, std::vector<ProofWorld>> groups;
+  for (ProofWorld& world : live) {
+    const Player player = world.state->CurrentPlayer();
+    groups[{player, world.state->InformationStateString(player)}]
+        .push_back(std::move(world));
+  }
+  std::vector<ProofInformationGroup> information_groups;
+  information_groups.reserve(groups.size());
+  for (auto& [key, group] : groups) {
+    std::vector<Action> legal = SortedLegalActions(*group.front().state);
+    if (legal.empty()) {
+      throw std::runtime_error("ISMCTS proof reached an empty player node");
+    }
+    for (const ProofWorld& world : group) {
+      if (world.state->CurrentPlayer() != key.first ||
+          SortedLegalActions(*world.state) != legal) {
+        throw std::runtime_error(
+            "ISMCTS proof information group changed legal actions");
+      }
+    }
+    information_groups.push_back(
+        {key.first, std::move(legal), std::move(group)});
+  }
+  const bool has_universal_group = std::any_of(
+      information_groups.begin(), information_groups.end(),
+      [&](const ProofInformationGroup& group) {
+        return !ProofGroupUsesExistentialAction(group, prove_win, context);
+      });
+  ProofResult result;
+  if (has_universal_group) {
+    std::vector<ProofWorld> successors;
+    bool exhausted = false;
+    for (ProofInformationGroup& group : information_groups) {
+      if (ProofGroupUsesExistentialAction(group, prove_win, context)) {
+        for (ProofWorld& world : group.worlds) {
+          successors.push_back(std::move(world));
+        }
+        continue;
+      }
+      for (Action action : group.legal_actions) {
+        std::vector<ProofWorld> children = CloneProofWorlds(group.worlds);
+        for (ProofWorld& child : children) {
+          if (!ApplyCountedAction(*child.state, action,
+                                  context.transitions,
+                                  context.transition_limit)) {
+            exhausted = true;
+            break;
+          }
+          successors.push_back(std::move(child));
+        }
+        if (exhausted) break;
+      }
+      if (exhausted) break;
+    }
+    result = exhausted
+                 ? ProofResult::kUnresolved
+                 : ProveFrontier(std::move(successors), prove_win, context);
+  } else {
+    result = ProveExistentialGroupAssignments(
+        information_groups, 0, {}, prove_win, context);
+  }
+  if (result != ProofResult::kUnresolved) {
+    context.memo.emplace(memo_key, result);
+  }
+  return result;
+}
+
+RootActionSearch ProveRootAction(
+    Player player, Action action,
+    std::span<const WeightedWorld> worlds,
+    const IsmctsConfig& config) {
+  RootActionSearch result;
+  result.action = action;
+  ProofContext context{player,
+                       config.proof_transitions_per_root_action};
+  std::vector<ProofWorld> frontier;
+  frontier.reserve(worlds.size());
+  for (const WeightedWorld& weighted : worlds) {
+    ProofWorld world{CloneDuelState(*weighted.state), false};
+    if (!ApplyCountedAction(*world.state, action, context.transitions,
+                            context.transition_limit)) {
+      result.proof_work = context.transitions;
+      return result;
+    }
+    frontier.push_back(std::move(world));
+  }
+  const ProofResult win =
+      ProveFrontier(CloneProofWorlds(frontier), true, context);
+  if (win == ProofResult::kProven) {
+    result.proof = RootTacticalProof::kProvenImmediateWin;
+  } else if (win == ProofResult::kDisproven &&
+             context.transitions < context.transition_limit) {
+    const ProofResult loss =
+        ProveFrontier(std::move(frontier), false, context);
+    if (loss == ProofResult::kProven) {
+      result.proof = RootTacticalProof::kProvenImmediateLoss;
+    }
+  }
+  result.proof_work = context.transitions;
+  return result;
+}
+
+std::vector<WeightedWorld> ValidatedBelief(const DuelState& state,
+                                           Player player) {
+  DuelBeliefSampler sampler;
+  std::vector<WeightedWorld> worlds =
+      sampler.Sample(state, player, kBeliefWorldLimit);
+  if (worlds.empty() || worlds.size() > kBeliefWorldLimit) {
+    throw std::runtime_error("ISMCTS belief has an invalid world count");
+  }
+  const std::string information = state.InformationStateString(player);
+  const std::vector<Action> legal = SortedLegalActions(state);
+  std::set<std::uint64_t> world_ids;
+  long double total_weight = 0;
+  std::uint64_t previous_id = 0;
+  bool first = true;
+  for (const WeightedWorld& world : worlds) {
+    if (!world.state || !std::isfinite(world.weight) ||
+        world.weight <= 0 ||
+        world.state->CurrentPlayer() != player ||
+        world.state->InformationStateString(player) != information ||
+        SortedLegalActions(*world.state) != legal ||
+        !world_ids.insert(world.id).second ||
+        (!first && world.id <= previous_id)) {
+      throw std::runtime_error("ISMCTS belief contract is invalid");
+    }
+    const std::string serialized = world.state->Serialize();
+    const std::unique_ptr<State> restored =
+        state.GetGame()->DeserializeState(serialized);
+    if (!restored || restored->Serialize() != serialized) {
+      throw std::runtime_error("ISMCTS belief world failed validation");
+    }
+    total_weight += world.weight;
+    previous_id = world.id;
+    first = false;
+  }
+  if (std::abs(total_weight - 1.0L) > 1e-12L) {
+    throw std::runtime_error("ISMCTS belief weights do not sum to one");
+  }
+  return worlds;
+}
+
+void ApplySimulationAction(DuelState& state, Action action,
+                           std::uint64_t& transition_count) {
+  if (!ApplyCountedAction(state, action, transition_count,
+                          kMaxGameLength)) {
+    throw std::runtime_error("ISMCTS transition guard exhausted");
+  }
+}
+
+void AdvanceToChoiceBoundary(
+    DuelState& state, std::uint64_t policy_id,
+    std::uint64_t knowledge_hash, std::uint64_t simulation_index,
+    std::uint64_t& chance_ordinal, std::uint64_t& transition_count,
+    SearchMetrics& metrics) {
+  while (!state.IsTerminal()) {
+    if (state.IsChanceNode()) {
+      const std::optional<ChanceDescriptor> descriptor =
+          state.CurrentChanceDescriptor();
+      if (!descriptor) {
+        throw std::runtime_error(
+            "ISMCTS chance node has no descriptor");
+      }
+      ActionsAndProbs outcomes = state.ChanceOutcomes();
+      std::sort(outcomes.begin(), outcomes.end());
+      std::vector<double> probabilities;
+      probabilities.reserve(outcomes.size());
+      for (const auto& [action, probability] : outcomes) {
+        static_cast<void>(action);
+        if (!std::isfinite(probability) || probability < 0) {
+          throw std::runtime_error(
+              "ISMCTS chance probability is invalid");
+        }
+        probabilities.push_back(probability);
+      }
+      const std::uint64_t word = protocol::IsmctsChanceWord(
+          policy_id, knowledge_hash, simulation_index,
+          static_cast<std::uint64_t>(descriptor->scope),
+          descriptor->invocation_index, chance_ordinal,
+          descriptor->sorted_material_ids);
+      const Action action =
+          outcomes[protocol::SampleIndex(
+                       probabilities, protocol::UnitInterval(word))]
+              .first;
+      metrics.chance_outcomes.emplace(
+          static_cast<std::uint64_t>(descriptor->scope),
+          descriptor->invocation_index, action);
+      ++metrics.chance_samples;
+      ApplySimulationAction(state, action, transition_count);
+      ++chance_ordinal;
+      metrics.maximum_chance_ordinal =
+          std::max(metrics.maximum_chance_ordinal, chance_ordinal);
+      continue;
+    }
+    const std::vector<Action> legal = SortedLegalActions(state);
+    if (legal.empty()) {
+      throw std::runtime_error(
+          "ISMCTS reached an empty player node");
+    }
+    if (legal.size() > 1) return;
+    ApplySimulationAction(state, legal.front(), transition_count);
+  }
+}
+
+std::array<double, 2> LeafValueFromTotals(double player_zero,
+                                          double player_one) {
+  const double difference = player_zero - player_one;
+  const double value = std::tanh(difference / 8192.0);
+  if (!std::isfinite(player_zero) || !std::isfinite(player_one) ||
+      !std::isfinite(difference) || !std::isfinite(value)) {
+    throw std::runtime_error("ISMCTS leaf value is non-finite");
+  }
+  return {value, -value};
+}
+
+std::array<double, 2> SearchLeafValue(
+    const DuelState& state, const DuelHeuristic& heuristic) {
+  if (state.IsTerminal()) {
+    const std::vector<double> returns = state.Returns();
+    if (returns.size() != 2 || !std::isfinite(returns[0]) ||
+        !std::isfinite(returns[1])) {
+      throw std::runtime_error("ISMCTS terminal value is invalid");
+    }
+    return {returns[0], returns[1]};
+  }
+  if (state.IsChanceNode() || SortedLegalActions(state).size() < 2) {
+    throw std::runtime_error("ISMCTS leaf is not a choice boundary");
+  }
+  return LeafValueFromTotals(
+      heuristic.EvaluateState(state, 0).Total(),
+      heuristic.EvaluateState(state, 1).Total());
+}
+
+std::size_t SelectSearchAction(SearchNode& node, bool& expanded) {
+  for (std::size_t index = 0; index < node.actions.size(); ++index) {
+    if (node.actions[index].visits == 0) {
+      expanded = true;
+      return index;
+    }
+  }
+  expanded = false;
+  std::size_t best = 0;
+  double best_score = 0;
+  for (std::size_t index = 0; index < node.actions.size(); ++index) {
+    const SearchActionStats& action = node.actions[index];
+    const double mean = action.value_sum / action.visits;
+    const double score =
+        mean + std::sqrt(2.0) *
+                   std::sqrt(std::log(static_cast<double>(node.visits)) /
+                             static_cast<double>(action.visits));
+    if (!std::isfinite(score)) {
+      throw std::runtime_error("ISMCTS UCT score is non-finite");
+    }
+    if (index == 0 || score > best_score ||
+        (score == best_score && action.action < node.actions[best].action)) {
+      best = index;
+      best_score = score;
+    }
+  }
+  return best;
+}
+
+SearchNode& FindOrCreateSearchNode(
+    SearchTree& tree, const SearchNodeKey& key, Player player,
+    const std::vector<Action>& legal, SearchMetrics& metrics) {
+  auto [node_it, inserted] = tree.try_emplace(key);
+  SearchNode& node = node_it->second;
+  if (inserted) {
+    node.player = player;
+    node.legal_actions = legal;
+    for (Action action : legal) {
+      node.actions.push_back({action});
+    }
+    ++metrics.expanded_nodes;
+  } else if (node.player != player || node.legal_actions != legal) {
+    throw std::runtime_error(
+        "ISMCTS information key changed legal actions");
+  }
+  return node;
+}
+
+void RunIsmctsSimulation(
+    const std::vector<WeightedWorld>& worlds,
+    const SearchNodeKey& root_key, const std::vector<Action>& root_actions,
+    IsmctsProfile profile, std::uint64_t knowledge_hash,
+    std::uint64_t simulation_index, SearchTree& tree,
+    SearchMetrics& metrics) {
+  const std::uint64_t policy_id = IsmctsPolicyId(profile);
+  std::vector<double> probabilities;
+  probabilities.reserve(worlds.size());
+  for (const WeightedWorld& world : worlds) {
+    probabilities.push_back(world.weight);
+  }
+  const std::size_t world_index = protocol::SampleIndex(
+      probabilities,
+      protocol::UnitInterval(protocol::IsmctsBeliefWord(
+          policy_id, knowledge_hash, simulation_index)));
+  std::unique_ptr<DuelState> state =
+      CloneDuelState(*worlds[world_index].state);
+  std::uint64_t choice_depth = 0;
+  std::uint64_t chance_ordinal = 0;
+  std::uint64_t transition_count = 0;
+  std::vector<SearchPathEntry> path;
+  const IsmctsConfig& config = GetIsmctsConfig(profile);
+  std::array<double, 2> leaf{};
+  while (true) {
+    if (state->IsTerminal() || state->IsChanceNode()) {
+      throw std::runtime_error(
+          "ISMCTS simulation lost its choice boundary");
+    }
+    const Player player = state->CurrentPlayer();
+    const SearchNodeKey key{
+        player, state->InformationStateString(player)};
+    const std::vector<Action> actual_legal = SortedLegalActions(*state);
+    if (actual_legal.size() < 2) {
+      throw std::runtime_error(
+          "ISMCTS simulation reached a non-branching boundary");
+    }
+    const std::vector<Action>& legal =
+        key == root_key ? root_actions : actual_legal;
+    if (legal.empty() ||
+        !std::includes(actual_legal.begin(), actual_legal.end(),
+                       legal.begin(), legal.end())) {
+      throw std::runtime_error("ISMCTS root gate is invalid");
+    }
+    SearchNode& node =
+        FindOrCreateSearchNode(tree, key, player, legal, metrics);
+    bool expanded = false;
+    const std::size_t action_index = SelectSearchAction(node, expanded);
+    if (expanded && key == root_key) {
+      metrics.root_expansion_order.push_back(
+          node.actions[action_index].action);
+    }
+    path.push_back({&node, action_index});
+    ApplySimulationAction(*state, node.actions[action_index].action,
+                          transition_count);
+    ++choice_depth;
+    AdvanceToChoiceBoundary(
+        *state, policy_id, knowledge_hash, simulation_index,
+        chance_ordinal, transition_count, metrics);
+    metrics.maximum_choice_depth =
+        std::max(metrics.maximum_choice_depth, choice_depth);
+    metrics.maximum_transition_count =
+        std::max(metrics.maximum_transition_count, transition_count);
+    if (state->IsTerminal() || expanded ||
+        choice_depth >= config.maximum_choice_depth) {
+      leaf = SearchLeafValue(*state, DuelHeuristic{});
+      break;
+    }
+  }
+  for (const SearchPathEntry& entry : path) {
+    SearchActionStats& action = entry.node->actions[entry.action_index];
+    ++action.visits;
+    action.value_sum += leaf[entry.node->player];
+    ++entry.node->visits;
+  }
+}
+
+std::string_view RootTacticalProofName(RootTacticalProof proof) {
+  switch (proof) {
+    case RootTacticalProof::kProvenImmediateWin:
+      return "proven_immediate_win";
+    case RootTacticalProof::kProvenImmediateLoss:
+      return "proven_immediate_loss";
+    case RootTacticalProof::kUnresolved:
+      return "unresolved";
+  }
+  throw std::runtime_error("unknown ISMCTS root proof");
+}
+
+std::string_view IsmctsProfileName(IsmctsProfile profile) {
+  switch (profile) {
+    case IsmctsProfile::kL0:
+      return "L0";
+    case IsmctsProfile::kL1:
+      return "L1";
+    case IsmctsProfile::kL2:
+      return "L2";
+    case IsmctsProfile::kL3:
+      return "L3";
+  }
+  throw std::invalid_argument("unknown ISMCTS profile");
+}
+
+std::pair<Action, std::string> DecideIsmcts(
+    const DuelState& state, IsmctsProfile profile) {
+  const Player player = state.CurrentPlayer();
+  const IsmctsConfig& config = GetIsmctsConfig(profile);
+  const std::vector<Action> legal = SortedLegalActions(state);
+  if (legal.empty()) {
+    throw std::runtime_error("IsmctsBot has no legal action");
+  }
+  std::vector<WeightedWorld> worlds = ValidatedBelief(state, player);
+  const std::uint64_t knowledge_hash = KnowledgeHash(state, player);
+  const std::uint64_t belief_hash = BeliefHash(worlds);
+  std::vector<RootActionSearch> root;
+  root.reserve(legal.size());
+  for (Action action : legal) {
+    root.push_back(ProveRootAction(player, action, worlds, config));
+  }
+
+  const bool has_win = std::any_of(
+      root.begin(), root.end(), [](const RootActionSearch& action) {
+        return action.proof == RootTacticalProof::kProvenImmediateWin;
+      });
+  const bool has_unresolved = std::any_of(
+      root.begin(), root.end(), [](const RootActionSearch& action) {
+        return action.proof != RootTacticalProof::kProvenImmediateLoss;
+      });
+  std::vector<Action> retained;
+  for (const RootActionSearch& action : root) {
+    if ((has_win &&
+         action.proof == RootTacticalProof::kProvenImmediateWin) ||
+        (!has_win &&
+         (!has_unresolved ||
+          action.proof != RootTacticalProof::kProvenImmediateLoss))) {
+      retained.push_back(action.action);
+    }
+  }
+  if (retained.empty()) {
+    throw std::runtime_error("ISMCTS proof gate removed every action");
+  }
+
+  SearchTree tree;
+  SearchMetrics metrics;
+  const SearchNodeKey root_key{
+      player, state.InformationStateString(player)};
+  std::uint64_t simulations = 0;
+  if (retained.size() > 1) {
+    simulations = config.simulations;
+    for (std::uint64_t simulation = 0; simulation < simulations;
+         ++simulation) {
+      RunIsmctsSimulation(
+          worlds, root_key, retained, profile, knowledge_hash,
+          simulation, tree, metrics);
+    }
+    const auto root_node = tree.find(root_key);
+    if (root_node == tree.end() ||
+        root_node->second.visits != simulations) {
+      throw std::runtime_error("ISMCTS root visit count is invalid");
+    }
+    for (const SearchActionStats& stats : root_node->second.actions) {
+      const auto action = std::find_if(
+          root.begin(), root.end(), [&](const RootActionSearch& candidate) {
+            return candidate.action == stats.action;
+          });
+      if (action == root.end()) {
+        throw std::runtime_error("ISMCTS root statistics are invalid");
+      }
+      action->visits = stats.visits;
+      action->value_sum = stats.value_sum;
+    }
+  }
+
+  const auto mean_value = [](const RootActionSearch& action) {
+    return action.visits == 0
+               ? 0.0
+               : action.value_sum / static_cast<double>(action.visits);
+  };
+  RootActionSearch* selected = nullptr;
+  for (RootActionSearch& action : root) {
+    if (!std::binary_search(retained.begin(), retained.end(),
+                            action.action)) {
+      continue;
+    }
+    const double candidate_mean = mean_value(action);
+    if (!std::isfinite(candidate_mean)) {
+      throw std::runtime_error("ISMCTS root mean is non-finite");
+    }
+    if (!selected || action.visits > selected->visits ||
+        (action.visits == selected->visits &&
+         (candidate_mean > mean_value(*selected) ||
+          (candidate_mean == mean_value(*selected) &&
+           action.action < selected->action)))) {
+      selected = &action;
+    }
+  }
+  if (!selected) {
+    throw std::runtime_error("ISMCTS did not select an action");
+  }
+
+  Json root_actions = Json::array();
+  for (const RootActionSearch& action : root) {
+    root_actions.push_back({
+        {"action", action.action},
+        {"mean_value", mean_value(action)},
+        {"proof", RootTacticalProofName(action.proof)},
+        {"proof_work", action.proof_work},
+        {"visits", action.visits},
+    });
+  }
+  const Json detail{
+      {"action", selected->action},
+      {"belief_hash", belief_hash},
+      {"chance_samples", metrics.chance_samples},
+      {"distinct_chance_outcomes", metrics.chance_outcomes.size()},
+      {"expanded_nodes", metrics.expanded_nodes},
+      {"knowledge_hash", knowledge_hash},
+      {"maximum_chance_ordinal", metrics.maximum_chance_ordinal},
+      {"maximum_choice_depth", metrics.maximum_choice_depth},
+      {"maximum_transition_count", metrics.maximum_transition_count},
+      {"policy_contract_sha256",
+       IsmctsPolicyContractSha256(profile)},
+      {"policy_id", IsmctsPolicyId(profile)},
+      {"profile", IsmctsProfileName(profile)},
+      {"proof_work", selected->proof_work},
+      {"root_actions", std::move(root_actions)},
+      {"root_expansion_order", metrics.root_expansion_order},
+      {"root_tactical_proof",
+       RootTacticalProofName(selected->proof)},
+      {"simulations", simulations},
+  };
+  return {selected->action, detail.dump()};
+}
+
+}
+
+#ifdef DUEL_ISMCTS_TESTING
+namespace testing {
+
+std::pair<std::string, std::uint64_t> ProveIsmctsFrontierForTesting(
+    const std::vector<const DuelState*>& states, Player root_player,
+    bool prove_win, std::uint64_t transition_limit) {
+  std::vector<ProofWorld> worlds;
+  worlds.reserve(states.size());
+  for (const DuelState* state : states) {
+    if (!state) {
+      throw std::invalid_argument("ISMCTS proof test state is null");
+    }
+    worlds.push_back({CloneDuelState(*state), false});
+  }
+  ProofContext context{root_player, transition_limit};
+  const ProofResult result =
+      ProveFrontier(std::move(worlds), prove_win, context);
+  switch (result) {
+    case ProofResult::kProven:
+      return {"proven", context.transitions};
+    case ProofResult::kDisproven:
+      return {"disproven", context.transitions};
+    case ProofResult::kUnresolved:
+      return {"unresolved", context.transitions};
+  }
+  throw std::logic_error("unknown ISMCTS proof result");
+}
+
+std::array<std::uint64_t, 6> IsmctsCompositeCountersForTesting(
+    const DuelState& input) {
+  std::unique_ptr<DuelState> state = CloneDuelState(input);
+  std::uint64_t choice_depth = 0;
+  std::uint64_t chance_ordinal = 0;
+  std::uint64_t transition_count = 0;
+  SearchMetrics metrics;
+  for (int choice = 0; choice < 2; ++choice) {
+    if (state->IsTerminal() || state->IsChanceNode()) {
+      throw std::runtime_error("ISMCTS composite fixture lost a choice");
+    }
+    const std::vector<Action> legal = SortedLegalActions(*state);
+    if (legal.size() < 2) {
+      throw std::runtime_error("ISMCTS composite fixture is not branching");
+    }
+    ApplySimulationAction(*state, legal.front(), transition_count);
+    ++choice_depth;
+    AdvanceToChoiceBoundary(
+        *state, IsmctsPolicyId(IsmctsProfile::kL0), 0, 0,
+        chance_ordinal, transition_count, metrics);
+    metrics.maximum_choice_depth =
+        std::max(metrics.maximum_choice_depth, choice_depth);
+    metrics.maximum_transition_count =
+        std::max(metrics.maximum_transition_count, transition_count);
+  }
+  if (state->IsTerminal() || state->IsChanceNode() ||
+      SortedLegalActions(*state).size() < 2) {
+    throw std::runtime_error(
+        "ISMCTS composite fixture did not reach a choice boundary");
+  }
+  return {choice_depth, chance_ordinal, transition_count,
+          metrics.maximum_choice_depth,
+          metrics.maximum_transition_count, metrics.chance_samples};
+}
+
+void RejectIsmctsNonFiniteLeafForTesting() {
+  static_cast<void>(LeafValueFromTotals(std::nan(""), 0));
+}
+
+void RejectIsmctsLegalMismatchForTesting() {
+  SearchTree tree;
+  SearchMetrics metrics;
+  const SearchNodeKey key{0, "ismcts-test-information"};
+  static_cast<void>(
+      FindOrCreateSearchNode(tree, key, 0, {1, 2}, metrics));
+  static_cast<void>(
+      FindOrCreateSearchNode(tree, key, 0, {1, 3}, metrics));
+}
+
+void ExhaustIsmctsTransitionGuardForTesting(const DuelState& input) {
+  std::unique_ptr<DuelState> state = CloneDuelState(input);
+  const std::vector<Action> legal = SortedLegalActions(*state);
+  if (legal.empty()) {
+    throw std::invalid_argument("ISMCTS guard test state has no action");
+  }
+  std::uint64_t transition_count = kMaxGameLength;
+  ApplySimulationAction(*state, legal.front(), transition_count);
+}
+
+}
+#endif
 
 const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
   return kIsmctsConfigs[IsmctsProfileIndex(profile)];
@@ -1031,6 +1892,24 @@ std::uint64_t IsmctsPolicyId(IsmctsProfile profile) {
     throw std::logic_error("invalid ISMCTS policy hash");
   }
   return id;
+}
+
+IsmctsBot::IsmctsBot(IsmctsProfile profile) : profile_(profile) {
+  static_cast<void>(GetIsmctsConfig(profile));
+}
+
+Action IsmctsBot::Step(const State& state) {
+  return StepVerbose(state).first;
+}
+
+std::pair<Action, std::string> IsmctsBot::StepVerbose(
+    const State& state) {
+  const auto* duel_state = dynamic_cast<const DuelState*>(&state);
+  if (!duel_state || state.IsTerminal() || state.IsChanceNode()) {
+    throw std::invalid_argument(
+        "IsmctsBot requires a duel player decision node");
+  }
+  return DecideIsmcts(*duel_state, profile_);
 }
 
 std::uint64_t GreedyPolicyId() {

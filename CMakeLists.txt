@@ -117,6 +117,7 @@ target_sources(
     cpp/testing/duel_subgame.cc
     cpp/testing/duel_subgame_fixtures.cc
 )
+target_compile_definitions(duel_bot_test PRIVATE DUEL_ISMCTS_TESTING=1)
 add_duel_test(duel_trajectory_test cpp/tests/duel_trajectory_test.cc)
 target_sources(duel_trajectory_test PRIVATE $<TARGET_OBJECTS:tests>)
 add_duel_test(duel_payment_test cpp/tests/duel_payment_test.cc)

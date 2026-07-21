@@ -34,6 +34,21 @@ namespace duel = open_spiel::seven_wonders_duel;
 namespace generated = open_spiel::seven_wonders_duel::generated;
 namespace testing = open_spiel::seven_wonders_duel::testing;
 
+#ifdef DUEL_ISMCTS_TESTING
+namespace open_spiel::seven_wonders_duel::testing {
+
+std::pair<std::string, std::uint64_t> ProveIsmctsFrontierForTesting(
+    const std::vector<const DuelState*>& states, Player root_player,
+    bool prove_win, std::uint64_t transition_limit);
+std::array<std::uint64_t, 6> IsmctsCompositeCountersForTesting(
+    const DuelState& state);
+void RejectIsmctsNonFiniteLeafForTesting();
+void RejectIsmctsLegalMismatchForTesting();
+void ExhaustIsmctsTransitionGuardForTesting(const DuelState& state);
+
+}
+#endif
+
 namespace {
 
 void Check(
@@ -1198,6 +1213,463 @@ AuditObservationCorpus(const std::shared_ptr<const open_spiel::Game> &game,
   return summary;
 }
 
+nlohmann::json RootActionDetail(const nlohmann::json &detail,
+                                open_spiel::Action action) {
+  for (const nlohmann::json &candidate : detail.at("root_actions")) {
+    if (candidate.at("action") == action) return candidate;
+  }
+  Check(false);
+  return {};
+}
+
+void CheckIsmctsDeterminism(
+    const std::shared_ptr<const open_spiel::Game> &game) {
+  const std::unique_ptr<duel::DuelState> state =
+      ReplayDecision(*game, {100000, 79});
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+  const auto first = bot.StepVerbose(*state);
+  const auto second = bot.StepVerbose(*state);
+  Check(first == second);
+  Check(bot.Step(*state) == first.first);
+  const std::vector<open_spiel::Action> legal = state->LegalActions();
+  Check(std::binary_search(legal.begin(), legal.end(), first.first));
+  const nlohmann::json detail = nlohmann::json::parse(first.second);
+  Check(detail.at("action") == first.first);
+  Check(detail.at("profile") == "L0");
+  Check(detail.at("policy_contract_sha256") ==
+        duel::IsmctsPolicyContractSha256(duel::IsmctsProfile::kL0));
+  Check(detail.at("policy_id") ==
+        duel::IsmctsPolicyId(duel::IsmctsProfile::kL0));
+}
+
+void CheckIsmctsChoiceDepth(
+    const std::shared_ptr<const open_spiel::Game> &game) {
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+  const std::unique_ptr<duel::DuelState> small =
+      ReplayDecision(*game, {100000, 0});
+  const auto result = bot.StepVerbose(*small);
+  const nlohmann::json detail = nlohmann::json::parse(result.second);
+  Check(detail.at("simulations") == 64);
+  Check(detail.at("maximum_choice_depth") == 4);
+  Check(detail.at("maximum_transition_count") == 4);
+  Check(detail.at("maximum_chance_ordinal") == 0);
+  std::uint64_t visits = 0;
+  std::vector<open_spiel::Action> expansion_order;
+  for (const nlohmann::json &action : detail.at("root_actions")) {
+    visits += action.at("visits").get<std::uint64_t>();
+  }
+  for (const nlohmann::json &action : detail.at("root_expansion_order")) {
+    expansion_order.push_back(action.get<open_spiel::Action>());
+  }
+  Check(visits == 64);
+  Check(expansion_order ==
+        std::vector<open_spiel::Action>({0, 4, 9, 13}));
+
+  const std::unique_ptr<duel::DuelState> single =
+      ReplayDecision(*game, {100000, 70});
+  const std::vector<open_spiel::Action> single_legal =
+      single->LegalActions();
+  Check(single_legal.size() == 1);
+  const auto single_result = bot.StepVerbose(*single);
+  const nlohmann::json single_detail =
+      nlohmann::json::parse(single_result.second);
+  Check(single_result.first == single_legal.front());
+  Check(single_detail.at("simulations") == 0);
+  Check(single_detail.at("expanded_nodes") == 0);
+  Check(single_detail.at("maximum_choice_depth") == 0);
+  Check(single_detail.at("maximum_transition_count") == 0);
+  Check(single_detail.at("root_expansion_order").empty());
+
+  duel::GlobalTracks tracks;
+  tracks.age = 2;
+  tracks.game_start_player = 0;
+  tracks.age_start_player = 0;
+  testing::DuelFixtureBuilder composite_builder(game);
+  composite_builder
+      .SetCurrent(
+          {duel::NodeKind::kChooseDivinityDeck, 0,
+           duel::MaterialNodeSource(*duel::ToMaterialIndex(
+               {duel::MaterialKind::kWonder, 16}))})
+      .SetPendingTurn({0, false})
+      .SetTracks(tracks)
+      .SetTerminal(
+          {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
+      .SetCoins(0, 100)
+      .SetCoins(1, 100)
+      .SetPlacement({duel::MaterialKind::kWonder, 16},
+                    Owned(1, 0, true))
+      .SetPlacement(
+          {duel::MaterialKind::kDivinity, 1},
+          {duel::Zone::kDeck, 11, -1, duel::kKnownToNone, 0})
+      .SetPlacement(
+          {duel::MaterialKind::kDivinity, 4},
+          {duel::Zone::kDeck, 21, -1, duel::kKnownToNone, 0})
+      .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5))
+      .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(2, 5, 7));
+  for (std::int16_t id = 1; id <= 15; ++id) {
+    composite_builder.SetPlacement(
+        {duel::MaterialKind::kProgress, id},
+        {duel::Zone::kDeck, 0, -1, duel::kKnownToNone, 0});
+  }
+  for (std::int16_t id : {1, 2}) {
+    composite_builder.SetPlacement(
+        {duel::MaterialKind::kProgress, id},
+        {duel::Zone::kBox, 0, -1, duel::kKnownToNone, 0});
+  }
+  const std::unique_ptr<duel::DuelState> composite =
+      composite_builder.Build();
+  Check(composite->LegalActions().size() == 2);
+  Check(testing::IsmctsCompositeCountersForTesting(*composite) ==
+        std::array<std::uint64_t, 6>{2, 1, 4, 2, 4, 1});
+}
+
+void CheckIsmctsChanceCoverage(
+    const std::shared_ptr<const open_spiel::Game> &game) {
+  const std::unique_ptr<duel::DuelState> state =
+      ReplayDecision(*game, {100000, 21});
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+  const nlohmann::json detail =
+      nlohmann::json::parse(bot.StepVerbose(*state).second);
+  Check(detail.at("chance_samples") == 220);
+  Check(detail.at("distinct_chance_outcomes") == 13);
+  Check(detail.at("maximum_chance_ordinal") == 11);
+  Check(detail.at("maximum_choice_depth") == 3);
+  Check(detail.at("maximum_transition_count") == 13);
+  std::size_t exhausted_proofs = 0;
+  bool saw_great_library = false;
+  for (const nlohmann::json &action : detail.at("root_actions")) {
+    Check(action.at("proof") == "unresolved");
+    exhausted_proofs += action.at("proof_work") == 256;
+    const generated::CanonicalAction *canonical =
+        generated::DecodeAction(action.at("action"));
+    Check(canonical != nullptr);
+    if (canonical->kind == generated::ActionKind::kConstructWonder &&
+        canonical->arguments[1] == 6) {
+      saw_great_library = true;
+    }
+  }
+  Check(exhausted_proofs >= 2);
+  Check(saw_great_library);
+}
+
+void CheckImmediateWin(duel::DuelState &state,
+                       duel::TerminalReason reason) {
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+  const auto result = bot.StepVerbose(state);
+  const nlohmann::json detail = nlohmann::json::parse(result.second);
+  Check(RootActionDetail(detail, result.first).at("proof") ==
+        "proven_immediate_win");
+  const std::unique_ptr<open_spiel::State> child = state.Child(result.first);
+  const auto *duel_child = dynamic_cast<const duel::DuelState *>(child.get());
+  Check(duel_child != nullptr);
+  Check(duel_child->Terminal() ==
+        duel::TerminalResult{reason, state.CurrentPlayer()});
+}
+
+void CheckBlockingAction(duel::DuelState &state,
+                         std::int16_t material_id) {
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+  const auto result = bot.StepVerbose(state);
+  const nlohmann::json detail = nlohmann::json::parse(result.second);
+  const generated::CanonicalAction *selected =
+      generated::DecodeAction(result.first);
+  Check(selected != nullptr);
+  Check(selected->arguments[0] == material_id);
+  Check(RootActionDetail(detail, result.first).at("proof") !=
+        "proven_immediate_loss");
+  Check(std::any_of(
+      detail.at("root_actions").begin(), detail.at("root_actions").end(),
+      [](const nlohmann::json &candidate) {
+        return candidate.at("proof") == "proven_immediate_loss";
+      }));
+}
+
+void CheckIsmctsTacticalProofs(
+    const std::shared_ptr<const open_spiel::Game> &game) {
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+  for (open_spiel::Player actor = 0; actor < 2; ++actor) {
+    const open_spiel::Player opponent = 1 - actor;
+    auto military_builder =
+        TurnBuilder(game, actor, 1, actor == 0 ? 8 : -8);
+    military_builder
+        .SetPlacement({duel::MaterialKind::kBuilding, 12}, Draft(1, 5, 1))
+        .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(1, 5, 3))
+        .SetPlacement({duel::MaterialKind::kBuilding, 24}, Draft(2, 5, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 25}, Draft(2, 5, 7));
+    std::unique_ptr<duel::DuelState> military = military_builder.Build();
+    CheckImmediateWin(*military, duel::TerminalReason::kMilitary);
+
+    auto science_builder = TurnBuilder(game, actor, 3);
+    int position = 1;
+    for (int id : {13, 14, 15, 16, 52}) {
+      science_builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(id)},
+          Owned(position++, actor, true));
+    }
+    science_builder.SetPlacement({duel::MaterialKind::kBuilding, 53},
+                                 Draft(3, 7, 6));
+    std::unique_ptr<duel::DuelState> science = science_builder.Build();
+    CheckImmediateWin(*science, duel::TerminalReason::kScientific);
+
+    auto political_builder = TurnBuilder(game, actor, 1);
+    political_builder
+        .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(1, 5, 1))
+        .SetSenate(actor, {1, 1, 1, 1, 1, 1}, 6)
+        .SetSenate(opponent, {0, 0, 0, 0, 0, 0}, 12);
+    std::unique_ptr<duel::DuelState> political = political_builder.Build();
+    CheckImmediateWin(*political, duel::TerminalReason::kPolitical);
+
+    auto civilian_builder = TurnBuilder(game, actor, 3);
+    civilian_builder
+        .SetCoins(0, 0)
+        .SetCoins(1, 0)
+        .SetPlacement({duel::MaterialKind::kBuilding, 47}, Draft(3, 7, 6))
+        .SetPlacement({duel::MaterialKind::kWonder, 2},
+                      Owned(1, actor, true));
+    std::unique_ptr<duel::DuelState> civilian = civilian_builder.Build();
+    CheckImmediateWin(*civilian, duel::TerminalReason::kCivilian);
+
+    auto military_block_builder =
+        TurnBuilder(game, actor, 1, actor == 0 ? -8 : 8);
+    military_block_builder
+        .SetPlacement({duel::MaterialKind::kBuilding, 12}, Draft(1, 5, 1))
+        .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(1, 5, 3))
+        .SetPlacement({duel::MaterialKind::kBuilding, 24}, Draft(2, 5, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 25}, Draft(2, 5, 7));
+    std::unique_ptr<duel::DuelState> military_block =
+        military_block_builder.Build();
+    CheckBlockingAction(*military_block, 12);
+
+    auto science_block_builder = TurnBuilder(game, actor, 3);
+    position = 1;
+    for (int id : {13, 14, 15, 16, 52}) {
+      science_block_builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(id)},
+          Owned(position++, opponent, true));
+    }
+    science_block_builder
+        .SetPlacement({duel::MaterialKind::kBuilding, 53}, Draft(3, 7, 6))
+        .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(3, 7, 8))
+        .SetPlacement({duel::MaterialKind::kWonder, 1},
+                      Owned(1, actor, true));
+    std::unique_ptr<duel::DuelState> science_block =
+        science_block_builder.Build();
+    CheckBlockingAction(*science_block, 53);
+
+    auto political_block_builder = TurnBuilder(game, actor, 2);
+    political_block_builder
+        .SetPlacement({duel::MaterialKind::kBuilding, 79}, Draft(2, 5, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 7))
+        .SetPlacement({duel::MaterialKind::kBuilding, 47}, Draft(3, 7, 6))
+        .SetPlacement({duel::MaterialKind::kBuilding, 48}, Draft(3, 7, 8))
+        .SetSenate(actor, {0, 0, 0, 0, 0, 0}, 12)
+        .SetSenate(opponent, {1, 1, 1, 1, 1, 0}, 7);
+    std::unique_ptr<duel::DuelState> political_block =
+        political_block_builder.Build();
+    CheckBlockingAction(*political_block, 79);
+
+    auto nested_science_builder = TurnBuilder(game, actor, 2);
+    position = 1;
+    for (int id : {13, 14, 15, 16, 52}) {
+      nested_science_builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(id)},
+          Owned(position++, actor, true));
+    }
+    nested_science_builder
+        .SetPlacement({duel::MaterialKind::kBuilding, 37}, Draft(2, 5, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 24}, Draft(2, 5, 7))
+        .SetPlacement({duel::MaterialKind::kBuilding, 26}, Draft(2, 4, 6))
+        .SetPlacement(
+            {duel::MaterialKind::kProgress, 1},
+            {duel::Zone::kBoard, 1, -1, duel::kKnownToBoth,
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)})
+        .SetPlacement(
+            {duel::MaterialKind::kProgress, 4},
+            {duel::Zone::kBoard, 2, -1, duel::kKnownToBoth,
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    std::unique_ptr<duel::DuelState> nested_science =
+        nested_science_builder.Build();
+    const auto nested_result = bot.StepVerbose(*nested_science);
+    Check(nested_result.first ==
+          Action(generated::ActionKind::kConstructBuilding, {37}));
+    const nlohmann::json nested_detail =
+        nlohmann::json::parse(nested_result.second);
+    Check(RootActionDetail(nested_detail, nested_result.first).at("proof") ==
+          "proven_immediate_win");
+    std::unique_ptr<duel::DuelState> nested_child =
+        TakeDuel(nested_science->Child(nested_result.first));
+    const open_spiel::Action law =
+        Action(generated::ActionKind::kChooseProgressToken, {4});
+    const std::vector<open_spiel::Action> nested_legal =
+        nested_child->LegalActions();
+    Check(std::binary_search(nested_legal.begin(), nested_legal.end(), law));
+    nested_child->ApplyAction(law);
+    Check(nested_child->Terminal() ==
+          duel::TerminalResult{duel::TerminalReason::kScientific, actor});
+  }
+  const std::unique_ptr<duel::DuelState> guaranteed =
+      HiddenExtraTurnScienceThreat(game, false);
+  const duel::DuelBeliefSampler sampler;
+  Check(sampler.Sample(*guaranteed, 0).size() == 1);
+  const nlohmann::json guaranteed_detail =
+      nlohmann::json::parse(bot.StepVerbose(*guaranteed).second);
+  for (const nlohmann::json &action : guaranteed_detail.at("root_actions")) {
+    Check(action.at("proof") == "proven_immediate_loss");
+  }
+  const std::unique_ptr<duel::DuelState> partial =
+      HiddenExtraTurnScienceThreat(game, true);
+  Check(sampler.Sample(*partial, 0).size() == 2);
+  const nlohmann::json partial_detail =
+      nlohmann::json::parse(bot.StepVerbose(*partial).second);
+  for (const nlohmann::json &action : partial_detail.at("root_actions")) {
+    Check(action.at("proof") == "unresolved");
+  }
+}
+
+std::unique_ptr<duel::DuelState> PrivateDivinityHandoffWorld(
+    const std::shared_ptr<const open_spiel::Game> &game,
+    std::int16_t divinity_id, bool threat_on_left) {
+  duel::GlobalTracks tracks;
+  tracks.age = 2;
+  tracks.game_start_player = 0;
+  tracks.age_start_player = 0;
+  tracks.conflict_position = -8;
+  testing::DuelFixtureBuilder builder(game);
+  builder
+      .SetCurrent(
+          {duel::NodeKind::kChooseAndPlaceDivinity, 0,
+           duel::MaterialNodeSource(*duel::ToMaterialIndex(
+               {duel::MaterialKind::kMythology, 1}))})
+      .SetPendingTurn({0, false})
+      .SetTracks(tracks)
+      .SetTerminal(
+          {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
+      .SetCoins(0, 100)
+      .SetCoins(1, 100)
+      .SetPlacement(
+          {duel::MaterialKind::kDivinity, divinity_id},
+          {duel::Zone::kSelection, 1701, -1, duel::KnownToPlayer(0), 0})
+      .SetPlacement(
+          {duel::MaterialKind::kMythology, 1}, Owned(1, 0, false))
+      .SetPlacement({duel::MaterialKind::kWonder, 10},
+                    Owned(1, 1, false))
+      .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5))
+      .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(2, 5, 7))
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 12},
+          {duel::Zone::kDraftPool,
+           static_cast<std::int16_t>(threat_on_left ? 2404 : 2408), -1,
+           duel::kKnownToNone, 0})
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 24},
+          {duel::Zone::kDraftPool,
+           static_cast<std::int16_t>(threat_on_left ? 2408 : 2404), -1,
+           duel::kKnownToNone, 0});
+  return builder.Build();
+}
+
+void CheckIsmctsProofInformationSetConvergence(
+    const std::shared_ptr<const open_spiel::Game> &game) {
+  const std::unique_ptr<duel::DuelState> left =
+      PrivateDivinityHandoffWorld(game, 1, true);
+  const std::unique_ptr<duel::DuelState> right =
+      PrivateDivinityHandoffWorld(game, 2, false);
+  Check(left->InformationStateString(0) !=
+        right->InformationStateString(0));
+  std::unique_ptr<duel::DuelState> left_child = TakeDuel(left->Child(
+      Action(generated::ActionKind::kChooseAndPlaceDivinity, {1, 3})));
+  std::unique_ptr<duel::DuelState> right_child = TakeDuel(right->Child(
+      Action(generated::ActionKind::kChooseAndPlaceDivinity, {2, 3})));
+  Check(left_child->CurrentPlayer() == 1);
+  Check(right_child->CurrentPlayer() == 1);
+  Check(left_child->InformationStateString(1) ==
+        right_child->InformationStateString(1));
+  Check(left_child->LegalActions() == right_child->LegalActions());
+  const auto proof = testing::ProveIsmctsFrontierForTesting(
+      {left.get(), right.get()}, 0, false, 4096);
+  Check(proof.first != "proven");
+  const auto mixed_proof = testing::ProveIsmctsFrontierForTesting(
+      {left.get(), right_child.get()}, 0, false, 4096);
+  Check(mixed_proof.first != "proven");
+}
+
+double FixedGreedyReturn(const duel::DuelState &state,
+                         open_spiel::Action root_action) {
+  const open_spiel::Player player = state.CurrentPlayer();
+  std::unique_ptr<open_spiel::State> child = state.Child(root_action);
+  duel::GreedyBot greedy;
+  for (int transition = 0; transition < duel::kMaxGameLength;
+       ++transition) {
+    if (child->IsTerminal()) return child->Returns()[player];
+    open_spiel::Action action;
+    if (child->IsChanceNode()) {
+      open_spiel::ActionsAndProbs outcomes = child->ChanceOutcomes();
+      std::sort(outcomes.begin(), outcomes.end());
+      action = outcomes.front().first;
+    } else {
+      action = greedy.Step(*child);
+    }
+    child->ApplyAction(action);
+  }
+  throw std::runtime_error("fixed Greedy continuation exceeded game limit");
+}
+
+void CheckIsmctsTrap(
+    const std::shared_ptr<const open_spiel::Game> &game) {
+  const std::unique_ptr<duel::DuelState> state =
+      ReplayDecision(*game, {100000, 9});
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+  duel::OneStepBot one_step;
+  const open_spiel::Action ismcts_action = bot.Step(*state);
+  const open_spiel::Action one_step_action = one_step.Step(*state);
+  Check(ismcts_action ==
+        Action(generated::ActionKind::kConstructBuilding, {13}));
+  Check(one_step_action ==
+        Action(generated::ActionKind::kConstructBuilding, {16}));
+  Check(FixedGreedyReturn(*state, ismcts_action) == 1);
+  Check(FixedGreedyReturn(*state, one_step_action) == -1);
+}
+
+void CheckIsmctsFailures(
+    const std::shared_ptr<const open_spiel::Game> &game) {
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+  CheckThrows([&] {
+    duel::IsmctsBot invalid(static_cast<duel::IsmctsProfile>(4));
+  });
+  const std::unique_ptr<duel::DuelState> terminal =
+      testing::DuelFixtureBuilder(game)
+          .SetTerminal({duel::TerminalReason::kCivilian, 0})
+          .Build();
+  CheckThrows([&] { bot.Step(*terminal); });
+  const duel::MaterialIndex progress_one =
+      *duel::ToMaterialIndex({duel::MaterialKind::kProgress, 1});
+  const duel::MaterialIndex progress_two =
+      *duel::ToMaterialIndex({duel::MaterialKind::kProgress, 2});
+  const std::unique_ptr<duel::DuelState> chance =
+      testing::DuelFixtureBuilder::NewIsolatedShuffle(
+          game, duel::ChanceScope::kGreatLibraryBox,
+          {progress_one, progress_two});
+  CheckThrows([&] { bot.Step(*chance); });
+  std::unique_ptr<duel::DuelState> empty =
+      TurnBuilder(game, 0, 1)
+          .SetPlacement({duel::MaterialKind::kBuilding, 1},
+                        Draft(1, 5, 1))
+          .Build();
+  duel::DuelStateData &empty_data =
+      const_cast<duel::DuelStateData &>(
+          testing::DuelFixtureBuilder::Data(*empty));
+  empty_data.current = {duel::NodeKind::kChooseProgressToken, 0};
+  Check(empty->LegalActions().empty());
+  CheckThrows([&] { bot.Step(*empty); });
+  CheckThrows(testing::RejectIsmctsNonFiniteLeafForTesting);
+  CheckThrows(testing::RejectIsmctsLegalMismatchForTesting);
+  const std::unique_ptr<duel::DuelState> branching =
+      ReplayDecision(*game, {100000, 0});
+  CheckThrows([&] {
+    testing::ExhaustIsmctsTransitionGuardForTesting(*branching);
+  });
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1242,6 +1714,13 @@ int main(int argc, char **argv) {
     }
   }
   Check(argc == 1);
+  CheckIsmctsDeterminism(game);
+  CheckIsmctsChoiceDepth(game);
+  CheckIsmctsChanceCoverage(game);
+  CheckIsmctsTacticalProofs(game);
+  CheckIsmctsProofInformationSetConvergence(game);
+  CheckIsmctsTrap(game);
+  CheckIsmctsFailures(game);
   const duel::DuelHeuristic heuristic;
 
   const std::unique_ptr<duel::DuelState> win =

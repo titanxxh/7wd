@@ -37,6 +37,18 @@ std::string_view GreedyPolicyHash();
 std::uint64_t OneStepPolicyId();
 std::string_view OneStepPolicyHash();
 
+class IsmctsBot final : public open_spiel::Bot {
+ public:
+  explicit IsmctsBot(IsmctsProfile profile);
+
+  Action Step(const State& state) override;
+  std::pair<Action, std::string> StepVerbose(
+      const State& state) override;
+
+ private:
+  IsmctsProfile profile_;
+};
+
 class GreedyBot final : public open_spiel::Bot {
  public:
   Action Step(const State& state) override;
