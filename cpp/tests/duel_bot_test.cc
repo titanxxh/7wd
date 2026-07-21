@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -18,6 +19,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -42,6 +45,7 @@ std::pair<std::string, std::uint64_t> ProveIsmctsFrontierForTesting(
     bool prove_win, std::uint64_t transition_limit);
 std::array<std::uint64_t, 6> IsmctsCompositeCountersForTesting(
     const DuelState& state);
+std::string IsmctsPreparedRootSignatureForTesting(const DuelState &state);
 void RejectIsmctsNonFiniteLeafForTesting();
 void RejectIsmctsLegalMismatchForTesting();
 void ExhaustIsmctsTransitionGuardForTesting(const DuelState& state);
@@ -66,6 +70,17 @@ void CheckThrows(Function function) {
   try {
     function();
   } catch (const std::exception&) {
+    return;
+  }
+  Check(false);
+}
+
+template <typename Function>
+void CheckThrowsMessage(Function function, std::string_view expected) {
+  try {
+    function();
+  } catch (const std::exception &error) {
+    Check(error.what() == expected);
     return;
   }
   Check(false);
@@ -354,10 +369,31 @@ double ValueAfterOpponentGreedyResponse(
 
 using BeliefSignature = std::vector<std::pair<std::string, std::uint64_t>>;
 
-BeliefSignature CanonicalBeliefSignature(const duel::DuelState &state,
-                                         open_spiel::Player viewer) {
+struct PreparedRootSignature {
+  open_spiel::Player player;
+  std::string information_state;
+  std::vector<open_spiel::Action> legal_actions;
+  BeliefSignature belief;
+  std::uint64_t knowledge_hash;
+  std::uint64_t belief_hash;
+
+  friend bool operator==(const PreparedRootSignature &,
+                         const PreparedRootSignature &) = default;
+};
+
+struct PreparedRootEvidence {
+  PreparedRootSignature signature;
+  std::vector<duel::WeightedWorld> worlds;
+};
+
+PreparedRootEvidence CanonicalPreparedRootEvidence(const duel::DuelState &state,
+                                                   open_spiel::Player viewer) {
+  Check(state.CurrentPlayer() == viewer);
   const duel::DuelBeliefSampler sampler;
-  const std::vector<duel::WeightedWorld> worlds = sampler.Sample(state, viewer);
+  std::vector<duel::WeightedWorld> worlds = sampler.Sample(state, viewer);
+  std::vector<open_spiel::Action> legal = state.LegalActions();
+  std::sort(legal.begin(), legal.end());
+  std::string information = state.InformationStateString(viewer);
   BeliefSignature signature;
   signature.reserve(worlds.size());
   long double total_weight = 0;
@@ -365,18 +401,46 @@ BeliefSignature CanonicalBeliefSignature(const duel::DuelState &state,
     Check(world.state != nullptr);
     Check(std::isfinite(world.weight));
     Check(world.weight > 0);
+    Check(world.state->CurrentPlayer() == viewer);
+    Check(world.state->InformationStateString(viewer) == information);
+    std::vector<open_spiel::Action> world_legal = world.state->LegalActions();
+    std::sort(world_legal.begin(), world_legal.end());
+    Check(world_legal == legal);
     total_weight += world.weight;
     signature.emplace_back(world.state->Serialize(),
                            std::bit_cast<std::uint64_t>(world.weight));
-
-}
+  }
   Check(std::abs(total_weight - 1.0L) <= 1e-12L);
   std::sort(signature.begin(), signature.end());
   Check(std::adjacent_find(signature.begin(), signature.end(),
                            [](const auto &left, const auto &right) {
                              return left.first == right.first;
                            }) == signature.end());
-  return signature;
+  return {
+      {
+          viewer,
+          std::move(information),
+          std::move(legal),
+          std::move(signature),
+          duel::KnowledgeHash(state, viewer),
+          duel::BeliefHash(worlds),
+      },
+      std::move(worlds),
+  };
+}
+
+PreparedRootSignature
+CanonicalPreparedRootSignature(const duel::DuelState &state,
+                               open_spiel::Player viewer) {
+  PreparedRootEvidence evidence = CanonicalPreparedRootEvidence(state, viewer);
+  return std::move(evidence.signature);
+}
+
+BeliefSignature CanonicalBeliefSignature(const duel::DuelState &state,
+                                         open_spiel::Player viewer) {
+  PreparedRootSignature signature =
+      CanonicalPreparedRootSignature(state, viewer);
+  return std::move(signature.belief);
 }
 
 std::vector<std::filesystem::path>
@@ -843,6 +907,8 @@ void CheckPositiveCounts(const nlohmann::json &counts) {
 }
 
 void CheckObservationCoverage(const nlohmann::json &summary) {
+  Check(summary.at("_prepared_root_pairs") ==
+        summary.at("counterfactual_pairs"));
   CheckPositiveCounts(summary.at("viewers"));
   CheckPositiveCounts(summary.at("seats"));
   CheckPositiveCounts(summary.at("node_kinds"));
@@ -884,12 +950,12 @@ void AuditBeliefRoot(const duel::DuelState &state, nlohmann::json &summary) {
   const std::string information = state.InformationStateString(viewer);
   const std::vector<float> information_tensor =
       state.InformationStateTensor(viewer);
-  const BeliefSignature baseline = CanonicalBeliefSignature(state, viewer);
-  const duel::DuelBeliefSampler sampler;
-  const std::vector<duel::WeightedWorld> worlds = sampler.Sample(state, viewer);
+  PreparedRootEvidence baseline_evidence =
+      CanonicalPreparedRootEvidence(state, viewer);
+  const PreparedRootSignature &baseline = baseline_evidence.signature;
+  const std::vector<duel::WeightedWorld> &worlds = baseline_evidence.worlds;
   const nlohmann::json baseline_data =
       nlohmann::json::parse(state.Serialize()).at("data");
-  bool checked_alternate = false;
   for (const duel::WeightedWorld &world : worlds) {
     Check(world.state->CurrentPlayer() == viewer);
     Check(world.state->LegalActions() == legal);
@@ -958,18 +1024,15 @@ void AuditBeliefRoot(const duel::DuelState &state, nlohmann::json &summary) {
       mutations.insert("future_chance");
     if (mutations.size() > 1)
       mutations.insert("combined");
-    bool new_mutation = false;
     for (const std::string &mutation : mutations) {
       const std::string key = "mutation/" + mutation;
-      new_mutation = new_mutation || !summary["field_families"].contains(key);
       Increment(summary["field_families"], key);
     }
-    if ((!checked_alternate && world_data != baseline_data) || new_mutation) {
-      Check(CanonicalBeliefSignature(*world.state, viewer) == baseline);
-      checked_alternate = true;
-    }
+    Check(CanonicalPreparedRootSignature(*world.state, viewer) == baseline);
+    summary["_prepared_root_pairs"] =
+        summary["_prepared_root_pairs"].get<std::size_t>() + 1;
   }
-  Check(CanonicalBeliefSignature(state, viewer) == baseline);
+  Check(CanonicalPreparedRootSignature(state, viewer) == baseline);
   summary["counterfactual_pairs"] =
       summary["counterfactual_pairs"].get<std::size_t>() + worlds.size();
 }
@@ -1018,10 +1081,12 @@ void AuditFixtureBeliefs(
       Check(left->InformationStateString(pair.viewer) ==
             right->InformationStateString(pair.viewer));
       Check(left->LegalActions() == right->LegalActions());
-      Check(CanonicalBeliefSignature(*left, pair.viewer) ==
-            CanonicalBeliefSignature(*right, pair.viewer));
+      Check(CanonicalPreparedRootSignature(*left, pair.viewer) ==
+            CanonicalPreparedRootSignature(*right, pair.viewer));
       RecordMaterialCoverage(*left, *right, summary);
       Increment(summary["field_families"], "hidden_axis/" + pair.hidden_axis);
+      summary["_prepared_root_pairs"] =
+          summary["_prepared_root_pairs"].get<std::size_t>() + 1;
       summary["counterfactual_pairs"] =
           summary["counterfactual_pairs"].get<std::size_t>() + 1;
     }
@@ -1061,10 +1126,12 @@ void AuditFutureChanceCounter(
   const open_spiel::Player viewer = left->CurrentPlayer();
   Check(SameProjection(*left, *right, viewer));
   Check(left->LegalActions() == right->LegalActions());
-  Check(CanonicalBeliefSignature(*left, viewer) ==
-        CanonicalBeliefSignature(*right, viewer));
+  Check(CanonicalPreparedRootSignature(*left, viewer) ==
+        CanonicalPreparedRootSignature(*right, viewer));
   RecordMaterialCoverage(*left, *right, summary);
   Increment(summary["field_families"], "mutation/future_chance");
+  summary["_prepared_root_pairs"] =
+      summary["_prepared_root_pairs"].get<std::size_t>() + 1;
   summary["counterfactual_pairs"] =
       summary["counterfactual_pairs"].get<std::size_t>() + 1;
 }
@@ -1112,9 +1179,11 @@ void AuditPrivateLockBelief(const std::shared_ptr<const open_spiel::Game> &game,
   Check(left->CurrentPlayer() == viewer);
   Check(right->CurrentPlayer() == viewer);
   Check(left->LegalActions() == right->LegalActions());
-  Check(CanonicalBeliefSignature(*left, viewer) ==
-        CanonicalBeliefSignature(*right, viewer));
+  Check(CanonicalPreparedRootSignature(*left, viewer) ==
+        CanonicalPreparedRootSignature(*right, viewer));
   Increment(summary["field_families"], "mutation/private_lock");
+  summary["_prepared_root_pairs"] =
+      summary["_prepared_root_pairs"].get<std::size_t>() + 1;
   summary["counterfactual_pairs"] =
       summary["counterfactual_pairs"].get<std::size_t>() + 1;
 }
@@ -1156,12 +1225,69 @@ void ForEachCorpusDecision(const std::shared_ptr<const open_spiel::Game> &game,
   }
 }
 
+void MergeCounts(nlohmann::json &destination, const nlohmann::json &source) {
+  for (const auto &[key, count] : source.items()) {
+    Increment(destination, key, count.get<std::size_t>());
+  }
+}
+
+void AuditCorpusBeliefs(const std::shared_ptr<const open_spiel::Game> &game,
+                        const std::vector<std::filesystem::path> &files,
+                        nlohmann::json &summary) {
+  std::vector<nlohmann::json> partial(files.size());
+  std::vector<std::exception_ptr> errors(files.size());
+  std::atomic<std::size_t> next{0};
+  const std::size_t worker_count = std::min<std::size_t>(24, files.size());
+  std::vector<std::jthread> workers;
+  workers.reserve(worker_count);
+  for (std::size_t worker = 0; worker < worker_count; ++worker) {
+    workers.emplace_back([&] {
+      while (true) {
+        const std::size_t index = next.fetch_add(1);
+        if (index >= files.size())
+          return;
+        try {
+          nlohmann::json local{
+              {"_prepared_root_pairs", 0},
+              {"counterfactual_pairs", 0},
+              {"field_families", nlohmann::json::object()},
+          };
+          const std::vector<std::filesystem::path> file{files[index]};
+          ForEachCorpusDecision(
+              game, file,
+              [&](const duel::DuelState &state, int, int, std::size_t) {
+                AuditBeliefRoot(state, local);
+              });
+          partial[index] = std::move(local);
+        } catch (...) {
+          errors[index] = std::current_exception();
+        }
+      }
+    });
+  }
+  for (std::jthread &worker : workers) {
+    worker.join();
+  }
+  for (std::size_t index = 0; index < files.size(); ++index) {
+    if (errors[index])
+      std::rethrow_exception(errors[index]);
+    summary["_prepared_root_pairs"] =
+        summary["_prepared_root_pairs"].get<std::size_t>() +
+        partial[index].at("_prepared_root_pairs").get<std::size_t>();
+    summary["counterfactual_pairs"] =
+        summary["counterfactual_pairs"].get<std::size_t>() +
+        partial[index].at("counterfactual_pairs").get<std::size_t>();
+    MergeCounts(summary["field_families"], partial[index].at("field_families"));
+  }
+}
+
 nlohmann::json
 AuditObservationCorpus(const std::shared_ptr<const open_spiel::Game> &game,
                        const std::filesystem::path &corpus) {
   const std::vector<std::filesystem::path> files = CorpusFiles(corpus);
   nlohmann::json summary{
       {"contract", "observation-closed-v1"},
+      {"_prepared_root_pairs", 0},
       {"rules_visibility", nullptr},
       {"corpus_games", files.size()},
       {"decision_roots", 0},
@@ -1202,15 +1328,370 @@ AuditObservationCorpus(const std::shared_ptr<const open_spiel::Game> &game,
         kPrivateActionLocators.size());
   Check(summary["disclosure_transitions"].size() == 6);
   summary["rules_visibility"] = "rules-visible-v1";
-  ForEachCorpusDecision(game, files,
-                        [&](const duel::DuelState &state, int, int,
-                            std::size_t) { AuditBeliefRoot(state, summary); });
+  AuditCorpusBeliefs(game, files, summary);
   AuditDirectedBeliefs(game, summary);
   AuditFixtureBeliefs(game, fixtures, summary);
   AuditFutureChanceCounter(game, summary);
   AuditPrivateLockBelief(game, summary);
   CheckObservationCoverage(summary);
+  summary.erase("_prepared_root_pairs");
   return summary;
+}
+
+constexpr std::array<duel::IsmctsProfile, 4> kIsmctsProfiles{{
+    duel::IsmctsProfile::kL0,
+    duel::IsmctsProfile::kL1,
+    duel::IsmctsProfile::kL2,
+    duel::IsmctsProfile::kL3,
+}};
+
+std::string_view IsmctsProfileLabel(duel::IsmctsProfile profile) {
+  switch (profile) {
+  case duel::IsmctsProfile::kL0:
+    return "L0";
+  case duel::IsmctsProfile::kL1:
+    return "L1";
+  case duel::IsmctsProfile::kL2:
+    return "L2";
+  case duel::IsmctsProfile::kL3:
+    return "L3";
+  }
+  throw std::invalid_argument("unknown ISMCTS test profile");
+}
+
+std::set<std::string> JsonKeys(const nlohmann::json &value) {
+  Check(value.is_object());
+  std::set<std::string> keys;
+  for (const auto &[key, item] : value.items()) {
+    static_cast<void>(item);
+    keys.insert(key);
+  }
+  return keys;
+}
+
+void CheckFiniteJson(const nlohmann::json &value) {
+  Check(!value.is_null());
+  if (value.is_number_float()) {
+    Check(std::isfinite(value.get<double>()));
+    return;
+  }
+  if (value.is_array()) {
+    for (const nlohmann::json &item : value)
+      CheckFiniteJson(item);
+    return;
+  }
+  if (value.is_object()) {
+    for (const auto &[key, item] : value.items()) {
+      static_cast<void>(key);
+      CheckFiniteJson(item);
+    }
+  }
+}
+
+void CheckSearchStrings(const nlohmann::json &value,
+                        const std::set<std::string> &allowed) {
+  if (value.is_string()) {
+    Check(allowed.contains(value.get<std::string>()));
+    return;
+  }
+  if (value.is_array()) {
+    for (const nlohmann::json &item : value) {
+      CheckSearchStrings(item, allowed);
+    }
+    return;
+  }
+  if (value.is_object()) {
+    for (const auto &[key, item] : value.items()) {
+      static_cast<void>(key);
+      CheckSearchStrings(item, allowed);
+    }
+  }
+}
+
+nlohmann::json CheckSearchResult(const duel::DuelState &state,
+                                 duel::IsmctsProfile profile, bool repeat) {
+  duel::IsmctsBot bot(profile);
+  const auto first = bot.StepVerbose(state);
+  if (repeat)
+    Check(bot.StepVerbose(state) == first);
+  const std::vector<open_spiel::Action> legal = state.LegalActions();
+  Check(std::binary_search(legal.begin(), legal.end(), first.first));
+  const nlohmann::json detail = nlohmann::json::parse(first.second);
+  Check(detail.dump() == first.second);
+  CheckFiniteJson(detail);
+  CheckSearchStrings(detail,
+                     {
+                         std::string(IsmctsProfileLabel(profile)),
+                         std::string(duel::IsmctsPolicyContractSha256(profile)),
+                         "proven_immediate_loss",
+                         "proven_immediate_win",
+                         "unresolved",
+                     });
+  Check(JsonKeys(detail) == std::set<std::string>{
+                                "action",
+                                "belief_hash",
+                                "chance_samples",
+                                "distinct_chance_outcomes",
+                                "expanded_nodes",
+                                "knowledge_hash",
+                                "maximum_chance_ordinal",
+                                "maximum_choice_depth",
+                                "maximum_transition_count",
+                                "policy_contract_sha256",
+                                "policy_id",
+                                "profile",
+                                "proof_work",
+                                "root_actions",
+                                "root_expansion_order",
+                                "root_tactical_proof",
+                                "simulations",
+                            });
+  Check(detail.at("action") == first.first);
+  Check(detail.at("profile") == IsmctsProfileLabel(profile));
+  Check(detail.at("policy_contract_sha256") ==
+        duel::IsmctsPolicyContractSha256(profile));
+  Check(detail.at("policy_id") == duel::IsmctsPolicyId(profile));
+  Check(detail.at("action").is_number_integer());
+  for (const char *key : {
+           "belief_hash",
+           "chance_samples",
+           "distinct_chance_outcomes",
+           "expanded_nodes",
+           "knowledge_hash",
+           "maximum_chance_ordinal",
+           "maximum_choice_depth",
+           "maximum_transition_count",
+           "policy_id",
+           "proof_work",
+           "simulations",
+       }) {
+    Check(detail.at(key).is_number_unsigned());
+  }
+  Check(detail.at("root_actions").is_array());
+  Check(detail.at("root_expansion_order").is_array());
+  Check(detail.at("root_actions").size() == legal.size());
+  Check(detail.at("root_tactical_proof").is_string());
+  const std::string root_proof =
+      detail.at("root_tactical_proof").get<std::string>();
+  Check(root_proof == "proven_immediate_win" ||
+        root_proof == "proven_immediate_loss" || root_proof == "unresolved");
+  for (const nlohmann::json &expanded : detail.at("root_expansion_order")) {
+    Check(expanded.is_number_integer());
+    Check(std::binary_search(legal.begin(), legal.end(),
+                             expanded.get<open_spiel::Action>()));
+  }
+  nlohmann::json proof = nlohmann::json::array();
+  for (std::size_t index = 0; index < legal.size(); ++index) {
+    const nlohmann::json &action = detail.at("root_actions").at(index);
+    Check(JsonKeys(action) == std::set<std::string>{"action", "mean_value",
+                                                    "proof", "proof_work",
+                                                    "visits"});
+    Check(action.at("action").is_number_integer());
+    Check(action.at("mean_value").is_number_float());
+    Check(action.at("proof_work").is_number_unsigned());
+    Check(action.at("visits").is_number_unsigned());
+    Check(action.at("action") == legal[index]);
+    const std::string status = action.at("proof").get<std::string>();
+    Check(status == "proven_immediate_win" ||
+          status == "proven_immediate_loss" || status == "unresolved");
+    if (action.at("action") == first.first)
+      Check(status == root_proof);
+    proof.push_back({legal[index], status});
+  }
+  return {
+      {"action", first.first},
+      {"proof", std::move(proof)},
+      {"verbose", first.second},
+  };
+}
+
+void CheckSearchCounterfactuals(
+    const std::shared_ptr<const open_spiel::Game> &game,
+    const std::vector<testing::DuelSubgameFixture> &fixtures,
+    nlohmann::json &profiles, std::size_t &public_distinctions) {
+  for (const testing::DuelSubgameFixture &fixture : fixtures) {
+    for (const testing::DuelCounterfactualPair &pair :
+         fixture.counterfactuals) {
+      const std::unique_ptr<duel::DuelState> left =
+          testing::ReplayFixtureWorld(game, pair.provenance[0]);
+      const std::unique_ptr<duel::DuelState> right =
+          testing::ReplayFixtureWorld(game, pair.provenance[1]);
+      Check(left->CurrentPlayer() == pair.viewer);
+      Check(right->CurrentPlayer() == pair.viewer);
+      Check(left->InformationStateString(pair.viewer) ==
+            right->InformationStateString(pair.viewer));
+      Check(left->LegalActions() == right->LegalActions());
+      Check(CanonicalBeliefSignature(*left, pair.viewer) ==
+            CanonicalBeliefSignature(*right, pair.viewer));
+      Check(testing::IsmctsPreparedRootSignatureForTesting(*left) ==
+            testing::IsmctsPreparedRootSignatureForTesting(*right));
+      for (duel::IsmctsProfile profile : kIsmctsProfiles) {
+        const std::string key(IsmctsProfileLabel(profile));
+        Check(CheckSearchResult(*left, profile, false) ==
+              CheckSearchResult(*right, profile, false));
+        Increment(profiles[key]["executed_counterfactual_pairs"],
+                  pair.hidden_axis);
+        Increment(profiles[key]["seats"], std::to_string(pair.viewer));
+        Increment(profiles[key]["viewers"], std::to_string(pair.viewer));
+      }
+      std::unique_ptr<duel::DuelState> revealed_left =
+          testing::ReplayFixtureWorld(game, pair.provenance[0]);
+      std::unique_ptr<duel::DuelState> revealed_right =
+          testing::ReplayFixtureWorld(game, pair.provenance[1]);
+      for (const std::array<open_spiel::Action, 2> &actions :
+           pair.reveal_actions) {
+        revealed_left->ApplyAction(actions[0]);
+        revealed_right->ApplyAction(actions[1]);
+      }
+      Check(revealed_left->InformationStateString(pair.viewer) !=
+            revealed_right->InformationStateString(pair.viewer));
+      ++public_distinctions;
+    }
+  }
+}
+
+void CheckSearchSweep(const std::shared_ptr<const open_spiel::Game> &game,
+                      nlohmann::json &profiles) {
+  using SweepKey = std::tuple<std::uint64_t, int, std::size_t>;
+  std::map<SweepKey, nlohmann::json> cache;
+  const auto result = [&](DecisionLocator locator,
+                          std::size_t profile_index) -> const nlohmann::json & {
+    const SweepKey key{locator.root, locator.decision, profile_index};
+    const auto found = cache.find(key);
+    if (found != cache.end())
+      return found->second;
+    const std::unique_ptr<duel::DuelState> state =
+        ReplayDecision(*game, locator);
+    const duel::IsmctsProfile profile = kIsmctsProfiles[profile_index];
+    const std::string profile_key(IsmctsProfileLabel(profile));
+    nlohmann::json checked = CheckSearchResult(*state, profile, true);
+    Increment(profiles[profile_key]["seats"],
+              std::to_string(state->CurrentPlayer()));
+    Increment(profiles[profile_key]["viewers"],
+              std::to_string(state->CurrentPlayer()));
+    profiles[profile_key]["unique_decisions"] =
+        profiles[profile_key]["unique_decisions"].get<std::size_t>() + 1;
+    return cache.emplace(key, std::move(checked)).first->second;
+  };
+
+  for (std::size_t index = 0; index < kActionFamilyLocators.size(); ++index) {
+    const DecisionLocator locator = kActionFamilyLocators[index];
+    const std::unique_ptr<duel::DuelState> state =
+        ReplayDecision(*game, locator);
+    const generated::ActionFamily &family = generated::kActionFamilies[index];
+    const std::vector<open_spiel::Action> legal = state->LegalActions();
+    Check(
+        std::any_of(legal.begin(), legal.end(), [&](open_spiel::Action action) {
+          const generated::CanonicalAction *canonical =
+              generated::DecodeAction(action);
+          return canonical != nullptr && canonical->kind == family.kind;
+        }));
+    for (std::size_t profile = 0; profile < kIsmctsProfiles.size(); ++profile) {
+      static_cast<void>(result(locator, profile));
+      Increment(profiles[std::string(IsmctsProfileLabel(
+                    kIsmctsProfiles[profile]))]["action_families"],
+                std::string(family.name));
+    }
+  }
+
+  for (std::size_t index = 0; index < kWonderLocators.size(); ++index) {
+    const DecisionLocator locator = kWonderLocators[index];
+    const std::int16_t wonder_id = static_cast<std::int16_t>(index + 1);
+    const std::unique_ptr<duel::DuelState> state =
+        ReplayDecision(*game, locator);
+    const std::vector<open_spiel::Action> legal = state->LegalActions();
+    Check(
+        std::any_of(legal.begin(), legal.end(), [&](open_spiel::Action action) {
+          const generated::CanonicalAction *canonical =
+              generated::DecodeAction(action);
+          return canonical != nullptr &&
+                 canonical->kind == generated::ActionKind::kConstructWonder &&
+                 canonical->arguments[1] == wonder_id;
+        }));
+    const std::string wonder = "W" + std::string(wonder_id < 10 ? "0" : "") +
+                               std::to_string(wonder_id);
+    for (std::size_t profile = 0; profile < kIsmctsProfiles.size(); ++profile) {
+      static_cast<void>(result(locator, profile));
+      Increment(profiles[std::string(
+                    IsmctsProfileLabel(kIsmctsProfiles[profile]))]["wonders"],
+                wonder);
+    }
+  }
+
+  for (const auto &[resource, locator] : kReachablePaymentLocators) {
+    const std::unique_ptr<duel::DuelState> state =
+        ReplayDecision(*game, locator);
+    const open_spiel::Action payment = duel::PaymentAction(resource);
+    const std::vector<open_spiel::Action> legal = state->LegalActions();
+    Check(std::binary_search(legal.begin(), legal.end(), payment));
+    for (std::size_t profile = 0; profile < kIsmctsProfiles.size(); ++profile) {
+      static_cast<void>(result(locator, profile));
+      Increment(profiles[std::string(
+                    IsmctsProfileLabel(kIsmctsProfiles[profile]))]["payments"],
+                std::to_string(static_cast<int>(resource)));
+    }
+  }
+
+  for (duel::IsmctsProfile profile : kIsmctsProfiles) {
+    nlohmann::json &profile_summary =
+        profiles[std::string(IsmctsProfileLabel(profile))];
+    Check(profile_summary.at("action_families").size() ==
+          generated::kActionFamilyCount);
+    Check(profile_summary.at("wonders").size() == generated::kWonders.size());
+    Check(profile_summary.at("payments").size() ==
+          kReachablePaymentLocators.size());
+    CheckPositiveCounts(profile_summary.at("action_families"));
+    CheckPositiveCounts(profile_summary.at("wonders"));
+    CheckPositiveCounts(profile_summary.at("payments"));
+    CheckPositiveCounts(profile_summary.at("seats"));
+    CheckPositiveCounts(profile_summary.at("executed_counterfactual_pairs"));
+    CheckPositiveCounts(profile_summary.at("viewers"));
+  }
+}
+
+nlohmann::json
+AuditSearchClosure(const std::shared_ptr<const open_spiel::Game> &game,
+                   const std::filesystem::path &corpus) {
+  nlohmann::json observation = AuditObservationCorpus(game, corpus);
+  Check(observation.at("contract") == "observation-closed-v1");
+  Check(observation.at("rules_visibility") == "rules-visible-v1");
+  const std::size_t structurally_closed_pairs =
+      observation.at("counterfactual_pairs").get<std::size_t>();
+  Check(structurally_closed_pairs > 0);
+  nlohmann::json profiles = nlohmann::json::object();
+  for (duel::IsmctsProfile profile : kIsmctsProfiles) {
+    const std::string key(IsmctsProfileLabel(profile));
+    profiles[key] = {
+        {"action_families", nlohmann::json::object()},
+        {"executed_counterfactual_pairs", nlohmann::json::object()},
+        {"payments", nlohmann::json::object()},
+        {"policy_contract_sha256", duel::IsmctsPolicyContractSha256(profile)},
+        {"policy_id", duel::IsmctsPolicyId(profile)},
+        {"prepared_input_contract",
+         "information-key+legal-actions+belief-signature-v1"},
+        {"seats", {{"0", 0}, {"1", 0}}},
+        {"structurally_closed_pairs", structurally_closed_pairs},
+        {"unique_decisions", 0},
+        {"viewers", {{"0", 0}, {"1", 0}}},
+        {"wonders", nlohmann::json::object()},
+    };
+  }
+  const std::vector<testing::DuelSubgameFixture> fixtures{
+      testing::BuildAgeThreeHiddenBuildingFixture(game),
+      testing::BuildPrivateConspiracyFixture(game),
+      testing::BuildPantheonPrivateSelectionFixture(game),
+      testing::BuildAgoraSenateEndgameFixture(game),
+  };
+  std::size_t public_distinctions = 0;
+  CheckSearchCounterfactuals(game, fixtures, profiles, public_distinctions);
+  CheckSearchSweep(game, profiles);
+  return {
+      {"contract", "ismcts-search-closure-v1"},
+      {"counterexample", nullptr},
+      {"observation", std::move(observation)},
+      {"profiles", std::move(profiles)},
+      {"public_distinctions", public_distinctions},
+  };
 }
 
 nlohmann::json RootActionDetail(const nlohmann::json &detail,
@@ -1633,14 +2114,15 @@ void CheckIsmctsTrap(
 void CheckIsmctsFailures(
     const std::shared_ptr<const open_spiel::Game> &game) {
   duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
-  CheckThrows([&] {
-    duel::IsmctsBot invalid(static_cast<duel::IsmctsProfile>(4));
-  });
+  CheckThrowsMessage(
+      [&] { duel::IsmctsBot invalid(static_cast<duel::IsmctsProfile>(4)); },
+      "unknown ISMCTS profile");
   const std::unique_ptr<duel::DuelState> terminal =
       testing::DuelFixtureBuilder(game)
           .SetTerminal({duel::TerminalReason::kCivilian, 0})
           .Build();
-  CheckThrows([&] { bot.Step(*terminal); });
+  CheckThrowsMessage([&] { bot.Step(*terminal); },
+                     "IsmctsBot requires a duel player decision node");
   const duel::MaterialIndex progress_one =
       *duel::ToMaterialIndex({duel::MaterialKind::kProgress, 1});
   const duel::MaterialIndex progress_two =
@@ -1649,7 +2131,8 @@ void CheckIsmctsFailures(
       testing::DuelFixtureBuilder::NewIsolatedShuffle(
           game, duel::ChanceScope::kGreatLibraryBox,
           {progress_one, progress_two});
-  CheckThrows([&] { bot.Step(*chance); });
+  CheckThrowsMessage([&] { bot.Step(*chance); },
+                     "IsmctsBot requires a duel player decision node");
   std::unique_ptr<duel::DuelState> empty =
       TurnBuilder(game, 0, 1)
           .SetPlacement({duel::MaterialKind::kBuilding, 1},
@@ -1660,14 +2143,16 @@ void CheckIsmctsFailures(
           testing::DuelFixtureBuilder::Data(*empty));
   empty_data.current = {duel::NodeKind::kChooseProgressToken, 0};
   Check(empty->LegalActions().empty());
-  CheckThrows([&] { bot.Step(*empty); });
-  CheckThrows(testing::RejectIsmctsNonFiniteLeafForTesting);
-  CheckThrows(testing::RejectIsmctsLegalMismatchForTesting);
+  CheckThrowsMessage([&] { bot.Step(*empty); }, "IsmctsBot decision failed");
+  CheckThrowsMessage(testing::RejectIsmctsNonFiniteLeafForTesting,
+                     "ISMCTS leaf value is non-finite");
+  CheckThrowsMessage(testing::RejectIsmctsLegalMismatchForTesting,
+                     "ISMCTS information key changed legal actions");
   const std::unique_ptr<duel::DuelState> branching =
       ReplayDecision(*game, {100000, 0});
-  CheckThrows([&] {
-    testing::ExhaustIsmctsTransitionGuardForTesting(*branching);
-  });
+  CheckThrowsMessage(
+      [&] { testing::ExhaustIsmctsTransitionGuardForTesting(*branching); },
+      "ISMCTS transition guard exhausted");
 }
 
 } // namespace
@@ -1708,6 +2193,27 @@ int main(int argc, char **argv) {
             {"family", "observation_audit"},
             {"information_key", nullptr},
             {"first_unequal", error.what()}}},
+      };
+      std::cout << failure.dump() << "\n";
+      return 1;
+    }
+  }
+  if (argc == 3 && std::string(argv[1]) == "--search-closure") {
+    try {
+      const nlohmann::json result = AuditSearchClosure(game, argv[2]);
+      Check(result.at("contract") == "ismcts-search-closure-v1");
+      Check(result.at("public_distinctions").get<std::size_t>() > 0);
+      std::cout << result.dump() << "\n";
+      return 0;
+    } catch (const std::exception &) {
+      const nlohmann::json failure{
+          {"contract", "ismcts-search-closure-v1"},
+          {"counterexample",
+           {{"family", "search_closure"},
+            {"first_unequal", "search closure failed"}}},
+          {"observation", nullptr},
+          {"profiles", nlohmann::json::object()},
+          {"public_distinctions", 0},
       };
       std::cout << failure.dump() << "\n";
       return 1;

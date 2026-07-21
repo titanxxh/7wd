@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <exception>
@@ -1381,6 +1382,34 @@ std::vector<WeightedWorld> ValidatedBelief(const DuelState& state,
   return worlds;
 }
 
+struct PreparedIsmctsRoot {
+  Player player;
+  std::vector<Action> legal_actions;
+  std::vector<WeightedWorld> worlds;
+  std::uint64_t knowledge_hash;
+  std::uint64_t belief_hash;
+  SearchNodeKey information_key;
+};
+
+PreparedIsmctsRoot PrepareIsmctsRoot(const DuelState &state) {
+  const Player player = state.CurrentPlayer();
+  std::vector<Action> legal = SortedLegalActions(state);
+  if (legal.empty()) {
+    throw std::runtime_error("IsmctsBot has no legal action");
+  }
+  std::vector<WeightedWorld> worlds = ValidatedBelief(state, player);
+  const std::uint64_t knowledge_hash = KnowledgeHash(state, player);
+  const std::uint64_t belief_hash = BeliefHash(worlds);
+  return {
+      player,
+      std::move(legal),
+      std::move(worlds),
+      knowledge_hash,
+      belief_hash,
+      {player, state.InformationStateString(player)},
+  };
+}
+
 void ApplySimulationAction(DuelState& state, Action action,
                            std::uint64_t& transition_count) {
   if (!ApplyCountedAction(state, action, transition_count,
@@ -1623,17 +1652,14 @@ std::string_view IsmctsProfileName(IsmctsProfile profile) {
   throw std::invalid_argument("unknown ISMCTS profile");
 }
 
-std::pair<Action, std::string> DecideIsmcts(
-    const DuelState& state, IsmctsProfile profile) {
-  const Player player = state.CurrentPlayer();
+std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
+                                            IsmctsProfile profile) {
+  const Player player = input.player;
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  const std::vector<Action> legal = SortedLegalActions(state);
-  if (legal.empty()) {
-    throw std::runtime_error("IsmctsBot has no legal action");
-  }
-  std::vector<WeightedWorld> worlds = ValidatedBelief(state, player);
-  const std::uint64_t knowledge_hash = KnowledgeHash(state, player);
-  const std::uint64_t belief_hash = BeliefHash(worlds);
+  const std::vector<Action> &legal = input.legal_actions;
+  const std::vector<WeightedWorld> &worlds = input.worlds;
+  const std::uint64_t knowledge_hash = input.knowledge_hash;
+  const std::uint64_t belief_hash = input.belief_hash;
   std::vector<RootActionSearch> root;
   root.reserve(legal.size());
   for (Action action : legal) {
@@ -1664,8 +1690,7 @@ std::pair<Action, std::string> DecideIsmcts(
 
   SearchTree tree;
   SearchMetrics metrics;
-  const SearchNodeKey root_key{
-      player, state.InformationStateString(player)};
+  const SearchNodeKey &root_key = input.information_key;
   std::uint64_t simulations = 0;
   if (retained.size() > 1) {
     simulations = config.simulations;
@@ -1753,7 +1778,6 @@ std::pair<Action, std::string> DecideIsmcts(
   };
   return {selected->action, detail.dump()};
 }
-
 }
 
 #ifdef DUEL_ISMCTS_TESTING
@@ -1817,6 +1841,26 @@ std::array<std::uint64_t, 6> IsmctsCompositeCountersForTesting(
   return {choice_depth, chance_ordinal, transition_count,
           metrics.maximum_choice_depth,
           metrics.maximum_transition_count, metrics.chance_samples};
+}
+
+std::string IsmctsPreparedRootSignatureForTesting(const DuelState &state) {
+  const PreparedIsmctsRoot input = PrepareIsmctsRoot(state);
+  Json worlds = Json::array();
+  for (const WeightedWorld &world : input.worlds) {
+    worlds.push_back({
+        {"state", world.state->Serialize()},
+        {"weight_bits", std::bit_cast<std::uint64_t>(world.weight)},
+    });
+  }
+  return Json{
+      {"belief_hash", input.belief_hash},
+      {"information_state", input.information_key.second},
+      {"knowledge_hash", input.knowledge_hash},
+      {"legal_actions", input.legal_actions},
+      {"player", input.player},
+      {"worlds", std::move(worlds)},
+  }
+      .dump();
 }
 
 void RejectIsmctsNonFiniteLeafForTesting() {
@@ -1909,7 +1953,11 @@ std::pair<Action, std::string> IsmctsBot::StepVerbose(
     throw std::invalid_argument(
         "IsmctsBot requires a duel player decision node");
   }
-  return DecideIsmcts(*duel_state, profile_);
+  try {
+    return DecideIsmcts(PrepareIsmctsRoot(*duel_state), profile_);
+  } catch (const std::exception &) {
+    throw std::runtime_error("IsmctsBot decision failed");
+  }
 }
 
 std::uint64_t GreedyPolicyId() {
