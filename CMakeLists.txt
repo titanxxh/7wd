@@ -269,6 +269,9 @@ endif()
 add_executable(
   duel_benchmark
   cpp/benchmarks/duel_benchmark.cc
+  cpp/bots/duel_belief.cc
+  cpp/bots/duel_bots.cc
+  cpp/bots/duel_heuristic.cc
   cpp/game/duel_rules.cc
   cpp/game/seven_wonders_duel.cc
   cpp/generated/action_registry.cc
@@ -295,4 +298,36 @@ target_link_libraries(
     absl::strings
     absl::time
     Threads::Threads
+)
+add_test(
+  NAME duel_benchmark_samples_test
+  COMMAND duel_benchmark --check-samples
+)
+string(
+  CONCAT duel_benchmark_samples_pattern
+  "^sample_categories baseline=119 complex_payment=1 w06=1 w13=1 "
+  "w16=1 senate_influence=1 immediate_victory=1 total=125[\r\n]*$"
+)
+set_tests_properties(
+  duel_benchmark_samples_test
+  PROPERTIES PASS_REGULAR_EXPRESSION
+    "${duel_benchmark_samples_pattern}"
+)
+add_test(
+  NAME duel_benchmark_missing_profile_test
+  COMMAND duel_benchmark --ismcts-profile
+)
+add_test(
+  NAME duel_benchmark_unknown_profile_test
+  COMMAND duel_benchmark --ismcts-profile unknown
+)
+add_test(
+  NAME duel_benchmark_uppercase_profile_test
+  COMMAND duel_benchmark --ismcts-profile L0
+)
+set_tests_properties(
+  duel_benchmark_missing_profile_test
+  duel_benchmark_unknown_profile_test
+  duel_benchmark_uppercase_profile_test
+  PROPERTIES WILL_FAIL TRUE
 )

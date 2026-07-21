@@ -1,21 +1,29 @@
+#include <sys/resource.h>
+
 #include <algorithm>
 #include <array>
 #include <barrier>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
+#include "cpp/bots/duel_bots.h"
+#include "cpp/evaluation/protocol.h"
 #include "cpp/game/seven_wonders_duel.h"
 #include "cpp/testing/duel_fixture_builder.h"
 #include "open_spiel/spiel.h"
 
-namespace duel = open_spiel::seven_wonders_duel;
+namespace swd = open_spiel::seven_wonders_duel;
 namespace generated = open_spiel::seven_wonders_duel::generated;
 using Clock = std::chrono::steady_clock;
 
@@ -47,6 +55,9 @@ struct MultiResult {
   std::uint64_t checksum;
 };
 
+using CategoryCounts =
+    std::array<std::size_t, static_cast<std::size_t>(SampleCategory::kCount)>;
+
 std::uint64_t Next(std::uint64_t& value) {
   value += 0x9e3779b97f4a7c15ULL;
   std::uint64_t result = value;
@@ -55,8 +66,8 @@ std::uint64_t Next(std::uint64_t& value) {
   return result ^ (result >> 31);
 }
 
-duel::MaterialIndex Material(duel::MaterialKind kind, std::int16_t id) {
-  const auto material = duel::ToMaterialIndex({kind, id});
+swd::MaterialIndex Material(swd::MaterialKind kind, std::int16_t id) {
+  const auto material = swd::ToMaterialIndex({kind, id});
   if (!material) std::abort();
   return *material;
 }
@@ -77,8 +88,8 @@ std::optional<open_spiel::Action> FindAction(
   return std::nullopt;
 }
 
-open_spiel::Action ChanceAction(const duel::ChanceDescriptor& descriptor,
-                                duel::MaterialIndex material) {
+open_spiel::Action ChanceAction(const swd::ChanceDescriptor& descriptor,
+                                swd::MaterialIndex material) {
   const auto position =
       std::find(descriptor.sorted_material_ids.begin(),
                 descriptor.sorted_material_ids.end(), material);
@@ -88,51 +99,51 @@ open_spiel::Action ChanceAction(const duel::ChanceDescriptor& descriptor,
 }
 
 Sample BuildComplexPaymentSample(const open_spiel::Game& game) {
-  const duel::MaterialIndex w06 =
-      Material(duel::MaterialKind::kWonder, 6);
-  const duel::MaterialIndex w14 =
-      Material(duel::MaterialKind::kWonder, 14);
-  const duel::MaterialIndex building03 =
-      Material(duel::MaterialKind::kBuilding, 3);
-  const duel::MaterialIndex building39 =
-      Material(duel::MaterialKind::kBuilding, 39);
-  const duel::MaterialIndex progress03 =
-      Material(duel::MaterialKind::kProgress, 3);
-  const duel::MaterialIndex decree05 =
-      Material(duel::MaterialKind::kDecree, 5);
-  std::array<std::size_t, duel::kChanceScopeCount> chance_steps{};
+  const swd::MaterialIndex w06 =
+      Material(swd::MaterialKind::kWonder, 6);
+  const swd::MaterialIndex w14 =
+      Material(swd::MaterialKind::kWonder, 14);
+  const swd::MaterialIndex building03 =
+      Material(swd::MaterialKind::kBuilding, 3);
+  const swd::MaterialIndex building39 =
+      Material(swd::MaterialKind::kBuilding, 39);
+  const swd::MaterialIndex progress03 =
+      Material(swd::MaterialKind::kProgress, 3);
+  const swd::MaterialIndex decree05 =
+      Material(swd::MaterialKind::kDecree, 5);
+  std::array<std::size_t, swd::kChanceScopeCount> chance_steps{};
   std::uint64_t chance_seed = 100000;
   auto state = game.NewInitialState();
   for (int step = 0; step < 700 && !state->IsTerminal(); ++step) {
     open_spiel::Action action;
     if (state->IsChanceNode()) {
-      const auto& duel_state = static_cast<const duel::DuelState&>(*state);
+      const auto& duel_state = static_cast<const swd::DuelState&>(*state);
       const auto descriptor = duel_state.CurrentChanceDescriptor();
       if (!descriptor) std::abort();
       const std::size_t scope = static_cast<std::size_t>(descriptor->scope);
       const std::size_t chance_step = chance_steps[scope]++;
       const auto outcomes = state->ChanceOutcomes();
       action = outcomes[Next(chance_seed) % outcomes.size()].first;
-      std::optional<duel::MaterialIndex> forced;
+      std::optional<swd::MaterialIndex> forced;
       switch (descriptor->scope) {
-        case duel::ChanceScope::kSetupWonderInitialPool:
+        case swd::ChanceScope::kSetupWonderInitialPool:
           if (chance_step == 0) forced = w14;
           if (chance_step == 1) forced = w06;
           break;
-        case duel::ChanceScope::kSetupAge1Base:
+        case swd::ChanceScope::kSetupAge1Base:
           if (chance_step == 3) forced = building03;
           break;
-        case duel::ChanceScope::kSetupAge2Base:
+        case swd::ChanceScope::kSetupAge2Base:
           if (chance_step == 3) forced = building39;
           break;
-        case duel::ChanceScope::kSetupProgressInitialPool:
+        case swd::ChanceScope::kSetupProgressInitialPool:
           if (chance_step == 5) forced = progress03;
           break;
-        case duel::ChanceScope::kSetupDecreeInitialPool:
-        case duel::ChanceScope::kSetupDecreeBoard:
+        case swd::ChanceScope::kSetupDecreeInitialPool:
+        case swd::ChanceScope::kSetupDecreeBoard:
           if (chance_step == 0) forced = decree05;
           break;
-        case duel::ChanceScope::kGreatLibraryBox:
+        case swd::ChanceScope::kGreatLibraryBox:
           if (chance_step == 0) forced = progress03;
           break;
         default:
@@ -206,12 +217,12 @@ Sample BuildComplexPaymentSample(const open_spiel::Game& game) {
           const auto payment = std::find_if(
               payment_actions.begin(), payment_actions.end(),
               [](open_spiel::Action candidate) {
-                return duel::DecodePaymentAction(candidate).has_value();
+                return swd::DecodePaymentAction(candidate).has_value();
               });
           if (payment != payment_actions.end() &&
               std::count_if(payment_actions.begin(), payment_actions.end(),
                             [](open_spiel::Action candidate) {
-                              return duel::DecodePaymentAction(candidate)
+                              return swd::DecodePaymentAction(candidate)
                                   .has_value();
                             }) >= 2) {
             return {std::move(payment_state), *payment,
@@ -329,10 +340,10 @@ bool SampleMatchesCategory(const Sample& sample) {
       return true;
     case SampleCategory::kComplexPayment: {
       const auto actions = sample.state->LegalActions();
-      return duel::DecodePaymentAction(sample.action).has_value() &&
+      return swd::DecodePaymentAction(sample.action).has_value() &&
              std::count_if(actions.begin(), actions.end(),
                            [](open_spiel::Action action) {
-                             return duel::DecodePaymentAction(action)
+                             return swd::DecodePaymentAction(action)
                                  .has_value();
                            }) >= 2;
     }
@@ -370,10 +381,10 @@ bool SampleMatchesCategory(const Sample& sample) {
                         });
       auto child = sample.state->Clone();
       child->ApplyAction(sample.action);
-      const auto& duel_child = static_cast<const duel::DuelState&>(*child);
+      const auto& duel_child = static_cast<const swd::DuelState&>(*child);
       return available_buildings > 1 && child->IsTerminal() &&
-             duel::testing::DuelFixtureBuilder::Data(duel_child)
-                     .terminal.reason == duel::TerminalReason::kMilitary;
+             swd::testing::DuelFixtureBuilder::Data(duel_child)
+                     .terminal.reason == swd::TerminalReason::kMilitary;
     }
     case SampleCategory::kCount:
       return false;
@@ -381,26 +392,142 @@ bool SampleMatchesCategory(const Sample& sample) {
   return false;
 }
 
-bool CheckSampleInventory(const std::vector<Sample>& samples) {
-  std::array<std::size_t, static_cast<std::size_t>(SampleCategory::kCount)>
-      counts{};
-  bool valid = true;
+CategoryCounts CountCategories(const std::vector<Sample>& samples) {
+  CategoryCounts counts{};
   for (const Sample& sample : samples) {
     ++counts[static_cast<std::size_t>(sample.category)];
+  }
+  return counts;
+}
+
+bool CheckSampleInventory(const std::vector<Sample>& samples,
+                          bool print_inventory = true) {
+  const CategoryCounts counts = CountCategories(samples);
+  bool valid = true;
+  for (const Sample& sample : samples) {
     const auto actions = sample.state->LegalActions();
     valid &= std::find(actions.begin(), actions.end(), sample.action) !=
              actions.end();
     valid &= SampleMatchesCategory(sample);
   }
-  std::printf(
-      "sample_categories baseline=%zu complex_payment=%zu w06=%zu w13=%zu "
-      "w16=%zu senate_influence=%zu immediate_victory=%zu total=%zu\n",
-      counts[0], counts[1], counts[2], counts[3], counts[4], counts[5],
-      counts[6], samples.size());
+  if (print_inventory) {
+    std::printf(
+        "sample_categories baseline=%zu complex_payment=%zu w06=%zu w13=%zu "
+        "w16=%zu senate_influence=%zu immediate_victory=%zu total=%zu\n",
+        counts[0], counts[1], counts[2], counts[3], counts[4], counts[5],
+        counts[6], samples.size());
+  }
   for (std::size_t category = 1; category < counts.size(); ++category) {
     valid &= counts[category] == 1;
   }
+  valid &= counts[0] == 119 && samples.size() == 125;
   return valid;
+}
+
+std::optional<swd::IsmctsProfile> ParseProfile(std::string_view value) {
+  if (value == "l0") return swd::IsmctsProfile::kL0;
+  if (value == "l1") return swd::IsmctsProfile::kL1;
+  if (value == "l2") return swd::IsmctsProfile::kL2;
+  if (value == "l3") return swd::IsmctsProfile::kL3;
+  return std::nullopt;
+}
+
+std::string_view ProfileName(swd::IsmctsProfile profile) {
+  switch (profile) {
+    case swd::IsmctsProfile::kL0:
+      return "l0";
+    case swd::IsmctsProfile::kL1:
+      return "l1";
+    case swd::IsmctsProfile::kL2:
+      return "l2";
+    case swd::IsmctsProfile::kL3:
+      return "l3";
+  }
+  std::abort();
+}
+
+bool IsFiniteJson(const nlohmann::json& value) {
+  if (value.is_number_float()) return std::isfinite(value.get<double>());
+  if (value.is_array()) {
+    return std::all_of(value.begin(), value.end(), IsFiniteJson);
+  }
+  if (value.is_object()) {
+    return std::all_of(value.begin(), value.end(), IsFiniteJson);
+  }
+  return true;
+}
+
+double PercentileMilliseconds(std::vector<std::int64_t> values,
+                              std::size_t numerator) {
+  std::sort(values.begin(), values.end());
+  const std::size_t index = (values.size() * numerator + 99) / 100 - 1;
+  return values[index] / 1000000.0;
+}
+
+nlohmann::json CategoryJson(const CategoryCounts& counts) {
+  return {
+      {"baseline", counts[0]},
+      {"complex_payment", counts[1]},
+      {"w06", counts[2]},
+      {"w13", counts[3]},
+      {"w16", counts[4]},
+      {"senate_influence", counts[5]},
+      {"immediate_victory", counts[6]},
+  };
+}
+
+int RunIsmctsProfile(const std::vector<Sample>& samples,
+                     swd::IsmctsProfile profile) {
+  std::vector<std::int64_t> latencies;
+  latencies.reserve(samples.size());
+  std::uint64_t checksum = ::duel::evaluation::StableBytesHash("");
+  std::size_t illegal_action_count = 0;
+  std::size_t non_finite_count = 0;
+  for (const Sample& sample : samples) {
+    swd::IsmctsBot bot(profile);
+    const auto begin = Clock::now();
+    const auto result = bot.StepVerbose(*sample.state);
+    latencies.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            Clock::now() - begin)
+                            .count());
+    const auto actions = sample.state->LegalActions();
+    illegal_action_count +=
+        std::find(actions.begin(), actions.end(), result.first) == actions.end();
+    const nlohmann::json verbose = nlohmann::json::parse(result.second);
+    non_finite_count += !IsFiniteJson(verbose);
+    checksum = ::duel::evaluation::StableBytesHashUpdate(
+        checksum, std::to_string(result.first));
+    checksum = ::duel::evaluation::StableBytesHashUpdate(checksum, "\n");
+    checksum =
+        ::duel::evaluation::StableBytesHashUpdate(checksum, result.second);
+    checksum = ::duel::evaluation::StableBytesHashUpdate(checksum, "\n");
+  }
+  rusage usage{};
+  if (getrusage(RUSAGE_SELF, &usage) != 0 || usage.ru_maxrss <= 0) {
+    return EXIT_FAILURE;
+  }
+  char checksum_text[17];
+  std::snprintf(checksum_text, sizeof(checksum_text), "%016llx",
+                static_cast<unsigned long long>(checksum));
+  const auto maximum = *std::max_element(latencies.begin(), latencies.end());
+  const nlohmann::json output{
+      {"benchmark_contract", "ismcts-single-decision-benchmark:v1"},
+      {"profile", ProfileName(profile)},
+      {"policy_contract_sha256", swd::IsmctsPolicyContractSha256(profile)},
+      {"policy_id", swd::IsmctsPolicyId(profile)},
+      {"category_counts", CategoryJson(CountCategories(samples))},
+      {"decision_count", samples.size()},
+      {"p50_ms", PercentileMilliseconds(latencies, 50)},
+      {"p95_ms", PercentileMilliseconds(latencies, 95)},
+      {"max_ms", maximum / 1000000.0},
+      {"peak_rss_bytes", static_cast<std::uint64_t>(usage.ru_maxrss) * 1024},
+      {"illegal_action_count", illegal_action_count},
+      {"non_finite_count", non_finite_count},
+      {"checksum", checksum_text},
+  };
+  std::printf("%s\n", output.dump().c_str());
+  return illegal_action_count == 0 && non_finite_count == 0 ? EXIT_SUCCESS
+                                                            : EXIT_FAILURE;
 }
 
 std::uint64_t Apply(const Sample& sample) {
@@ -478,13 +605,21 @@ int main(int argc, char** argv) {
   const bool smoke = argc == 2 && std::string_view(argv[1]) == "--smoke";
   const bool check_samples =
       argc == 2 && std::string_view(argv[1]) == "--check-samples";
-  if (argc != 1 && !smoke && !check_samples) return EXIT_FAILURE;
+  const bool profile_mode =
+      argc == 3 && std::string_view(argv[1]) == "--ismcts-profile";
+  const std::optional<swd::IsmctsProfile> profile =
+      profile_mode ? ParseProfile(argv[2]) : std::nullopt;
+  if ((argc != 1 && !smoke && !check_samples && !profile_mode) ||
+      (profile_mode && !profile)) {
+    return EXIT_FAILURE;
+  }
   const int rounds = smoke ? 1 : 5;
   const int workers = 32;
   const std::chrono::seconds duration(smoke ? 1 : 30);
   const auto game = open_spiel::LoadGame("seven_wonders_duel");
   const auto samples = BuildSamples(*game);
-  if (!CheckSampleInventory(samples)) return EXIT_FAILURE;
+  if (!CheckSampleInventory(samples, !profile_mode)) return EXIT_FAILURE;
+  if (profile) return RunIsmctsProfile(samples, *profile);
   if (check_samples) return EXIT_SUCCESS;
   std::vector<double> single_rates;
   std::vector<double> p95_values;

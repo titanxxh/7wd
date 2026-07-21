@@ -8,7 +8,13 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 
-from tools.ai.evaluate_agent import _print_progress, evaluate_agent
+from tools.ai.evaluate_agent import (
+    _print_progress,
+    build_search_profile_selection,
+    evaluate_agent,
+    select_search_profile,
+    select_search_profile_file,
+)
 from tools.ai.ppo.contract import STREAM_TAGS
 from tools.ai.ppo.evaluation import (
     EvaluationError,
@@ -28,6 +34,16 @@ PROTOCOL = {
     "material_sha256": "4" * 64,
     "wonder_contract_sha256": "5" * 64,
     "chance_scope_registry_sha256": "6" * 64,
+}
+
+BENCHMARK_CATEGORIES = {
+    "baseline": 119,
+    "complex_payment": 1,
+    "w06": 1,
+    "w13": 1,
+    "w16": 1,
+    "senate_influence": 1,
+    "immediate_victory": 1,
 }
 
 
@@ -335,6 +351,181 @@ def runner_config(policy_map=None, **values):
     result = {"protocol": copy.deepcopy(PROTOCOL), "policies": policy_map or policies()}
     result.update(values)
     return result
+
+
+def canonical_sha256(value):
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def numbered_counts(prefix, count):
+    return {f"{prefix}{index}": 1 for index in range(count)}
+
+
+def search_closure(policy_map):
+    counterfactual_pairs = numbered_counts("pair", 5)
+    profiles = {}
+    for name in ("l0", "l1", "l2", "l3"):
+        candidate = policy_map[f"ismcts:{name}"]
+        profiles[name.upper()] = {
+            "action_families": numbered_counts("action", 41),
+            "executed_counterfactual_pairs": counterfactual_pairs,
+            "payments": numbered_counts("payment", 4),
+            "policy_contract_sha256": candidate["policy_contract_sha256"],
+            "policy_id": candidate["id"],
+            "prepared_input_contract": (
+                "information-key+legal-actions+belief-signature-v1"
+            ),
+            "seats": {"0": 1, "1": 1},
+            "structurally_closed_pairs": 5,
+            "unique_decisions": 1,
+            "viewers": {"0": 1, "1": 1},
+            "wonders": numbered_counts("W", 16),
+        }
+    return {
+        "contract": "ismcts-search-closure-v1",
+        "counterexample": None,
+        "observation": {
+            "action_families": numbered_counts("action", 41),
+            "contract": "observation-closed-v1",
+            "corpus_games": 512,
+            "counterexample": None,
+            "counterfactual_pairs": 5,
+            "cross_wonder_contracts": numbered_counts("wonder_contract", 10),
+            "decision_roots": 1,
+            "disclosure_transitions": numbered_counts("disclosure", 6),
+            "field_families": numbered_counts("field", 1),
+            "node_kinds": numbered_counts("node", 1),
+            "private_action_families": numbered_counts("private_action", 5),
+            "rules_visibility": "rules-visible-v1",
+            "seats": {"0": 1, "1": 1},
+            "viewers": {"0": 1, "1": 1},
+            "wonders": numbered_counts("W", 16),
+        },
+        "profiles": profiles,
+        "public_distinctions": 1,
+    }
+
+
+def calibration_input():
+    policy_map = policies()
+    closure = search_closure(policy_map)
+    profiles = []
+    closure_hash = canonical_sha256(closure)
+    for index, name in enumerate(("l0", "l1", "l2", "l3")):
+        token = f"ismcts:{name}"
+        candidate = policy_map[token]
+        opponent = policy_map["one_step:v1"]
+        contract = candidate["policy_contract_sha256"]
+        benchmark = {
+            "benchmark_contract": "ismcts-single-decision-benchmark:v1",
+            "profile": name,
+            "policy_contract_sha256": contract,
+            "policy_id": candidate["id"],
+            "category_counts": BENCHMARK_CATEGORIES,
+            "decision_count": 125,
+            "p50_ms": 20.0 + index,
+            "p95_ms": 50.0 + index,
+            "max_ms": 70.0 + index,
+            "peak_rss_bytes": 1000000 + index,
+            "illegal_action_count": 0,
+            "non_finite_count": 0,
+            "checksum": f"{index + 1:016x}",
+        }
+        raw = payload(
+            candidate_token=token,
+            opponent_token="one_step:v1",
+            evaluation_set="tune",
+            root_start=20000,
+            root_count=64,
+        )
+        raw["candidate_artifact_sha256"] = None
+        raw["opponent_artifact_sha256"] = None
+        tune = {
+            "report_version": 2,
+            "evaluation_set": "Tune",
+            "candidate": {
+                "policy_id": candidate["id"],
+                "policy_hash": candidate["policy_hash"],
+                "token": token,
+                "kind": candidate["policy_kind"],
+                "policy_contract_sha256": contract,
+                "policy_canonical_bytes": candidate["policy_canonical_bytes"],
+                "artifact_sha256": None,
+            },
+            "opponent": {
+                "policy_id": opponent["id"],
+                "policy_hash": opponent["policy_hash"],
+                "token": opponent["token"],
+                "kind": opponent["policy_kind"],
+                "policy_contract_sha256": opponent[
+                    "policy_contract_sha256"
+                ],
+                "policy_canonical_bytes": opponent[
+                    "policy_canonical_bytes"
+                ],
+                "artifact_sha256": None,
+            },
+            "runner": {
+                "sha256": "e" * 64,
+                "manifest_sha256": f"{index + 1:064x}",
+                **PROTOCOL,
+                "peak_rss_kb": 1234,
+            },
+            "evaluation_roots": [20000, 20063],
+            "summary": summarize_runner_output(raw),
+            "games": raw["games"],
+        }
+        profiles.append(
+            {
+                "profile": name,
+                "policy_contract_sha256": contract,
+                "tactical_pass": True,
+                "search_closure_pass": True,
+                "search_closure_sha256": closure_hash,
+                "benchmarks": [copy.deepcopy(benchmark) for _ in range(5)],
+                "tune_report": tune,
+            }
+        )
+    return {
+        "selection_input_version": 1,
+        "search_closure": closure,
+        "profiles": profiles,
+    }
+
+
+def tune_summary(report):
+    raw = {key: report["runner"][key] for key in PROTOCOL}
+    for name in ("candidate", "opponent"):
+        source = report[name]
+        raw.update(
+            prefixed(
+                {
+                    "id": source["policy_id"],
+                    "token": source["token"],
+                    "policy_hash": source["policy_hash"],
+                    "policy_kind": source["kind"],
+                    "policy_contract_sha256": source[
+                        "policy_contract_sha256"
+                    ],
+                    "policy_canonical_bytes": source[
+                        "policy_canonical_bytes"
+                    ],
+                },
+                name,
+            )
+        )
+        raw[f"{name}_artifact_sha256"] = source["artifact_sha256"]
+    raw.update(
+        {
+            "evaluation_set": "tune",
+            "root_start": 20000,
+            "root_count": 64,
+            "peak_rss_kb": report["runner"]["peak_rss_kb"],
+            "games": report["games"],
+        }
+    )
+    return summarize_runner_output(raw)
 
 
 class AgentEvaluationTest(unittest.TestCase):
@@ -815,6 +1006,213 @@ class AgentEvaluationTest(unittest.TestCase):
         self.assertEqual(report["evaluation_set"], "Tune")
         self.assertEqual(report["evaluation_roots"], [20000, 20000])
         self.assertEqual(report["candidate"]["kind"], "builtin_deterministic")
+
+    def test_select_search_profile_filters_and_uses_exact_equivalence_band(self):
+        limit = 4 * 1024**3
+        profiles = [
+            {
+                "profile": "l0",
+                "tactical_pass": True,
+                "median_p95_ms": 40.0,
+                "max_p95_ms": 90.0,
+                "peak_rss_bytes": limit - 1,
+                "tune_paired_mean_score": 0.60,
+            },
+            {
+                "profile": "l1",
+                "tactical_pass": True,
+                "median_p95_ms": 50.0,
+                "max_p95_ms": 100.0,
+                "peak_rss_bytes": limit - 1,
+                "tune_paired_mean_score": 0.61,
+            },
+            {
+                "profile": "l2",
+                "tactical_pass": True,
+                "median_p95_ms": 80.01,
+                "max_p95_ms": 90.0,
+                "peak_rss_bytes": limit - 1,
+                "tune_paired_mean_score": 0.90,
+            },
+            {
+                "profile": "l3",
+                "tactical_pass": True,
+                "median_p95_ms": 30.0,
+                "max_p95_ms": 90.0,
+                "peak_rss_bytes": limit,
+                "tune_paired_mean_score": 0.90,
+            },
+        ]
+        self.assertEqual(select_search_profile(profiles)["profile"], "l0")
+        profiles[0]["median_p95_ms"] = 50.0
+        profiles[1]["median_p95_ms"] = 50.0
+        self.assertEqual(select_search_profile(profiles)["profile"], "l0")
+        profiles[0]["tactical_pass"] = False
+        self.assertEqual(select_search_profile(profiles)["profile"], "l1")
+        profiles[1]["max_p95_ms"] = 100.01
+        with self.assertRaisesRegex(EvaluationError, "no eligible"):
+            select_search_profile(profiles)
+
+    def test_build_search_profile_selection_validates_and_sorts_input(self):
+        value = calibration_input()
+        expected_hash = value["profiles"][0]["tune_report"]["summary"][
+            "canonical_result_sha256"
+        ]
+        value["profiles"].reverse()
+        result = build_search_profile_selection(value)
+        self.assertEqual(result["selected_profile"], "l0")
+        self.assertEqual(
+            [item["profile"] for item in result["profiles"]],
+            ["l0", "l1", "l2", "l3"],
+        )
+        self.assertEqual(result["selection_rule_version"], "ismcts-selection:v1")
+        self.assertEqual(result["profiles"][0]["benchmark"]["record_count"], 5)
+        self.assertEqual(result["profiles"][0]["eligibility_reasons"], [])
+        self.assertEqual(
+            result["profiles"][0]["tune"]["canonical_result_sha256"],
+            expected_hash,
+        )
+
+    def test_build_search_profile_selection_rejects_invalid_evidence(self):
+        base = calibration_input()
+        cases = {}
+        version = copy.deepcopy(base)
+        version["selection_input_version"] = 1.0
+        cases["selection input"] = version
+        missing = copy.deepcopy(base)
+        missing["profiles"].pop()
+        cases["exactly four"] = missing
+        duplicate = copy.deepcopy(base)
+        duplicate["profiles"][3]["profile"] = "l2"
+        cases["profile set"] = duplicate
+        records = copy.deepcopy(base)
+        records["profiles"][0]["benchmarks"].pop()
+        cases["five benchmark"] = records
+        contract = copy.deepcopy(base)
+        contract["profiles"][0]["tune_report"]["candidate"][
+            "policy_contract_sha256"
+        ] = "f" * 64
+        cases["policy contract"] = contract
+        duplicate_contract = copy.deepcopy(base)
+        repeated = duplicate_contract["profiles"][0]["policy_contract_sha256"]
+        duplicate_contract["profiles"][1]["policy_contract_sha256"] = repeated
+        for benchmark in duplicate_contract["profiles"][1]["benchmarks"]:
+            benchmark["policy_contract_sha256"] = repeated
+            benchmark["policy_id"] = int(repeated[:16], 16)
+        source_candidate = duplicate_contract["profiles"][0]["tune_report"][
+            "candidate"
+        ]
+        target_candidate = duplicate_contract["profiles"][1]["tune_report"][
+            "candidate"
+        ]
+        for field in (
+            "policy_id",
+            "policy_hash",
+            "policy_contract_sha256",
+            "policy_canonical_bytes",
+        ):
+            target_candidate[field] = source_candidate[field]
+        duplicate_contract["profiles"][1]["tune_report"][
+            "summary"
+        ] = tune_summary(duplicate_contract["profiles"][1]["tune_report"])
+        duplicate_contract["search_closure"]["profiles"]["L1"][
+            "policy_contract_sha256"
+        ] = repeated
+        duplicate_contract["search_closure"]["profiles"]["L1"][
+            "policy_id"
+        ] = int(repeated[:16], 16)
+        duplicate_closure_hash = canonical_sha256(
+            duplicate_contract["search_closure"]
+        )
+        for profile in duplicate_contract["profiles"]:
+            profile["search_closure_sha256"] = duplicate_closure_hash
+        cases["unique policy contracts"] = duplicate_contract
+        roots = copy.deepcopy(base)
+        roots["profiles"][0]["tune_report"]["evaluation_roots"] = [20064, 20127]
+        cases["Tune root"] = roots
+        tune_version = copy.deepcopy(base)
+        tune_version["profiles"][0]["tune_report"]["report_version"] = 2.0
+        cases["Tune report version"] = tune_version
+        tactical = copy.deepcopy(base)
+        tactical["profiles"][0]["tactical_pass"] = False
+        cases["tactical"] = tactical
+        closure = copy.deepcopy(base)
+        closure["profiles"][0]["search_closure_pass"] = False
+        cases["closure"] = closure
+        closure_hash = copy.deepcopy(base)
+        closure_hash["profiles"][0]["search_closure_sha256"] = "b" * 64
+        cases["closure hash"] = closure_hash
+        self_reported_closure = copy.deepcopy(base)
+        for profile in self_reported_closure["profiles"]:
+            profile["search_closure_sha256"] = "a" * 64
+        cases["does not match evidence"] = self_reported_closure
+        closure_counterexample = copy.deepcopy(base)
+        closure_counterexample["search_closure"]["counterexample"] = {
+            "first_unequal": "fixture"
+        }
+        cases["closure counterexample"] = closure_counterexample
+        incomplete_corpus = copy.deepcopy(base)
+        incomplete_corpus["search_closure"]["observation"]["corpus_games"] = 511
+        incomplete_hash = canonical_sha256(incomplete_corpus["search_closure"])
+        for profile in incomplete_corpus["profiles"]:
+            profile["search_closure_sha256"] = incomplete_hash
+        cases["512 corpus games"] = incomplete_corpus
+        closure_contract = copy.deepcopy(base)
+        evidence = closure_contract["search_closure"]["profiles"]["L0"]
+        evidence["policy_contract_sha256"] = "f" * 64
+        evidence["policy_id"] = int(("f" * 64)[:16], 16)
+        evidence_hash = canonical_sha256(closure_contract["search_closure"])
+        for profile in closure_contract["profiles"]:
+            profile["search_closure_sha256"] = evidence_hash
+        cases["closure policy contract"] = closure_contract
+        summary = copy.deepcopy(base)
+        summary["profiles"][0]["tune_report"]["summary"][
+            "paired_mean_score"
+        ] = 1.0
+        cases["Tune summary"] = summary
+        hidden_root = copy.deepcopy(base)
+        hidden_root["profiles"][0]["tune_report"]["games"][0][
+            "root_seed"
+        ] = 20064
+        cases["root|pair"] = hidden_root
+        runner = copy.deepcopy(base)
+        runner["profiles"][1]["tune_report"]["runner"]["sha256"] = "d" * 64
+        cases["runner contract"] = runner
+        for message, invalid in cases.items():
+            with self.subTest(message=message), self.assertRaisesRegex(
+                EvaluationError, message
+            ):
+                build_search_profile_selection(invalid)
+
+    def test_selection_requires_tune_only_for_performance_eligible_profiles(self):
+        value = calibration_input()
+        value["profiles"][3]["benchmarks"][0]["p95_ms"] = 101.0
+        value["profiles"][3]["benchmarks"][0]["max_ms"] = 110.0
+        value["profiles"][3]["tune_report"] = None
+        result = build_search_profile_selection(value)
+        l3 = result["profiles"][3]
+        self.assertFalse(l3["eligible"])
+        self.assertEqual(l3["eligibility_reasons"], ["max_p95_ms"])
+        self.assertIsNone(l3["tune"])
+        missing = calibration_input()
+        missing["profiles"][0]["tune_report"] = None
+        with self.assertRaisesRegex(EvaluationError, "Tune report"):
+            build_search_profile_selection(missing)
+
+    def test_selection_file_is_atomic_and_rejects_holdout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "input.json"
+            output = root / "nested" / "selection.json"
+            source.write_text(json.dumps(calibration_input()))
+            result = select_search_profile_file(source, output)
+            self.assertEqual(json.loads(output.read_text()), result)
+            value = calibration_input()
+            value["profiles"][0]["tune_report"]["evaluation_set"] = "Holdout"
+            source.write_text(json.dumps(value))
+            with self.assertRaisesRegex(EvaluationError, "Tune report set"):
+                select_search_profile_file(source, output)
+            self.assertEqual(json.loads(output.read_text()), result)
 
     def test_progress_line_reports_roots_games_elapsed_and_eta(self):
         output = io.StringIO()
