@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <exception>
 #include <future>
@@ -954,6 +955,82 @@ std::string OneStepCanonicalBytes() {
          std::string(generated::kWonderContractSha256);
 }
 
+constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
+    {"ismcts:l0", 64, 8, 256},
+    {"ismcts:l1", 128, 12, 1024},
+    {"ismcts:l2", 256, 16, 4096},
+    {"ismcts:l3", 512, 24, 16384},
+}};
+
+constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
+    "3003b9906cec0a9e93641a11d833ac70e050045a75ff00128d16d1550732495f",
+    "dd9c704411142d0c5d4f70ca4a38a929c900028597a31cc31e9b7f0f5e68a630",
+    "dd529f6450ec755a75a6a979b46f757e05c449bd26e9e545c8ae0f54110b40ba",
+    "ec432ef8444cb0e07a79253c07d91fb4ab08d649b471860f0bb2f2cee79c83d0",
+}};
+
+std::size_t IsmctsProfileIndex(IsmctsProfile profile) {
+  switch (profile) {
+    case IsmctsProfile::kL0:
+      return 0;
+    case IsmctsProfile::kL1:
+      return 1;
+    case IsmctsProfile::kL2:
+      return 2;
+    case IsmctsProfile::kL3:
+      return 3;
+  }
+  throw std::invalid_argument("unknown ISMCTS profile");
+}
+
+}
+
+const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
+  return kIsmctsConfigs[IsmctsProfileIndex(profile)];
+}
+
+std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
+  const IsmctsConfig& config = GetIsmctsConfig(profile);
+  return std::string("ismcts:v1\nprofile=") + std::string(config.token) +
+         "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
+         "world-id=full-synthetic-state-v3\n"
+         "knowledge=canonical-information-state-v1\n"
+         "root-proof=bounded-information-frontier-v1\n"
+         "proof-control-period=until-opponent-control-v1\n"
+         "proof-transitions-per-root-action=" +
+         std::to_string(config.proof_transitions_per_root_action) +
+         "\nsimulations=" + std::to_string(config.simulations) +
+         "\nmaximum-choice-depth=" +
+         std::to_string(config.maximum_choice_depth) +
+         "\nuct=sqrt(2)\nbranching-node=multi-action-choice-v1\n"
+         "single-action-prefix=forced-transition-no-depth-v1\n"
+         "chance-ordinal=per-simulation-v1\n"
+         "transition-guard=max-game-length-v1\n"
+         "node-key=player-information-state-v1\n"
+         "expansion=lowest-unvisited-action-id-v1\n"
+         "root-tie-break=visits-mean-smallest-action-id-v1\n"
+         "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
+         "simulation-stream=splitmix64-ismcts-belief-v1\n"
+         "chance-stream=splitmix64-ismcts-chance-v1\nstate=" +
+         std::string(kStateSchemaSha256) + "\naction=" +
+         std::string(kGameActionRegistrySha256) + "\nmaterial=" +
+         std::string(generated::kMaterialSha256) + "\nwonder=" +
+         std::string(generated::kWonderContractSha256);
+}
+
+std::string_view IsmctsPolicyContractSha256(IsmctsProfile profile) {
+  return kIsmctsPolicyHashes[IsmctsProfileIndex(profile)];
+}
+
+std::uint64_t IsmctsPolicyId(IsmctsProfile profile) {
+  const std::string_view hash = IsmctsPolicyContractSha256(profile);
+  std::uint64_t id = 0;
+  const auto [end, error] =
+      std::from_chars(hash.data(), hash.data() + 16, id, 16);
+  if (error != std::errc() || end != hash.data() + 16) {
+    throw std::logic_error("invalid ISMCTS policy hash");
+  }
+  return id;
 }
 
 std::uint64_t GreedyPolicyId() {

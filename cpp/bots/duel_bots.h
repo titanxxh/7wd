@@ -2,12 +2,35 @@
 #define SEVEN_WONDERS_DUEL_CPP_BOTS_DUEL_BOTS_H_
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <utility>
 
 #include "open_spiel/spiel_bots.h"
 
 namespace open_spiel::seven_wonders_duel {
+
+enum class IsmctsProfile : std::uint8_t {
+  kL0,
+  kL1,
+  kL2,
+  kL3,
+};
+
+struct IsmctsConfig {
+  std::string_view token;
+  std::uint64_t simulations;
+  std::uint64_t maximum_choice_depth;
+  std::uint64_t proof_transitions_per_root_action;
+
+  friend constexpr bool operator==(const IsmctsConfig&,
+                                   const IsmctsConfig&) = default;
+};
+
+const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile);
+std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile);
+std::string_view IsmctsPolicyContractSha256(IsmctsProfile profile);
+std::uint64_t IsmctsPolicyId(IsmctsProfile profile);
 
 std::uint64_t GreedyPolicyId();
 std::string_view GreedyPolicyHash();

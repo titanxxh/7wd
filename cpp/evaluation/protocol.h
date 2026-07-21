@@ -15,6 +15,12 @@ inline constexpr std::uint64_t kPolicySplitId = 0x504F4C4943590001ULL;
 inline constexpr std::uint64_t kBeliefSplitId = 0x42454C4945460001ULL;
 inline constexpr std::uint64_t kPlanningChanceSplitId =
     0x504C414E43480001ULL;
+inline constexpr std::uint64_t kIsmctsSplitId =
+    0x49534D4354530001ULL;
+inline constexpr std::uint64_t kIsmctsBeliefLane =
+    0x42454C4945460001ULL;
+inline constexpr std::uint64_t kIsmctsChanceLane =
+    0x4348414E43450001ULL;
 inline constexpr std::uint64_t kUniformPolicyId =
     0x554E49464F524D01ULL;
 
@@ -50,6 +56,38 @@ inline constexpr std::uint64_t PlanningChanceWord(
   word = SplitMix64(word ^ world_id);
   word = SplitMix64(word ^ depth);
   return SplitMix64(word ^ invocation_index);
+}
+
+inline constexpr std::uint64_t IsmctsBeliefWord(
+    std::uint64_t policy_id, std::uint64_t knowledge_hash,
+    std::uint64_t simulation_index) {
+  std::uint64_t word = SplitMix64(policy_id ^ kIsmctsSplitId);
+  word = SplitMix64(word ^ knowledge_hash);
+  word = SplitMix64(word ^ simulation_index);
+  return SplitMix64(word ^ kIsmctsBeliefLane);
+}
+
+inline std::uint64_t IsmctsChanceWord(
+    std::uint64_t policy_id, std::uint64_t knowledge_hash,
+    std::uint64_t simulation_index, std::uint64_t semantic_scope_id,
+    std::uint64_t invocation_index, std::uint64_t chance_ordinal,
+    const std::vector<std::uint16_t>& sorted_candidate_ids) {
+  if (!std::is_sorted(sorted_candidate_ids.begin(),
+                      sorted_candidate_ids.end())) {
+    throw std::invalid_argument("ISMCTS chance candidate IDs must be sorted");
+  }
+  std::uint64_t word = SplitMix64(policy_id ^ kIsmctsSplitId);
+  word = SplitMix64(word ^ knowledge_hash);
+  word = SplitMix64(word ^ simulation_index);
+  word = SplitMix64(word ^ kIsmctsChanceLane);
+  word = SplitMix64(word ^ semantic_scope_id);
+  word = SplitMix64(word ^ invocation_index);
+  word = SplitMix64(word ^ chance_ordinal);
+  word = SplitMix64(word ^ sorted_candidate_ids.size());
+  for (std::uint16_t candidate : sorted_candidate_ids) {
+    word = SplitMix64(word ^ candidate);
+  }
+  return word;
 }
 
 inline std::uint64_t ChanceWord(

@@ -1,7 +1,11 @@
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "cpp/bots/duel_bots.h"
@@ -16,11 +20,44 @@ void Check(bool condition) {
   }
 }
 
+std::string ExpectedIsmctsCanonicalBytes(
+    std::string_view profile, std::uint64_t simulations,
+    std::uint64_t maximum_choice_depth,
+    std::uint64_t proof_transitions_per_root_action) {
+  return std::string("ismcts:v1\nprofile=") + std::string(profile) +
+         "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
+         "world-id=full-synthetic-state-v3\n"
+         "knowledge=canonical-information-state-v1\n"
+         "root-proof=bounded-information-frontier-v1\n"
+         "proof-control-period=until-opponent-control-v1\n"
+         "proof-transitions-per-root-action=" +
+         std::to_string(proof_transitions_per_root_action) +
+         "\nsimulations=" + std::to_string(simulations) +
+         "\nmaximum-choice-depth=" +
+         std::to_string(maximum_choice_depth) +
+         "\nuct=sqrt(2)\nbranching-node=multi-action-choice-v1\n"
+         "single-action-prefix=forced-transition-no-depth-v1\n"
+         "chance-ordinal=per-simulation-v1\n"
+         "transition-guard=max-game-length-v1\n"
+         "node-key=player-information-state-v1\n"
+         "expansion=lowest-unvisited-action-id-v1\n"
+         "root-tie-break=visits-mean-smallest-action-id-v1\n"
+         "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
+         "simulation-stream=splitmix64-ismcts-belief-v1\n"
+         "chance-stream=splitmix64-ismcts-chance-v1\n"
+         "state=9682e9b504750786d15fa744f4b53d0914034bc915485941c7264d01d9fc67ef\n"
+         "action=9bc81570c4362c352d2e6a39c7174bdbfc3b0b2d5213cdcaec062fcc388751f3\n"
+         "material=dd15a1e9076ee6dac3e33b43138774c3d7d8117fa551ce3be8a7f1fe61496a1d\n"
+         "wonder=ad0ef371db4bbcee70a366bca22f68a767c439ffa9835ecbd8f5ef1d8bb08a52";
+}
+
 }
 
 int main() {
   using duel::evaluation::BeliefWord;
   using duel::evaluation::ChanceWord;
+  using duel::evaluation::IsmctsBeliefWord;
+  using duel::evaluation::IsmctsChanceWord;
   using duel::evaluation::PlanningChanceWord;
   using duel::evaluation::PolicyWord;
   using duel::evaluation::SampleIndex;
@@ -43,6 +80,25 @@ int main() {
   Check(BeliefWord(knowledge_hash, 7) == 0x9730E05796A1FACCULL);
   Check(PlanningChanceWord(knowledge_hash, 42, 3, 1, 9) ==
         0x02295E4C5496C23BULL);
+  Check(IsmctsBeliefWord(0x123456789ABCDEF0ULL, knowledge_hash, 7) ==
+        0x4FA7CC1828DB683EULL);
+  Check(IsmctsChanceWord(0x123456789ABCDEF0ULL, knowledge_hash, 7,
+                         26, 9, 2, {1, 2, 3}) ==
+        0xEFFFE8629AD4C713ULL);
+  Check(duel::evaluation::kChanceSplitId ==
+        0x4348414E43450001ULL);
+  Check(duel::evaluation::kPolicySplitId ==
+        0x504F4C4943590001ULL);
+  Check(duel::evaluation::kBeliefSplitId ==
+        0x42454C4945460001ULL);
+  Check(duel::evaluation::kPlanningChanceSplitId ==
+        0x504C414E43480001ULL);
+  Check(duel::evaluation::kIsmctsSplitId ==
+        0x49534D4354530001ULL);
+  Check(duel::evaluation::kIsmctsBeliefLane ==
+        0x42454C4945460001ULL);
+  Check(duel::evaluation::kIsmctsChanceLane ==
+        0x4348414E43450001ULL);
   Check(duel::evaluation::kChanceSplitId !=
         duel::evaluation::kPolicySplitId);
   Check(duel::evaluation::kChanceSplitId !=
@@ -65,6 +121,57 @@ int main() {
         0x770259415840D80EULL);
   Check(open_spiel::seven_wonders_duel::OneStepPolicyHash() ==
         "770259415840d80e");
+
+  using open_spiel::seven_wonders_duel::GetIsmctsConfig;
+  using open_spiel::seven_wonders_duel::IsmctsConfig;
+  using open_spiel::seven_wonders_duel::IsmctsPolicyCanonicalBytes;
+  using open_spiel::seven_wonders_duel::IsmctsPolicyContractSha256;
+  using open_spiel::seven_wonders_duel::IsmctsPolicyId;
+  using open_spiel::seven_wonders_duel::IsmctsProfile;
+  Check(GetIsmctsConfig(IsmctsProfile::kL0) ==
+        IsmctsConfig{"ismcts:l0", 64, 8, 256});
+  Check(GetIsmctsConfig(IsmctsProfile::kL1) ==
+        IsmctsConfig{"ismcts:l1", 128, 12, 1024});
+  Check(GetIsmctsConfig(IsmctsProfile::kL2) ==
+        IsmctsConfig{"ismcts:l2", 256, 16, 4096});
+  Check(GetIsmctsConfig(IsmctsProfile::kL3) ==
+        IsmctsConfig{"ismcts:l3", 512, 24, 16384});
+  const std::array<IsmctsProfile, 4> profiles{
+      IsmctsProfile::kL0, IsmctsProfile::kL1,
+      IsmctsProfile::kL2, IsmctsProfile::kL3};
+  const std::array<std::string_view, 4> hashes{
+      "3003b9906cec0a9e93641a11d833ac70e050045a75ff00128d16d1550732495f",
+      "dd9c704411142d0c5d4f70ca4a38a929c900028597a31cc31e9b7f0f5e68a630",
+      "dd529f6450ec755a75a6a979b46f757e05c449bd26e9e545c8ae0f54110b40ba",
+      "ec432ef8444cb0e07a79253c07d91fb4ab08d649b471860f0bb2f2cee79c83d0"};
+  const std::array<std::uint64_t, 4> ids{
+      0x3003B9906CEC0A9EULL, 0xDD9C704411142D0CULL,
+      0xDD529F6450EC755AULL, 0xEC432EF8444CB0E0ULL};
+  for (std::size_t index = 0; index < profiles.size(); ++index) {
+    const IsmctsConfig& config = GetIsmctsConfig(profiles[index]);
+    Check(IsmctsPolicyCanonicalBytes(profiles[index]) ==
+          ExpectedIsmctsCanonicalBytes(
+              config.token, config.simulations,
+              config.maximum_choice_depth,
+              config.proof_transitions_per_root_action));
+    Check(IsmctsPolicyContractSha256(profiles[index]) == hashes[index]);
+    Check(IsmctsPolicyId(profiles[index]) == ids[index]);
+  }
+  bool invalid_profile_rejected = false;
+  try {
+    GetIsmctsConfig(static_cast<IsmctsProfile>(4));
+  } catch (const std::invalid_argument&) {
+    invalid_profile_rejected = true;
+  }
+  Check(invalid_profile_rejected);
+  bool unsorted_candidates_rejected = false;
+  try {
+    IsmctsChanceWord(0x123456789ABCDEF0ULL, knowledge_hash, 7,
+                     26, 9, 2, {2, 1});
+  } catch (const std::invalid_argument&) {
+    unsorted_candidates_rejected = true;
+  }
+  Check(unsorted_candidates_rejected);
 
   Check(SampleIndex({0.2, 0.3, 0.5}, 0.0) == 0);
   Check(SampleIndex({0.2, 0.3, 0.5}, 0.2) == 1);
