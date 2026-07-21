@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "cpp/bots/duel_bots.h"
 #include "cpp/evaluation/protocol.h"
 
@@ -56,13 +58,21 @@ std::string ExpectedIsmctsCanonicalBytes(
 int main() {
   using duel::evaluation::BeliefWord;
   using duel::evaluation::ChanceWord;
+  using duel::evaluation::CanonicalTraceRecord;
+  using duel::evaluation::EvaluationRootDomain;
+  using duel::evaluation::EvaluationSet;
   using duel::evaluation::IsmctsBeliefWord;
   using duel::evaluation::IsmctsChanceWord;
+  using duel::evaluation::IsRootRangeInDomain;
   using duel::evaluation::PlanningChanceWord;
+  using duel::evaluation::PolicyKind;
+  using duel::evaluation::PolicyRuntimeContract;
   using duel::evaluation::PolicyWord;
   using duel::evaluation::SampleIndex;
   using duel::evaluation::SplitMix64;
   using duel::evaluation::StableBytesHash;
+  using duel::evaluation::StableTraceAppend;
+  using duel::evaluation::StableTraceStart;
 
   Check(SplitMix64(0) == 0xE220A8397B1DCDAFULL);
   Check(SplitMix64(1) == 0x910A2DEC89025CC1ULL);
@@ -77,6 +87,43 @@ int main() {
   const std::uint64_t knowledge_hash =
       StableBytesHash("duel-information-v1");
   Check(knowledge_hash == 0xD25DC83C5AD1C6B2ULL);
+  std::uint64_t trace = StableTraceStart();
+  trace = StableTraceAppend(trace,
+                            R"({"decision_index":0,"verbose":{"action":7}})");
+  Check(trace == 0xEE0CE2BE457E9A0CULL);
+  trace = StableTraceAppend(trace,
+                            R"({"decision_index":1,"verbose":{"action":9}})");
+  Check(trace == 0xD1DEB18699F29C30ULL);
+  const nlohmann::json verbose_with_timing = nlohmann::json::parse(
+      R"({"action":7,"decision_ns":11,)"
+      R"("nested":{"timing":{"elapsed_ns":12},"value":2},)"
+      R"("thread_schedule":"worker-1","value":1})");
+  Check(CanonicalTraceRecord(3, verbose_with_timing) ==
+        R"({"decision_index":3,"verbose":{"action":7,"nested":{"value":2},"value":1}})");
+  Check(PolicyRuntimeContract(PolicyKind::kBuiltinStochastic) ==
+        duel::evaluation::PolicyRuntime{"builtin_stochastic", true, false,
+                                        false});
+  Check(PolicyRuntimeContract(PolicyKind::kBuiltinDeterministic) ==
+        duel::evaluation::PolicyRuntime{"builtin_deterministic", false, true,
+                                        false});
+  Check(PolicyRuntimeContract(PolicyKind::kTorchscriptStochastic) ==
+        duel::evaluation::PolicyRuntime{"torchscript_stochastic", true, false,
+                                        true});
+  Check(EvaluationRootDomain(EvaluationSet::kTune) ==
+        duel::evaluation::RootDomain{20000, 20064});
+  Check(EvaluationRootDomain(EvaluationSet::kHoldout) ==
+        duel::evaluation::RootDomain{20064, 20128});
+  Check(EvaluationRootDomain(EvaluationSet::kValidation) ==
+        duel::evaluation::RootDomain{30000, 30256});
+  Check(IsRootRangeInDomain(EvaluationSet::kTune, 20000, 64));
+  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 20064, 64));
+  Check(IsRootRangeInDomain(EvaluationSet::kValidation, 30000, 256));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 20000, 0));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 20063, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 20063, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 30255, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 40000, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, UINT64_MAX, 1));
   Check(BeliefWord(knowledge_hash, 7) == 0x9730E05796A1FACCULL);
   Check(PlanningChanceWord(knowledge_hash, 42, 3, 1, 9) ==
         0x02295E4C5496C23BULL);

@@ -5,8 +5,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 namespace duel::evaluation {
 
@@ -31,13 +35,121 @@ inline constexpr std::uint64_t SplitMix64(std::uint64_t value) {
   return mixed ^ (mixed >> 31);
 }
 
-inline constexpr std::uint64_t StableBytesHash(std::string_view value) {
-  std::uint64_t hash = 0xCBF29CE484222325ULL;
+inline constexpr std::uint64_t StableBytesHashUpdate(std::uint64_t hash,
+                                                     std::string_view value) {
   for (unsigned char byte : value) {
     hash ^= byte;
     hash *= 0x100000001B3ULL;
   }
   return hash;
+}
+
+inline constexpr std::uint64_t StableBytesHash(std::string_view value) {
+  return StableBytesHashUpdate(0xCBF29CE484222325ULL, value);
+}
+
+inline constexpr std::uint64_t StableTraceStart() {
+  return StableBytesHash("evaluation-trace:v2");
+}
+
+inline constexpr std::uint64_t StableTraceAppend(std::uint64_t hash,
+                                                 std::string_view record) {
+  const std::uint64_t length = record.size();
+  for (int shift = 56; shift >= 0; shift -= 8) {
+    hash ^= static_cast<unsigned char>(length >> shift);
+    hash *= 0x100000001B3ULL;
+  }
+  return StableBytesHashUpdate(hash, record);
+}
+
+enum class PolicyKind {
+  kBuiltinStochastic,
+  kBuiltinDeterministic,
+  kTorchscriptStochastic,
+};
+
+struct PolicyRuntime {
+  std::string_view name;
+  bool probability_sampling;
+  bool verbose_trace;
+  bool information_inference_timing;
+
+  friend constexpr bool operator==(const PolicyRuntime&,
+                                   const PolicyRuntime&) = default;
+};
+
+inline constexpr PolicyRuntime PolicyRuntimeContract(PolicyKind kind) {
+  switch (kind) {
+  case PolicyKind::kBuiltinStochastic:
+    return {"builtin_stochastic", true, false, false};
+  case PolicyKind::kBuiltinDeterministic:
+    return {"builtin_deterministic", false, true, false};
+  case PolicyKind::kTorchscriptStochastic:
+    return {"torchscript_stochastic", true, false, true};
+  }
+  throw std::invalid_argument("unknown policy kind");
+}
+
+inline bool IsTimingField(std::string_view name) {
+  return name == "timing" || name == "thread_schedule" ||
+         name.ends_with("_ns");
+}
+
+inline void RemoveTimingFields(nlohmann::json& value) {
+  if (value.is_object()) {
+    for (auto field = value.begin(); field != value.end();) {
+      if (IsTimingField(field.key())) {
+        field = value.erase(field);
+      } else {
+        RemoveTimingFields(field.value());
+        ++field;
+      }
+    }
+  } else if (value.is_array()) {
+    for (nlohmann::json& entry : value) RemoveTimingFields(entry);
+  }
+}
+
+inline std::string CanonicalTraceRecord(std::uint64_t decision_index,
+                                        nlohmann::json verbose) {
+  RemoveTimingFields(verbose);
+  return nlohmann::json{{"decision_index", decision_index},
+                        {"verbose", std::move(verbose)}}
+      .dump();
+}
+
+enum class EvaluationSet {
+  kTune,
+  kHoldout,
+  kValidation,
+};
+
+struct RootDomain {
+  std::uint64_t begin;
+  std::uint64_t end;
+
+  friend constexpr bool operator==(const RootDomain&,
+                                   const RootDomain&) = default;
+};
+
+inline constexpr RootDomain EvaluationRootDomain(EvaluationSet set) {
+  switch (set) {
+  case EvaluationSet::kTune:
+    return {20000, 20064};
+  case EvaluationSet::kHoldout:
+    return {20064, 20128};
+  case EvaluationSet::kValidation:
+    return {30000, 30256};
+  }
+  throw std::invalid_argument("unknown evaluation set");
+}
+
+inline constexpr bool IsRootRangeInDomain(EvaluationSet set,
+                                          std::uint64_t root_start,
+                                          std::uint64_t root_count) {
+  const RootDomain domain = EvaluationRootDomain(set);
+  return root_count > 0 && root_start >= domain.begin &&
+         root_start < domain.end && root_count <= domain.end - root_start;
 }
 
 inline constexpr std::uint64_t BeliefWord(std::uint64_t knowledge_hash,
