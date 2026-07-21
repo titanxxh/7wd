@@ -1,16 +1,23 @@
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <optional>
 #include <set>
 #include <source_location>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -33,8 +40,9 @@ void Check(
     bool condition,
     std::source_location location = std::source_location::current()) {
   if (!condition) {
-    std::cerr << "check failed at line " << location.line() << "\n";
-    std::exit(1);
+    throw
+    std::runtime_error( "check failed at line " +
+                             std::to_string( location.line()));
   }
 }
 
@@ -232,6 +240,40 @@ constexpr std::array<DecisionLocator, 16> kWonderLocators{{
     {100000, 37}, {100000, 35}, {100006, 11}, {100000, 40},
 }};
 
+struct NamedLocator {
+  std::string_view name;
+  DecisionLocator locator;
+};
+
+constexpr std::array<NamedLocator, 5> kPrivateActionLocators{{
+    {"prepare_conspiracy", {100000, 9}},
+    {"private_progress_choice", {100000, 22}},
+    {"age_one_divinity_choice", {100000, 12}},
+    {"private_progress_lock", {100018, 33}},
+    {"choose_conspiracy", {100000, 6}},
+}};
+
+constexpr std::array<generated::ActionKind, 5> kPrivateActionKinds{{
+    generated::ActionKind::kPrepareConspiracy,
+    generated::ActionKind::kChooseProgressTokenFromBox,
+    generated::ActionKind::kChooseAndPlaceDivinity,
+    generated::ActionKind::kLockProgressToken,
+    generated::ActionKind::kChooseConspiracy,
+}};
+
+constexpr std::array<NamedLocator, 10> kCrossWonderLocators{{
+    {"W-SEVENTH", {100000, 38}},
+    {"W-THEOLOGY", {100000, 37}},
+    {"W-AGE-END", {100000, 21}},
+    {"W-DECREE-14", {100000, 2}},
+    {"W-IMMEDIATE-VICTORY", {100000, 68}},
+    {"W-REMOVAL", {100000, 77}},
+    {"W-SACRIFICE", {100001, 9}},
+    {"W-DRAFT", {100000, 0}},
+    {"W-PAYMENT-ENTRY", {100002, 49}},
+    {"W-TRANSFER", {100000, 79}},
+}};
+
 constexpr std::array<std::pair<generated::Resource, DecisionLocator>, 4>
     kReachablePaymentLocators{{
         {generated::Resource::kCoin, {116000, 70}},
@@ -295,11 +337,911 @@ double ValueAfterOpponentGreedyResponse(
   return 0;
 }
 
+using BeliefSignature = std::vector<std::pair<std::string, std::uint64_t>>;
+
+BeliefSignature CanonicalBeliefSignature(const duel::DuelState &state,
+                                         open_spiel::Player viewer) {
+  const duel::DuelBeliefSampler sampler;
+  const std::vector<duel::WeightedWorld> worlds = sampler.Sample(state, viewer);
+  BeliefSignature signature;
+  signature.reserve(worlds.size());
+  long double total_weight = 0;
+  for (const duel::WeightedWorld &world : worlds) {
+    Check(world.state != nullptr);
+    Check(std::isfinite(world.weight));
+    Check(world.weight > 0);
+    total_weight += world.weight;
+    signature.emplace_back(world.state->Serialize(),
+                           std::bit_cast<std::uint64_t>(world.weight));
+
+}
+  Check(std::abs(total_weight - 1.0L) <= 1e-12L);
+  std::sort(signature.begin(), signature.end());
+  Check(std::adjacent_find(signature.begin(), signature.end(),
+                           [](const auto &left, const auto &right) {
+                             return left.first == right.first;
+                           }) == signature.end());
+  return signature;
 }
 
-int main() {
+std::vector<std::filesystem::path>
+CorpusFiles(const std::filesystem::path &corpus) {
+  Check(std::filesystem::is_directory(corpus));
+  std::vector<std::filesystem::path> files;
+  for (const std::filesystem::directory_entry &entry :
+       std::filesystem::directory_iterator(corpus)) {
+    if (entry.is_regular_file() && entry.path().extension() == ".json") {
+      files.push_back(entry.path());
+    }
+  }
+  std::sort(files.begin(), files.end());
+  Check(!files.empty());
+  return files;
+}
+
+nlohmann::json ReadCorpusEntry(const std::filesystem::path &path) {
+  std::ifstream input(path);
+  Check(input.good());
+  nlohmann::json entry;
+  input >> entry;
+  Check(entry.is_object());
+  Check(entry.size() == 6);
+  Check(entry.contains("schema_version"));
+  Check(entry.contains("seed"));
+  Check(entry.contains("policy_seed"));
+  Check(entry.contains("policy_seat"));
+  Check(entry.contains("chance_scope_registry_sha256"));
+  Check(entry.contains("cpp_history"));
+  const int seed = entry.at("seed").get<int>();
+  const int seat = entry.at("policy_seat").get<int>();
+  Check(seed > 0);
+  Check(seat == 0 || seat == 1);
+  Check(entry.at("schema_version") == 1);
+  Check(entry.at("policy_seed") == seed + 100000);
+  Check(entry.at("chance_scope_registry_sha256") ==
+        duel::kChanceScopeRegistrySha256);
+  Check(path.filename() == "seed-" + std::to_string(seed) + "-seat-" +
+                               std::to_string(seat) + ".json");
+  Check(entry.at("cpp_history").is_array());
+  return entry;
+}
+
+void CheckProjection(const duel::DuelState &state, open_spiel::Player viewer) {
+  Check(nlohmann::json::parse(state.ObservationString(viewer)).is_object());
+  Check(
+      nlohmann::json::parse(state.InformationStateString(viewer)).is_object());
+  const std::vector<float> observation = state.ObservationTensor(viewer);
+  const std::vector<float> information = state.InformationStateTensor(viewer);
+  Check(observation.size() == duel::kObservationTensorSize);
+  Check(information.size() == duel::kInformationStateTensorSize);
+  Check(std::all_of(observation.begin(), observation.end(),
+                    [](float value) { return std::isfinite(value); }));
+  Check(std::all_of(information.begin(), information.end(),
+                    [](float value) { return std::isfinite(value); }));
+}
+
+void Increment(nlohmann::json &counts, const std::string &key,
+               std::size_t amount = 1) {
+  counts[key] = counts.value(key, std::size_t{0}) + amount;
+}
+
+bool SameProjection(const duel::DuelState &left, const duel::DuelState &right,
+                    open_spiel::Player viewer) {
+  return left.ObservationString(viewer) == right.ObservationString(viewer) &&
+         left.ObservationTensor(viewer) == right.ObservationTensor(viewer) &&
+         left.InformationStateString(viewer) ==
+             right.InformationStateString(viewer) &&
+         left.InformationStateTensor(viewer) ==
+             right.InformationStateTensor(viewer);
+}
+
+std::unique_ptr<duel::DuelState>
+TakeDuel(std::unique_ptr<open_spiel::State> state) {
+  auto *duel_state = dynamic_cast<duel::DuelState *>(state.release());
+  Check(duel_state != nullptr);
+  return std::unique_ptr<duel::DuelState>(duel_state);
+}
+
+void CheckNodeSource(const duel::DuelStateData &data,
+                     const duel::NodeFrame &node) {
+  if (node.source == duel::kNoNodeSource)
+    return;
+  if (const std::optional<std::size_t> token =
+          duel::DecodeMilitaryTokenNodeSource(node.source)) {
+    Check(data.tracks.military_tokens[*token] ==
+          duel::MilitaryTokenState::kApplied);
+    return;
+  }
+  const std::optional<duel::MaterialIndex> material =
+      duel::DecodeMaterialNodeSource(node.source);
+  Check(material.has_value());
+  const duel::MaterialPlacement &placement = data.materials[*material];
+  Check(placement.known_to == duel::kKnownToBoth);
+  Check((placement.flags &
+         static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)) != 0);
+}
+
+void AuditVisibleRoot(const duel::DuelState &state, int seed, int seat,
+                      std::size_t step, nlohmann::json &summary) {
+  static_cast<void>(seed);
+  static_cast<void>(seat);
+  static_cast<void>(step);
+  const nlohmann::json serialized = nlohmann::json::parse(state.Serialize());
+  const nlohmann::json &data_json = serialized.at("data");
+  const std::set<std::string> expected_fields{
+      "chance_invocation_counters",
+      "current",
+      "materials",
+      "may_trigger_prepared_conspiracy",
+      "pending",
+      "pending_opponent_building_type",
+      "pending_shuffle",
+      "pending_turn",
+      "players",
+      "referee_players",
+      "senate_influence",
+      "senate_reserve",
+      "terminal",
+      "tracks",
+      "visible_history",
+  };
+  std::set<std::string> actual_fields;
+  for (const auto &[key, value] : data_json.items()) {
+    static_cast<void>(value);
+    actual_fields.insert(key);
+  }
+  Check(actual_fields == expected_fields);
+  Check(data_json.at("pending_shuffle").is_null());
+  for (const std::string &field : expected_fields) {
+    Increment(summary["field_families"], field);
+  }
+
+  const duel::DuelStateData &data = testing::DuelFixtureBuilder::Data(state);
+  for (duel::MaterialIndex material = 0; material < generated::kMaterialCount;
+       ++material) {
+    const std::optional<duel::MaterialRef> ref = duel::ToMaterialRef(material);
+    Check(ref.has_value());
+    Increment(summary["field_families"],
+              "materials/scanned_kind/" +
+                  std::to_string(static_cast<int>(ref->kind)));
+    if (ref->kind == duel::MaterialKind::kBuilding) {
+      Increment(summary["field_families"],
+                "materials/scanned_building_subtype/" +
+                    std::to_string(static_cast<int>(
+                        generated::kBuildings[ref->id - 1].subtype)));
+    }
+    const duel::MaterialPlacement &placement = data.materials[material];
+    if (placement.known_to != duel::kKnownToBoth) {
+      Increment(summary["field_families"],
+                "materials/hidden_zone/" +
+                    std::to_string(static_cast<int>(placement.zone)));
+    }
+  }
+  CheckNodeSource(data, data.current);
+  for (const duel::NodeFrame &node : data.pending) {
+    CheckNodeSource(data, node);
+  }
+  for (open_spiel::Player viewer = 0; viewer < 2; ++viewer) {
+    CheckProjection(state, viewer);
+    Increment(summary["viewers"], std::to_string(viewer));
+    for (const duel::VisibleEvent &event : data.visible_history[viewer]) {
+      if (event.kind == duel::VisibleEventKind::kPrivateActionOccurred &&
+          event.actor != viewer) {
+        Check(event.action == open_spiel::kInvalidAction);
+        Check(event.material == duel::kNoMaterialIndex);
+        Check((event.flags & ~duel::kPublicMaterialFlags) == 0);
+      }
+      if (event.kind == duel::VisibleEventKind::kMaterialDiscovered) {
+        Check(event.material < data.materials.size());
+        Check(event.action == open_spiel::kInvalidAction);
+        Check((event.flags & ~duel::kPublicMaterialFlags) == 0);
+      }
+    }
+  }
+  Increment(summary["node_kinds"],
+            std::to_string(static_cast<int>(data.current.kind)));
+  summary["decision_roots"] = summary["decision_roots"].get<std::size_t>() + 1;
+}
+
+void AuditPrivateActionFamilies(
+    const std::shared_ptr<const open_spiel::Game> &game,
+    nlohmann::json &summary) {
+  for (std::size_t index = 0; index < kPrivateActionLocators.size(); ++index) {
+    const NamedLocator &named = kPrivateActionLocators[index];
+    const generated::ActionKind expected = kPrivateActionKinds[index];
+    const std::unique_ptr<duel::DuelState> root =
+        ReplayDecision(*game, named.locator);
+    const duel::DuelStateData &root_data =
+        testing::DuelFixtureBuilder::Data(*root);
+    std::vector<open_spiel::Action> candidates;
+    for (open_spiel::Action action : root->LegalActions()) {
+      const generated::CanonicalAction *canonical =
+          generated::DecodeAction(action);
+      if (canonical != nullptr && canonical->kind == expected) {
+        if (expected == generated::ActionKind::kLockProgressToken) {
+          const duel::MaterialIndex progress = *duel::ToMaterialIndex(
+              {duel::MaterialKind::kProgress, canonical->arguments[0]});
+          if (root_data.materials[progress].known_to == duel::kKnownToBoth) {
+            continue;
+          }
+        }
+        candidates.push_back(action);
+      }
+    }
+    Check(candidates.size() >= 2);
+    open_spiel::Action alternative = candidates[1];
+    const generated::CanonicalAction *first =
+        generated::DecodeAction(candidates[0]);
+    Check(first != nullptr);
+    if (expected == generated::ActionKind::kChooseAndPlaceDivinity) {
+      const auto same_space = std::find_if(
+          candidates.begin() + 1, candidates.end(),
+          [&](open_spiel::Action action) {
+            const generated::CanonicalAction *candidate =
+                generated::DecodeAction(action);
+            return candidate != nullptr &&
+                   candidate->arguments[1] == first->arguments[1] &&
+                   candidate->arguments[0] != first->arguments[0];
+          });
+      Check(same_space != candidates.end());
+      alternative = *same_space;
+    } else if (expected == generated::ActionKind::kPrepareConspiracy) {
+      const std::int16_t conspiracy = first->arguments[1] == 1 ? 2 : 1;
+      alternative = Action(generated::ActionKind::kPrepareConspiracy,
+                           {first->arguments[0], conspiracy});
+    }
+    const open_spiel::Player holder = root->CurrentPlayer();
+    const open_spiel::Player non_holder = 1 - holder;
+    const std::unique_ptr<duel::DuelState> left =
+        TakeDuel(root->Child(candidates[0]));
+    nlohmann::json altered = nlohmann::json::parse(left->Serialize());
+    nlohmann::json &history = altered["data"]["visible_history"][holder];
+    bool replaced = false;
+    for (auto event = history.rbegin(); event != history.rend(); ++event) {
+      if ((*event).at(0) ==
+              static_cast<int>(duel::VisibleEventKind::kObservedAction) &&
+          (*event).at(1) == holder && (*event).at(2) == candidates[0]) {
+        (*event)[2] = alternative;
+        replaced = true;
+        break;
+      }
+    }
+    Check(replaced);
+    const std::unique_ptr<duel::DuelState> right =
+        TakeDuel(game->DeserializeState(altered.dump()));
+    Check(SameProjection(*left, *right, non_holder));
+    Check(!SameProjection(*left, *right, holder));
+    const duel::DuelStateData &left_data =
+        testing::DuelFixtureBuilder::Data(*left);
+    const duel::DuelStateData &right_data =
+        testing::DuelFixtureBuilder::Data(*right);
+    Check(left_data.visible_history[non_holder] ==
+          right_data.visible_history[non_holder]);
+    Check(left_data.visible_history[holder] !=
+          right_data.visible_history[holder]);
+    Increment(summary["private_action_families"], std::string(named.name));
+  }
+}
+
+std::string DisclosureForAxis(std::string_view axis) {
+  if (axis == "unrevealed_building")
+    return "structure_reveal";
+  if (axis == "unrevealed_decree")
+    return "decree_reveal";
+  if (axis == "opponent_private_conspiracy") {
+    return "conspiracy_trigger";
+  }
+  if (axis == "opponent_private_divinity_candidates") {
+    return "divinity_age_two_reveal";
+  }
+  if (axis == "future_divinity_deck_order") {
+    return "divinity_age_two_reveal";
+  }
+  throw std::runtime_error("unknown disclosure axis");
+}
+
+void AuditFixtureVisibility(
+    const std::shared_ptr<const open_spiel::Game> &game,
+    const std::vector<testing::DuelSubgameFixture> &fixtures,
+    nlohmann::json &summary) {
+  for (const testing::DuelSubgameFixture &fixture : fixtures) {
+    for (const testing::DuelCounterfactualPair &pair :
+         fixture.counterfactuals) {
+      std::unique_ptr<duel::DuelState> left =
+          testing::ReplayFixtureWorld(game, pair.provenance[0]);
+      std::unique_ptr<duel::DuelState> right =
+          testing::ReplayFixtureWorld(game, pair.provenance[1]);
+      Check(left->Serialize() != right->Serialize());
+      Check(SameProjection(*left, *right, pair.viewer));
+      Check(left->LegalActions() == right->LegalActions());
+      const nlohmann::json left_referee =
+          nlohmann::json::parse(left->Serialize())["data"]["referee_players"];
+      const nlohmann::json right_referee =
+          nlohmann::json::parse(right->Serialize())["data"]["referee_players"];
+      Check(left_referee == right_referee);
+      for (const std::array<open_spiel::Action, 2> &actions :
+           pair.reveal_actions) {
+        const std::vector<open_spiel::Action> left_legal = left->LegalActions();
+        const std::vector<open_spiel::Action> right_legal =
+            right->LegalActions();
+        Check(std::binary_search(left_legal.begin(), left_legal.end(),
+                                 actions[0]));
+        Check(std::binary_search(right_legal.begin(), right_legal.end(),
+                                 actions[1]));
+        left->ApplyAction(actions[0]);
+        right->ApplyAction(actions[1]);
+      }
+      Check(left->InformationStateString(pair.viewer) !=
+            right->InformationStateString(pair.viewer));
+      Increment(summary["disclosure_transitions"],
+                DisclosureForAxis(pair.hidden_axis));
+    }
+  }
+}
+
+void AuditDirectedCoverage(const std::shared_ptr<const open_spiel::Game> &game,
+                           nlohmann::json &summary) {
+  std::set<std::pair<std::uint64_t, int>> roots;
+  for (std::size_t index = 0; index < kActionFamilyLocators.size(); ++index) {
+    const DecisionLocator locator = kActionFamilyLocators[index];
+    const std::unique_ptr<duel::DuelState> state =
+        ReplayDecision(*game, locator);
+    const generated::ActionFamily &family = generated::kActionFamilies[index];
+    const std::vector<open_spiel::Action> legal = state->LegalActions();
+    Check(
+        std::any_of(legal.begin(), legal.end(), [&](open_spiel::Action action) {
+          const generated::CanonicalAction *canonical =
+              generated::DecodeAction(action);
+          return canonical != nullptr && canonical->kind == family.kind;
+        }));
+    Increment(summary["action_families"], std::string(family.name));
+    roots.emplace(locator.root, locator.decision);
+  }
+  for (std::size_t index = 0; index < kWonderLocators.size(); ++index) {
+    const DecisionLocator locator = kWonderLocators[index];
+    const std::unique_ptr<duel::DuelState> state =
+        ReplayDecision(*game, locator);
+    const std::int16_t wonder_id = static_cast<std::int16_t>(index + 1);
+    const std::vector<open_spiel::Action> legal = state->LegalActions();
+    Check(
+        std::any_of(legal.begin(), legal.end(), [&](open_spiel::Action action) {
+          const generated::CanonicalAction *canonical =
+              generated::DecodeAction(action);
+          return canonical != nullptr &&
+                 canonical->kind == generated::ActionKind::kConstructWonder &&
+                 canonical->arguments[1] == wonder_id;
+        }));
+    const std::string contract = "W" + std::string(wonder_id < 10 ? "0" : "") +
+                                 std::to_string(wonder_id);
+    Increment(summary["wonders"], contract);
+    roots.emplace(locator.root, locator.decision);
+  }
+  for (const NamedLocator &named : kCrossWonderLocators) {
+    Increment(summary["cross_wonder_contracts"], std::string(named.name));
+    roots.emplace(named.locator.root, named.locator.decision);
+  }
+  for (const auto &[root, decision] : roots) {
+    const std::unique_ptr<duel::DuelState> state =
+        ReplayDecision(*game, {root, decision});
+    AuditVisibleRoot(*state, static_cast<int>(root), -1,
+                     static_cast<std::size_t>(decision), summary);
+  }
+  Check(summary["action_families"].size() == generated::kActionFamilyCount);
+  Check(summary["wonders"].size() == generated::kWonders.size());
+  Check(summary["cross_wonder_contracts"].size() ==
+        kCrossWonderLocators.size());
+}
+
+void AuditPrivateProgressDisclosure(
+    const std::shared_ptr<const open_spiel::Game> &game,
+    nlohmann::json &summary) {
+  const std::unique_ptr<duel::DuelState> root =
+      ReplayDecision(*game, {100000, 22});
+  const std::vector<open_spiel::Action> legal = root->LegalActions();
+  const auto selected =
+      std::find_if(legal.begin(), legal.end(), [](open_spiel::Action action) {
+        const generated::CanonicalAction *canonical =
+            generated::DecodeAction(action);
+        return canonical != nullptr &&
+               canonical->kind ==
+                   generated::ActionKind::kChooseProgressTokenFromBox;
+      });
+  Check(selected != legal.end());
+  const generated::CanonicalAction *canonical =
+      generated::DecodeAction(*selected);
+  Check(canonical != nullptr);
+  const duel::MaterialIndex material = *duel::ToMaterialIndex(
+      {duel::MaterialKind::kProgress, canonical->arguments[0]});
+  const std::unique_ptr<duel::DuelState> child =
+      TakeDuel(root->Child(*selected));
+  const duel::MaterialPlacement &placement =
+      testing::DuelFixtureBuilder::Data(*child).materials[material];
+  Check(placement.known_to == duel::kKnownToBoth);
+  for (open_spiel::Player viewer = 0; viewer < 2; ++viewer) {
+    Check(root->ObservationString(viewer) != child->ObservationString(viewer));
+    Check(root->InformationStateString(viewer) !=
+          child->InformationStateString(viewer));
+  }
+  Increment(summary["disclosure_transitions"], "private_progress_acquisition");
+}
+
+void AuditPublicProgressLock(
+    const std::shared_ptr<const open_spiel::Game> &game,
+    nlohmann::json &summary) {
+  duel::GlobalTracks tracks;
+  tracks.age = 1;
+  tracks.game_start_player = 0;
+  tracks.age_start_player = 0;
+  testing::DuelFixtureBuilder builder(game);
+  builder.SetCurrent({duel::NodeKind::kTriggerPreparedConspiracy, 0})
+      .SetPending({{duel::NodeKind::kPlayerTurn, 0}})
+      .SetTracks(tracks)
+      .SetTerminal({duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
+      .SetCoins(0, 20)
+      .SetCoins(1, 20)
+      .SetSenate(0, {1, 0, 0, 0, 0, 0}, 11)
+      .SetSenate(1, {0, 0, 0, 0, 0, 0}, 12)
+      .SetPlacement(
+          {duel::MaterialKind::kConspiracy, 5},
+          {duel::Zone::kPlayerArea, 5, 0, duel::KnownToPlayer(0),
+           static_cast<duel::MaterialFlags>(duel::MaterialFlag::kPrepared)})
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 91},
+          {duel::Zone::kConspiracyFoundation, 5, 0, duel::kKnownToBoth,
+           static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)})
+      .SetPlacement({duel::MaterialKind::kBuilding, 74}, Draft(1, 1, 9));
+  for (std::int16_t id = 1; id <= 15; ++id) {
+    builder.SetPlacement({duel::MaterialKind::kProgress, id},
+                         {duel::Zone::kDeck, 0, -1, duel::kKnownToNone, 0});
+  }
+  builder.SetPlacement(
+      {duel::MaterialKind::kProgress, 7},
+      {duel::Zone::kBoard, 7, -1, duel::kKnownToBoth,
+       static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+  std::unique_ptr<duel::DuelState> root = builder.Build();
+  root->ApplyAction(Action(generated::ActionKind::kTriggerConspiracy, {5}));
+  Check(root->CurrentNodeKind() == duel::NodeKind::kLockProgressToken);
+  const std::unique_ptr<duel::DuelState> child = TakeDuel(
+      root->Child(Action(generated::ActionKind::kLockProgressToken, {7})));
+  const duel::MaterialPlacement &locked =
+      testing::DuelFixtureBuilder::Data(*child)
+          .materials[*duel::ToMaterialIndex(
+              {duel::MaterialKind::kProgress, 7})];
+  Check(locked.known_to == duel::kKnownToBoth);
+  Check((locked.flags &
+         static_cast<duel::MaterialFlags>(duel::MaterialFlag::kLocked)) != 0);
+  for (open_spiel::Player viewer = 0; viewer < 2; ++viewer) {
+    Check(root->ObservationString(viewer) != child->ObservationString(viewer));
+    Check(root->InformationStateString(viewer) !=
+          child->InformationStateString(viewer));
+  }
+  Increment(summary["disclosure_transitions"], "public_progress_lock");
+}
+
+void CheckPositiveCounts(const nlohmann::json &counts) {
+  Check(counts.is_object());
+  Check(!counts.empty());
+  for (const auto &[name, count] : counts.items()) {
+    static_cast<void>(name);
+    Check(count.get<std::size_t>() > 0);
+  }
+}
+
+void CheckObservationCoverage(const nlohmann::json &summary) {
+  CheckPositiveCounts(summary.at("viewers"));
+  CheckPositiveCounts(summary.at("seats"));
+  CheckPositiveCounts(summary.at("node_kinds"));
+  CheckPositiveCounts(summary.at("private_action_families"));
+  CheckPositiveCounts(summary.at("disclosure_transitions"));
+  CheckPositiveCounts(summary.at("field_families"));
+  CheckPositiveCounts(summary.at("wonders"));
+  CheckPositiveCounts(summary.at("cross_wonder_contracts"));
+  CheckPositiveCounts(summary.at("action_families"));
+  for (std::string_view mutation :
+       {"unknown_placement", "private_knowledge", "private_lock",
+        "private_history", "future_chance", "combined"}) {
+    Check(summary["field_families"].contains("mutation/" +
+                                             std::string(mutation)));
+  }
+  for (std::string_view axis :
+       {"future_divinity_deck_order", "opponent_private_conspiracy",
+        "opponent_private_divinity_candidates", "unrevealed_building",
+        "unrevealed_decree"}) {
+    Check(
+        summary["field_families"].contains("hidden_axis/" + std::string(axis)));
+  }
+  for (int kind = 0; kind < static_cast<int>(duel::MaterialKind::kCount);
+       ++kind) {
+    Check(summary["field_families"].contains("materials/scanned_kind/" +
+                                             std::to_string(kind)));
+  }
+  for (int subtype = 0;
+       subtype <= static_cast<int>(generated::BuildingSubtype::kConspirator);
+       ++subtype) {
+    Check(summary["field_families"].contains(
+        "materials/scanned_building_subtype/" + std::to_string(subtype)));
+  }
+}
+
+void AuditBeliefRoot(const duel::DuelState &state, nlohmann::json &summary) {
+  const open_spiel::Player viewer = state.CurrentPlayer();
+  const std::vector<open_spiel::Action> legal = state.LegalActions();
+  const std::string information = state.InformationStateString(viewer);
+  const std::vector<float> information_tensor =
+      state.InformationStateTensor(viewer);
+  const BeliefSignature baseline = CanonicalBeliefSignature(state, viewer);
+  const duel::DuelBeliefSampler sampler;
+  const std::vector<duel::WeightedWorld> worlds = sampler.Sample(state, viewer);
+  const nlohmann::json baseline_data =
+      nlohmann::json::parse(state.Serialize()).at("data");
+  bool checked_alternate = false;
+  for (const duel::WeightedWorld &world : worlds) {
+    Check(world.state->CurrentPlayer() == viewer);
+    Check(world.state->LegalActions() == legal);
+    Check(SameProjection(state, *world.state, viewer));
+    Check(world.state->InformationStateString(viewer) == information);
+    Check(world.state->InformationStateTensor(viewer) == information_tensor);
+    const nlohmann::json world_data =
+        nlohmann::json::parse(world.state->Serialize()).at("data");
+    Check(world_data.at("referee_players") ==
+          baseline_data.at("referee_players"));
+    std::set<std::string> mutations;
+    const nlohmann::json &baseline_materials = baseline_data.at("materials");
+    const nlohmann::json &world_materials = world_data.at("materials");
+    for (duel::MaterialIndex material = 0; material < generated::kMaterialCount;
+         ++material) {
+      const nlohmann::json &baseline_placement =
+          baseline_materials.at(material);
+      const nlohmann::json &world_placement = world_materials.at(material);
+      if (baseline_placement == world_placement)
+        continue;
+      const std::optional<duel::MaterialRef> ref =
+          duel::ToMaterialRef(material);
+      Check(ref.has_value());
+      Increment(summary["field_families"],
+                "materials/kind/" +
+                    std::to_string(static_cast<int>(ref->kind)));
+      Increment(summary["field_families"],
+                "materials/zone/" +
+                    std::to_string(baseline_placement.at(0).get<int>()));
+      Increment(summary["field_families"],
+                "materials/zone/" +
+                    std::to_string(world_placement.at(0).get<int>()));
+      if (ref->kind == duel::MaterialKind::kBuilding) {
+        Increment(summary["field_families"],
+                  "materials/building_subtype/" +
+                      std::to_string(static_cast<int>(
+                          generated::kBuildings[ref->id - 1].subtype)));
+      }
+      if (baseline_placement.at(0) != world_placement.at(0) ||
+          baseline_placement.at(1) != world_placement.at(1) ||
+          baseline_placement.at(2) != world_placement.at(2)) {
+        mutations.insert("unknown_placement");
+      }
+      if (baseline_placement.at(3) != world_placement.at(3)) {
+        mutations.insert("private_knowledge");
+      }
+      const int flags_delta = baseline_placement.at(4).get<int>() ^
+                              world_placement.at(4).get<int>();
+      if ((flags_delta & static_cast<int>(duel::MaterialFlag::kLocked)) != 0) {
+        mutations.insert("private_lock");
+      }
+    }
+    if (baseline_data.at("visible_history").at(1 - viewer) !=
+        world_data.at("visible_history").at(1 - viewer)) {
+      mutations.insert("private_history");
+    }
+    bool future_counter_changed = false;
+    for (std::size_t scope = duel::kSetupChanceScopeCount;
+         scope < duel::kChanceScopeCount; ++scope) {
+      future_counter_changed =
+          future_counter_changed ||
+          baseline_data.at("chance_invocation_counters").at(scope) !=
+              world_data.at("chance_invocation_counters").at(scope);
+    }
+    if (future_counter_changed)
+      mutations.insert("future_chance");
+    if (mutations.size() > 1)
+      mutations.insert("combined");
+    bool new_mutation = false;
+    for (const std::string &mutation : mutations) {
+      const std::string key = "mutation/" + mutation;
+      new_mutation = new_mutation || !summary["field_families"].contains(key);
+      Increment(summary["field_families"], key);
+    }
+    if ((!checked_alternate && world_data != baseline_data) || new_mutation) {
+      Check(CanonicalBeliefSignature(*world.state, viewer) == baseline);
+      checked_alternate = true;
+    }
+  }
+  Check(CanonicalBeliefSignature(state, viewer) == baseline);
+  summary["counterfactual_pairs"] =
+      summary["counterfactual_pairs"].get<std::size_t>() + worlds.size();
+}
+
+void RecordMaterialCoverage(const duel::DuelState &left,
+                            const duel::DuelState &right,
+                            nlohmann::json &summary) {
+  const auto &left_materials =
+      testing::DuelFixtureBuilder::Data(left).materials;
+  const auto &right_materials =
+      testing::DuelFixtureBuilder::Data(right).materials;
+  for (duel::MaterialIndex material = 0; material < generated::kMaterialCount;
+       ++material) {
+    if (left_materials[material] == right_materials[material])
+      continue;
+    const std::optional<duel::MaterialRef> ref = duel::ToMaterialRef(material);
+    Check(ref.has_value());
+    Increment(summary["field_families"],
+              "materials/kind/" + std::to_string(static_cast<int>(ref->kind)));
+    Increment(summary["field_families"],
+              "materials/zone/" + std::to_string(static_cast<int>(
+                                      left_materials[material].zone)));
+    Increment(summary["field_families"],
+              "materials/zone/" + std::to_string(static_cast<int>(
+                                      right_materials[material].zone)));
+    if (ref->kind == duel::MaterialKind::kBuilding) {
+      Increment(summary["field_families"],
+                "materials/building_subtype/" +
+                    std::to_string(static_cast<int>(
+                        generated::kBuildings[ref->id - 1].subtype)));
+    }
+  }
+}
+
+void AuditFixtureBeliefs(
+    const std::shared_ptr<const open_spiel::Game> &game,
+    const std::vector<testing::DuelSubgameFixture> &fixtures,
+    nlohmann::json &summary) {
+  for (const testing::DuelSubgameFixture &fixture : fixtures) {
+    for (const testing::DuelCounterfactualPair &pair :
+         fixture.counterfactuals) {
+      const std::unique_ptr<duel::DuelState> left =
+          testing::ReplayFixtureWorld(game, pair.provenance[0]);
+      const std::unique_ptr<duel::DuelState> right =
+          testing::ReplayFixtureWorld(game, pair.provenance[1]);
+      Check(left->InformationStateString(pair.viewer) ==
+            right->InformationStateString(pair.viewer));
+      Check(left->LegalActions() == right->LegalActions());
+      Check(CanonicalBeliefSignature(*left, pair.viewer) ==
+            CanonicalBeliefSignature(*right, pair.viewer));
+      RecordMaterialCoverage(*left, *right, summary);
+      Increment(summary["field_families"], "hidden_axis/" + pair.hidden_axis);
+      summary["counterfactual_pairs"] =
+          summary["counterfactual_pairs"].get<std::size_t>() + 1;
+    }
+  }
+}
+
+void AuditDirectedBeliefs(const std::shared_ptr<const open_spiel::Game> &game,
+                          nlohmann::json &summary) {
+  std::set<std::pair<std::uint64_t, int>> roots;
+  for (const DecisionLocator locator : kActionFamilyLocators) {
+    roots.emplace(locator.root, locator.decision);
+  }
+  for (const DecisionLocator locator : kWonderLocators) {
+    roots.emplace(locator.root, locator.decision);
+  }
+  for (const NamedLocator &named : kCrossWonderLocators) {
+    roots.emplace(named.locator.root, named.locator.decision);
+  }
+  for (const auto &[root, decision] : roots) {
+    const std::unique_ptr<duel::DuelState> state =
+        ReplayDecision(*game, {root, decision});
+    AuditBeliefRoot(*state, summary);
+  }
+}
+
+void AuditFutureChanceCounter(
+    const std::shared_ptr<const open_spiel::Game> &game,
+    nlohmann::json &summary) {
+  const std::unique_ptr<duel::DuelState> left =
+      ReplayDecision(*game, {100000, 70});
+  nlohmann::json altered = nlohmann::json::parse(left->Serialize());
+  nlohmann::json &counters = altered["data"]["chance_invocation_counters"];
+  counters[duel::kSetupChanceScopeCount] =
+      counters.at(duel::kSetupChanceScopeCount).get<std::uint32_t>() + 1;
+  const std::unique_ptr<duel::DuelState> right =
+      TakeDuel(game->DeserializeState(altered.dump()));
+  const open_spiel::Player viewer = left->CurrentPlayer();
+  Check(SameProjection(*left, *right, viewer));
+  Check(left->LegalActions() == right->LegalActions());
+  Check(CanonicalBeliefSignature(*left, viewer) ==
+        CanonicalBeliefSignature(*right, viewer));
+  RecordMaterialCoverage(*left, *right, summary);
+  Increment(summary["field_families"], "mutation/future_chance");
+  summary["counterfactual_pairs"] =
+      summary["counterfactual_pairs"].get<std::size_t>() + 1;
+}
+
+void AuditPrivateLockBelief(const std::shared_ptr<const open_spiel::Game> &game,
+                            nlohmann::json &summary) {
+  const std::unique_ptr<duel::DuelState> root =
+      ReplayDecision(*game, {100018, 33});
+  const duel::DuelStateData &data = testing::DuelFixtureBuilder::Data(*root);
+  std::vector<open_spiel::Action> private_actions;
+  for (open_spiel::Action action : root->LegalActions()) {
+    const generated::CanonicalAction *canonical =
+        generated::DecodeAction(action);
+    if (canonical == nullptr ||
+        canonical->kind != generated::ActionKind::kLockProgressToken) {
+      continue;
+    }
+    const duel::MaterialIndex progress = *duel::ToMaterialIndex(
+        {duel::MaterialKind::kProgress, canonical->arguments[0]});
+    if (data.materials[progress].known_to != duel::kKnownToBoth) {
+      private_actions.push_back(action);
+    }
+  }
+  Check(private_actions.size() >= 2);
+  std::unique_ptr<duel::DuelState> left =
+      TakeDuel(root->Child(private_actions[0]));
+  std::unique_ptr<duel::DuelState> right =
+      TakeDuel(root->Child(private_actions[1]));
+  const open_spiel::Player viewer = 1 - root->CurrentPlayer();
+  Check(SameProjection(*left, *right, viewer));
+  for (int step = 0; step < 8 && left->CurrentPlayer() != viewer; ++step) {
+    Check(left->CurrentPlayer() == right->CurrentPlayer());
+    const std::vector<open_spiel::Action> left_legal = left->LegalActions();
+    const std::vector<open_spiel::Action> right_legal = right->LegalActions();
+    const auto common = std::find_if(
+        left_legal.begin(), left_legal.end(), [&](open_spiel::Action action) {
+          return std::binary_search(right_legal.begin(), right_legal.end(),
+                                    action);
+        });
+    Check(common != left_legal.end());
+    left->ApplyAction(*common);
+    right->ApplyAction(*common);
+    Check(SameProjection(*left, *right, viewer));
+  }
+  Check(left->CurrentPlayer() == viewer);
+  Check(right->CurrentPlayer() == viewer);
+  Check(left->LegalActions() == right->LegalActions());
+  Check(CanonicalBeliefSignature(*left, viewer) ==
+        CanonicalBeliefSignature(*right, viewer));
+  Increment(summary["field_families"], "mutation/private_lock");
+  summary["counterfactual_pairs"] =
+      summary["counterfactual_pairs"].get<std::size_t>() + 1;
+}
+
+template <typename Function>
+void ForEachCorpusDecision(const std::shared_ptr<const open_spiel::Game> &game,
+                           const std::vector<std::filesystem::path> &files,
+                           Function function) {
+  std::set<std::pair<int, int>> identities;
+  for (const std::filesystem::path &path : files) {
+    const nlohmann::json entry = ReadCorpusEntry(path);
+    const int seed = entry.at("seed").get<int>();
+    const int seat = entry.at("policy_seat").get<int>();
+    Check(identities.emplace(seed, seat).second);
+    std::unique_ptr<open_spiel::State> state = game->NewInitialState();
+    std::size_t step = 0;
+    for (const nlohmann::json &encoded : entry.at("cpp_history")) {
+      try {
+        Check(encoded.is_number_integer());
+        const open_spiel::Action action = encoded.get<open_spiel::Action>();
+        Check(!state->IsTerminal());
+        const std::vector<open_spiel::Action> legal = state->LegalActions();
+        Check(std::find(legal.begin(), legal.end(), action) != legal.end());
+        if (!state->IsChanceNode()) {
+          const auto *duel_state =
+              dynamic_cast<const duel::DuelState *>(state.get());
+          Check(duel_state != nullptr);
+          function(*duel_state, seed, seat, step);
+        }
+        state->ApplyAction(action);
+      } catch (const std::exception &error) {
+        throw std::runtime_error(
+            "seed=" + std::to_string(seed) + " seat=" + std::to_string(seat) +
+            " step=" + std::to_string(step) + " " + error.what());
+      }
+      ++step;
+    }
+    Check(state->IsTerminal());
+  }
+}
+
+nlohmann::json
+AuditObservationCorpus(const std::shared_ptr<const open_spiel::Game> &game,
+                       const std::filesystem::path &corpus) {
+  const std::vector<std::filesystem::path> files = CorpusFiles(corpus);
+  nlohmann::json summary{
+      {"contract", "observation-closed-v1"},
+      {"rules_visibility", nullptr},
+      {"corpus_games", files.size()},
+      {"decision_roots", 0},
+      {"counterfactual_pairs", 0},
+      {"viewers", {{"0", 0}, {"1", 0}}},
+      {"seats", {{"0", 0}, {"1", 0}}},
+      {"node_kinds", nlohmann::json::object()},
+      {"private_action_families", nlohmann::json::object()},
+      {"disclosure_transitions", nlohmann::json::object()},
+      {"field_families", nlohmann::json::object()},
+      {"wonders", nlohmann::json::object()},
+      {"cross_wonder_contracts", nlohmann::json::object()},
+      {"action_families", nlohmann::json::object()},
+      {"counterexample", nullptr},
+  };
+  const std::vector<testing::DuelSubgameFixture> fixtures{
+      testing::BuildAgeThreeHiddenBuildingFixture(game),
+      testing::BuildPrivateConspiracyFixture(game),
+      testing::BuildPantheonPrivateSelectionFixture(game),
+      testing::BuildAgoraSenateEndgameFixture(game),
+  };
+  for (const std::filesystem::path &path : files) {
+    const nlohmann::json entry = ReadCorpusEntry(path);
+    Increment(summary["seats"],
+              std::to_string(entry.at("policy_seat").get<int>()));
+  }
+  ForEachCorpusDecision(
+      game, files,
+      [&](const duel::DuelState &state, int seed, int seat, std::size_t step) {
+        AuditVisibleRoot(state, seed, seat, step, summary);
+      });
+  AuditDirectedCoverage(game, summary);
+  AuditPrivateActionFamilies(game, summary);
+  AuditFixtureVisibility(game, fixtures, summary);
+  AuditPrivateProgressDisclosure(game, summary);
+  AuditPublicProgressLock(game, summary);
+  Check(summary["private_action_families"].size() ==
+        kPrivateActionLocators.size());
+  Check(summary["disclosure_transitions"].size() == 6);
+  summary["rules_visibility"] = "rules-visible-v1";
+  ForEachCorpusDecision(game, files,
+                        [&](const duel::DuelState &state, int, int,
+                            std::size_t) { AuditBeliefRoot(state, summary); });
+  AuditDirectedBeliefs(game, summary);
+  AuditFixtureBeliefs(game, fixtures, summary);
+  AuditFutureChanceCounter(game, summary);
+  AuditPrivateLockBelief(game, summary);
+  CheckObservationCoverage(summary);
+  return summary;
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
   const std::shared_ptr<const open_spiel::Game> game =
       open_spiel::LoadGame("seven_wonders_duel");
+  if (argc == 3 && std::string(argv[1]) == "--observation-corpus") {
+    try {
+      const nlohmann::json result = AuditObservationCorpus(game, argv[2]);
+      Check(result.at("contract") == "observation-closed-v1");
+      Check(result.at("rules_visibility") == "rules-visible-v1");
+      Check(result.at("corpus_games").get<std::size_t>() > 0);
+      Check(result.at("decision_roots").get<std::size_t>() > 0);
+      std::cout << result.dump() << "\n";
+      return 0;
+    } catch (const std::exception &error) {
+      const nlohmann::json failure{
+          {"contract", "observation-closed-v1"},
+          {"rules_visibility", nullptr},
+          {"corpus_games", 0},
+          {"decision_roots", 0},
+          {"counterfactual_pairs", 0},
+          {"viewers", nlohmann::json::object()},
+          {"seats", nlohmann::json::object()},
+          {"node_kinds", nlohmann::json::object()},
+          {"private_action_families", nlohmann::json::object()},
+          {"disclosure_transitions", nlohmann::json::object()},
+          {"field_families", nlohmann::json::object()},
+          {"wonders", nlohmann::json::object()},
+          {"cross_wonder_contracts", nlohmann::json::object()},
+          {"action_families", nlohmann::json::object()},
+          {"counterexample",
+           {{"seed", nullptr},
+            {"seat", nullptr},
+            {"step", nullptr},
+            {"viewer", nullptr},
+            {"family", "observation_audit"},
+            {"information_key", nullptr},
+            {"first_unequal", error.what()}}},
+      };
+      std::cout << failure.dump() << "\n";
+      return 1;
+    }
+  }
+  Check(argc == 1);
   const duel::DuelHeuristic heuristic;
 
   const std::unique_ptr<duel::DuelState> win =

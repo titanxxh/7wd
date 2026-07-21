@@ -5,10 +5,53 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.ai.run_rule_diff import ROOT, RuleDiffFailure, SeededPolicy, first_difference, run_case, write_failure_artifact
+from tools.ai.run_rule_diff import ROOT, RuleDiffFailure, SeededPolicy, first_difference, run_case, write_failure_artifact, write_success_corpus
 
 
 class RuleDiffRunnerTest(unittest.TestCase):
+    def test_success_corpus_is_atomic_and_contains_only_replay_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = write_success_corpus(
+                Path(directory),
+                seed=10000,
+                policy_seat=1,
+                cpp_history=[4, 8, 15, 16, 23, 42],
+                scope_registry_hash="a" * 64,
+            )
+            payload = json.loads(path.read_text())
+
+            self.assertEqual(
+                payload,
+                {
+                    "schema_version": 1,
+                    "seed": 10000,
+                    "policy_seed": 110000,
+                    "policy_seat": 1,
+                    "chance_scope_registry_sha256": "a" * 64,
+                    "cpp_history": [4, 8, 15, 16, 23, 42],
+                },
+            )
+            self.assertEqual(list(Path(directory).glob("*.tmp")), [])
+
+    def test_successful_case_exports_verified_cpp_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = run_case(
+                ROOT,
+                10000,
+                0,
+                root / "failures",
+                root / "corpus",
+            )
+            payload = json.loads(
+                (root / "corpus" / "seed-10000-seat-0.json").read_text()
+            )
+
+            self.assertNotIn("cpp_history", result)
+            self.assertGreater(len(payload["cpp_history"]), result["actions"])
+            self.assertTrue(all(isinstance(action, int) for action in payload["cpp_history"]))
+            self.assertEqual(list((root / "corpus").glob("*.tmp")), [])
+
     def test_turn_of_events_required_and_optional_states_match(self):
         with tempfile.TemporaryDirectory() as directory:
             result = run_case(ROOT, 10002, 0, Path(directory))

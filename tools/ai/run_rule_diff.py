@@ -4,6 +4,7 @@ import os
 import random
 import shlex
 import sys
+import tempfile
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
@@ -171,6 +172,7 @@ def replay_trace(root, seed, trace):
                     "actions": len(history),
                     "chance_events": cursor,
                     "terminal": php_state["terminal"]["reason"],
+                    "cpp_history": list(cpp.state.history()),
                 }
             action = history[step]
             if action not in php_legal:
@@ -225,7 +227,39 @@ def write_failure_artifact(
     return path
 
 
-def run_case(root, seed, policy_seat, artifact_dir):
+def write_success_corpus(
+    directory,
+    *,
+    seed,
+    policy_seat,
+    cpp_history,
+    scope_registry_hash,
+):
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema_version": 1,
+        "seed": seed,
+        "policy_seed": seed + 100000,
+        "policy_seat": policy_seat,
+        "chance_scope_registry_sha256": scope_registry_hash,
+        "cpp_history": cpp_history,
+    }
+    output = directory / f"seed-{seed}-seat-{policy_seat}.json"
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=directory,
+        suffix=".tmp",
+        delete=False,
+    ) as temporary:
+        json.dump(payload, temporary, sort_keys=True, separators=(",", ":"))
+        temporary.write("\n")
+        temporary_path = Path(temporary.name)
+    os.replace(temporary_path, output)
+    return output
+
+
+def run_case(root, seed, policy_seat, artifact_dir, corpus_dir=None):
     trace = record_trace(root, seed, policy_seat)
     try:
         result = replay_trace(root, seed, trace)
@@ -241,13 +275,28 @@ def run_case(root, seed, policy_seat, artifact_dir):
             scope_registry_hash=CHANCE_SCOPE_REGISTRY_HASH,
         )
         raise RuntimeError(f"rule difference: {path}") from failure
+    cpp_history = result.pop("cpp_history")
+    if corpus_dir is not None:
+        write_success_corpus(
+            corpus_dir,
+            seed=seed,
+            policy_seat=policy_seat,
+            cpp_history=cpp_history,
+            scope_registry_hash=CHANCE_SCOPE_REGISTRY_HASH,
+        )
     return {"seed": seed, "policy_seat": policy_seat, **result}
 
 
 def _run_case(arguments):
-    root, seed, policy_seat, artifact_dir = arguments
+    root, seed, policy_seat, artifact_dir, corpus_dir = arguments
     try:
-        return run_case(Path(root), seed, policy_seat, Path(artifact_dir))
+        return run_case(
+            Path(root),
+            seed,
+            policy_seat,
+            Path(artifact_dir),
+            None if corpus_dir is None else Path(corpus_dir),
+        )
     except Exception as error:
         raise RuntimeError(f"seed={seed} seat={policy_seat}: {error}") from error
 
@@ -260,6 +309,7 @@ def parse_args():
     parser.add_argument("--seat", choices=("0", "1", "both"), default="both")
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--artifact-dir", type=Path, default=ROOT / "artifacts/rule-diff")
+    parser.add_argument("--corpus-dir", type=Path)
     return parser.parse_args()
 
 
@@ -271,7 +321,17 @@ def main():
     if not seeds or any(seed < 1 for seed in seeds):
         raise ValueError("seeds must be positive")
     seats = (0, 1) if args.seat == "both" else (int(args.seat),)
-    cases = [(str(ROOT), seed, seat, str(args.artifact_dir)) for seed in seeds for seat in seats]
+    cases = [
+        (
+            str(ROOT),
+            seed,
+            seat,
+            str(args.artifact_dir),
+            None if args.corpus_dir is None else str(args.corpus_dir),
+        )
+        for seed in seeds
+        for seat in seats
+    ]
     results = []
     if args.jobs == 1:
         for case in cases:
