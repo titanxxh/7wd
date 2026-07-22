@@ -1,6 +1,6 @@
 # 阶段 4C-R2：ISMCTS Belief 验证性能恢复
 
-状态：待用户复核（2026-07-22）
+状态：已批准，待执行（2026-07-22）
 
 ## Problem Statement
 
@@ -27,7 +27,8 @@ world 数量、非空状态、有限正权重、acting player、信息状态、�
 
 本恢复只删除重复验证，不改变 belief、根战术证明、UCT、固定 profile、策略合同
 或动作输出。先用 L0 五个 fresh process 做 go/no-go；L0 通过原门限后才重跑
-四档完整 4C-P，并仍由既有 selector 机械判定是否存在合格 profile。
+其余三档，机械生成四档性能资格摘要。至少一档合格后解除原 Issue 08 阻塞；
+Tune、selector、一次 Holdout 和最终策略冻结仍全部属于 Issue 08。
 
 ## User Stories
 
@@ -37,7 +38,7 @@ world 数量、非空状态、有限正权重、acting player、信息状态、�
 4. 作为序列化格式维护者，我希望 sampled world 的字节级 round-trip 仍有固定回归覆盖。
 5. 作为 AI 维护者，我希望优化前后每个固定 observation 的动作和 verbose trace 完全一致。
 6. 作为评测维护者，我希望所有性能进程使用固定样本、固定策略和固定 CPU affinity，从而结果可复现。
-7. 作为阶段 4C 审核者，我希望 profile 是否合格只由既有 selector 和预注册门限决定。
+7. 作为阶段 4C 审核者，我希望 profile 的性能资格只由预注册门限机械决定。
 8. 作为实验维护者，我希望性能失败时立即停止，从而不会用 Tune 或 Holdout 结果反向调整实现。
 9. 作为发布维护者，我希望 policy canonical bytes、SHA256 和 64 位 policy ID 不因内部验证位置变化。
 10. 作为测试维护者，我希望复用现有 belief 与 benchmark seam，而不维护新的私有 hook 或专用 target。
@@ -62,10 +63,12 @@ world 数量、非空状态、有限正权重、acting player、信息状态、�
 - 性能命令固定使用 `taskset -c 0-23`，单线程决策，不用并发吞吐掩盖延迟。
 - 若 L0 五轮不能同时满足 median P95 `<= 80 ms`、每轮 P95 `<= 100 ms`、
   peak RSS `< 4 GiB`，本 PRD 停止，不在同一规格下叠加第二项优化。
-- L0 通过后，四档各运行五个 fresh process，重新生成 selection input；只有既有
-  selector 生成 `selection.json` 后，原阶段 4C Issue 08 才能继续 Tune。
-- 任何选择失败都保留 ignored artifact 和结构化原因，但不得读取 Tune、Holdout、
-  Validation 或 Test roots。
+- L0 通过后，四档各运行五个 fresh process，重新生成性能资格摘要；至少一档
+  `eligibility_reasons` 为空后，原阶段 4C Issue 08 才能继续 Tune。
+- Issue 08 只对性能合格档运行 Tune，随后构造完整 selection input 并调用既有
+  selector；R2 不生成 `selection.json`，也不读取 Tune 报告。
+- 任何性能资格失败都保留 ignored artifact 和结构化原因，但不得读取 Tune、
+  Holdout、Validation 或 Test roots。
 
 ## Testing Decisions
 
@@ -82,10 +85,10 @@ world 数量、非空状态、有限正权重、acting player、信息状态、�
   4C-0B；两次结果及 4C-R 前基线必须字节一致。
 - 聚焦门禁通过后运行 Clang 17 全量 enabled CTest，并确认 base、W01–W16、
   Pantheon、Agora、阴谋、法令、五种终局和全扩展流程仍通过。
-- 机器空闲时运行 L0 五轮 go/no-go。通过后才运行 L1–L3 各五轮并调用既有
-  selector；不得手工挑选 profile。
+- 机器空闲时运行 L0 五轮 go/no-go。通过后才运行 L1–L3 各五轮并用既有
+  eligibility predicate 生成性能资格摘要；不得手工挑选 profile。
 - 正式性能证据记录五轮 median/max P95、peak RSS、checksum、policy contract、
-  选择器结果及命令。raw profiler 数据只作为本地诊断，不提交。
+  资格结果及命令。raw profiler 数据只作为本地诊断，不提交。
 
 ## Out of Scope
 
@@ -108,5 +111,5 @@ SHA256 为 `aa66a1f85aabbf4b090c1731872312025b237baeb2c3cb51d6d133d9dad6f579`；
 两者语义不同，不得互换。
 
 本 PRD 转换为一个串行本地 ticket。ticket 独立提交；通过后恢复原阶段 4C
-Issue 08。若该 ticket 仍不能产生合格 L0，阶段再次停止，并以失败证据结束本轮
-性能恢复。
+Issue 08。若该 ticket 仍不能产生合格 L0，仅结束本 PRD 的单项优化并立即进入
+下一份性能恢复 PRD；整个阶段 4C 仍未完成，不能以失败报告结束最终目标。
