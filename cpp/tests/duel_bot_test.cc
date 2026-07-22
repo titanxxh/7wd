@@ -1868,6 +1868,36 @@ void CheckIsmctsChoiceDepth(
         std::array<std::uint64_t, 6>{2, 1, 4, 2, 4, 1});
 }
 
+void CheckIsmctsObservationClosedGreedyExpansion(
+    const std::shared_ptr<const open_spiel::Game> &game) {
+  const std::unique_ptr<duel::DuelState> state =
+      ReplayDecision(*game, {100000, 0});
+  std::unique_ptr<duel::DuelState> child = TakeDuel(state->Child(13));
+  const std::vector<open_spiel::Action> legal = child->LegalActions();
+  Check(legal == std::vector<open_spiel::Action>{
+                     3817, 3818, 3819, 3820, 3821, 3822, 3833});
+  duel::GreedyBot greedy;
+  const open_spiel::Action greedy_head = greedy.Step(*child);
+  Check(greedy_head == 3819);
+  Check(greedy_head != legal.front());
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL2);
+  const auto result = bot.StepVerbose(*state);
+  Check(result.first == 13);
+  const nlohmann::json detail = nlohmann::json::parse(result.second);
+  Check(detail.at("policy_contract_sha256") ==
+        duel::IsmctsPolicyContractSha256(duel::IsmctsProfile::kL2));
+  Check(std::abs(RootActionDetail(detail, 0)
+                     .at("search_mean_value")
+                     .get<double>() +
+                 0.012356269513159457) <
+        1e-12);
+  Check(std::abs(RootActionDetail(detail, 13)
+                     .at("search_mean_value")
+                     .get<double>() -
+                 0.024039013497447727) <
+        1e-12);
+}
+
 void CheckIsmctsChanceCoverage(
     const std::shared_ptr<const open_spiel::Game> &game) {
   const std::unique_ptr<duel::DuelState> state =
@@ -2312,6 +2342,7 @@ int main(int argc, char **argv) {
   CheckIsmctsDeterminism(game);
   CheckIsmctsOneStepAnchor(game);
   CheckIsmctsChoiceDepth(game);
+  CheckIsmctsObservationClosedGreedyExpansion(game);
   CheckIsmctsChanceCoverage(game);
   CheckIsmctsPairedRootComparison();
   CheckIsmctsTacticalProofs(game);

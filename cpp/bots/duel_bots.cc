@@ -989,10 +989,10 @@ constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "e757980e61fc9d112d8cd2676cf7d9541ad99e137784adb172fd3709b5b5ca46",
-    "4d6b7cbed32160491b610feb58e2dc175f63a56ea429c42fb18fb53e4d1e8713",
-    "bae95bebfe9ab19033246447a930c2e2fae21786fc8e050179f53d4d06b542f1",
-    "d5c4dcec7a3d25a2ccdadce236ff7d8c828f1a04fe692a4030e0217d170907c5",
+    "15dc0992a5d5ba7b6c68f56b0e7f2c65d147d307826a07806d63b98990b02096",
+    "62de50c40158208e4d3979a849c8e0ddfb06a9aa9c46000f14018cb99c0b3d0c",
+    "55686db868b9f4543b1d1b50fb53d08d9e1da6b9d6170ef4717d9b5f848a7357",
+    "d997ac6175db1e0066c474c4df55f1c94012a00629a53e93e1d35ad236c59c32",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {
@@ -1644,13 +1644,21 @@ std::size_t SelectSearchAction(SearchNode& node, bool& expanded) {
 
 SearchNode& FindOrCreateSearchNode(
     SearchTree& tree, const SearchNodeKey& key, Player player,
-    const std::vector<Action>& legal, SearchMetrics& metrics) {
+    const std::vector<Action>& legal, SearchMetrics& metrics,
+    std::optional<Action> expansion_head = std::nullopt) {
   auto [node_it, inserted] = tree.try_emplace(key);
   SearchNode& node = node_it->second;
   if (inserted) {
     node.player = player;
     node.legal_actions = legal;
+    if (expansion_head) {
+      if (!std::binary_search(legal.begin(), legal.end(), *expansion_head)) {
+        throw std::runtime_error("ISMCTS expansion head is illegal");
+      }
+      node.actions.push_back({*expansion_head});
+    }
     for (Action action : legal) {
+      if (expansion_head && action == *expansion_head) continue;
       node.actions.push_back({action});
     }
     ++metrics.expanded_nodes;
@@ -1705,8 +1713,17 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
                        legal.begin(), legal.end())) {
       throw std::runtime_error("ISMCTS root gate is invalid");
     }
-    SearchNode& node =
-        FindOrCreateSearchNode(tree, key, player, legal, metrics);
+    std::optional<Action> expansion_head;
+    if (key != root_key && !tree.contains(key)) {
+      SearchContext context;
+      context.parallel_action_evaluation = false;
+      context.belief_world_limit = 1;
+      context.evaluate_opponent_threats = false;
+      expansion_head =
+          SelectGreedyAction(*state, kMaxGameLength, context);
+    }
+    SearchNode& node = FindOrCreateSearchNode(
+        tree, key, player, legal, metrics, expansion_head);
     bool expanded = false;
     std::size_t action_index;
     if (path.empty()) {
@@ -2141,7 +2158,7 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v4\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v5\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -2172,7 +2189,7 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "chance-ordinal=per-root-simulation-v1\n"
          "transition-guard=max-game-length-v1\n"
          "node-key=player-information-state-v1\n"
-         "expansion=lowest-unvisited-action-id-v1\n"
+         "expansion=observation-closed-greedy-head-v1\n"
          "root-expansion=preallocated-top-k-v1\n"
          "root-selection=conservative-search-mean-guidance-order-v1\n"
          "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
