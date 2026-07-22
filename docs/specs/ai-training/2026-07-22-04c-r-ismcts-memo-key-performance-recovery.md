@@ -1,6 +1,6 @@
 # 阶段 4C-R：ISMCTS Memo Key 性能恢复
 
-状态：已批准（2026-07-22）
+状态：已执行，未通过完整 4C-P（2026-07-22）
 
 ## 背景
 
@@ -64,9 +64,10 @@ taskset -c 0-23 /tmp/seven-wonders-duel-clang/duel_benchmark \
 ```
 
 该命令当前稳定为 RED。实现前保留既有 4C-0B canonical 摘要和 L0 checksum
-`fb025151546165c0`；摘要 SHA256 为
-`aa66a1f85aabbf4b090c1731872312025b237baeb2c3cb51d6d133d9dad6f579`。实现后
-必须满足：
+`fb025151546165c0`；canonical JSON 对象 SHA256 为
+`ee97c614cbe126d6f6293040496d1431cd688e8279586e3757cbade29def419d`，文件字节
+SHA256 为 `aa66a1f85aabbf4b090c1731872312025b237baeb2c3cb51d6d133d9dad6f579`。
+实现后必须满足：
 
 - Clang 17 构建及全部 `duel_bot_test` 通过；
 - L0 `StepVerbose()` checksum、合法性和有限性与恢复前完全相同；
@@ -78,6 +79,26 @@ taskset -c 0-23 /tmp/seven-wonders-duel-clang/duel_benchmark \
 
 若仅此修改仍不能产生合格档位，4C-R 与阶段 4C 再次停止；不得在本 PRD 下叠加
 第二项性能优化。
+
+## 执行结果
+
+`5ce29aa` 仅替换 proof memo identity。单轮 L0 P95 从 RED 的
+`341.547808 ms` 降至 `94.591447 ms`，checksum、合法性及有限性不变；两次完整
+4C-0B 与恢复前文件字节一致。Clang 17 全量构建及 30 个启用 C++ 测试通过。
+
+机器空闲后重新运行四档各五个 fresh process，得到：
+
+| Profile | Median P95 | Max P95 | Peak RSS | 不合格原因 |
+| --- | ---: | ---: | ---: | --- |
+| L0 | `94.300416 ms` | `97.000037 ms` | `35389440` | median P95 |
+| L1 | `339.003654 ms` | `342.055362 ms` | `90562560` | median/max P95 |
+| L2 | `1675.459106 ms` | `1699.393924 ms` | `1573380096` | median/max P95 |
+| L3 | `7586.674744 ms` | `7800.987569 ms` | `5215436800` | median/max P95、RSS |
+
+selection input canonical SHA256 为
+`5fbd0e4fc5a7dc729575fd48d99b90becee4c175873ff318c21780eaf4d15440`。
+既有 selector 以 `no eligible ISMCTS profile` 退出且没有生成 `selection.json`。
+因此未运行 Tune，也未读取 Holdout、Validation 或 Test roots；阶段按本 PRD 停止。
 
 ## 交付边界
 
