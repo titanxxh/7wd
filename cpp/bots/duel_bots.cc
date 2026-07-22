@@ -989,10 +989,10 @@ constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "15dc0992a5d5ba7b6c68f56b0e7f2c65d147d307826a07806d63b98990b02096",
-    "62de50c40158208e4d3979a849c8e0ddfb06a9aa9c46000f14018cb99c0b3d0c",
-    "55686db868b9f4543b1d1b50fb53d08d9e1da6b9d6170ef4717d9b5f848a7357",
-    "d997ac6175db1e0066c474c4df55f1c94012a00629a53e93e1d35ad236c59c32",
+    "31841ff0a63adc70f15a9949d60cb404af50e663b8572c855358fdea50f0c4f9",
+    "0c308023aa97d1172e4fe00ec6b5079f6fc98cec03d24f0270ee1643eecc40ac",
+    "d268dd6c6b89e28da4cc9dfed797ab882caefb888a3ef10bd2175f15bbcaa4f1",
+    "18ee5e607cd5b0694130e0d3d5c4e3d26fa0f9804eae5bd26e63acac3d9f7cdd",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {
@@ -1113,6 +1113,7 @@ using SearchTree = std::map<SearchNodeKey, SearchNode>;
 
 struct SearchMetrics {
   std::uint64_t expanded_nodes = 0;
+  std::uint64_t greedy_head_nodes = 0;
   std::uint64_t maximum_choice_depth = 0;
   std::uint64_t maximum_transition_count = 0;
   std::uint64_t chance_samples = 0;
@@ -1675,7 +1676,8 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
                          Action root_action, IsmctsProfile profile,
                          std::uint64_t knowledge_hash,
                          std::uint64_t sample_round, SearchTree &tree,
-                         SearchMetrics &metrics) {
+                         SearchMetrics &metrics,
+                         std::set<Action> &guided_root_actions) {
   const std::uint64_t policy_id = IsmctsPolicyId(profile);
   std::vector<double> probabilities;
   probabilities.reserve(worlds.size());
@@ -1714,13 +1716,16 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
       throw std::runtime_error("ISMCTS root gate is invalid");
     }
     std::optional<Action> expansion_head;
-    if (key != root_key && !tree.contains(key)) {
+    if (key != root_key &&
+        guided_root_actions.insert(root_action).second &&
+        !tree.contains(key)) {
       SearchContext context;
       context.parallel_action_evaluation = false;
       context.belief_world_limit = 1;
       context.evaluate_opponent_threats = false;
       expansion_head =
           SelectGreedyAction(*state, kMaxGameLength, context);
+      ++metrics.greedy_head_nodes;
     }
     SearchNode& node = FindOrCreateSearchNode(
         tree, key, player, legal, metrics, expansion_head);
@@ -1940,13 +1945,15 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
     }
     const auto schedule =
         IsmctsRootSchedule(retained.size(), root_sample_rounds);
+    std::set<Action> guided_root_actions;
     simulations = schedule.size();
     if (simulations > config.simulations) {
       throw std::runtime_error("ISMCTS root simulation budget exceeded");
     }
     for (const auto &[root_index, sample_round] : schedule) {
       RunIsmctsSimulation(worlds, root_key, root_actions, retained[root_index],
-                          profile, knowledge_hash, sample_round, tree, metrics);
+                          profile, knowledge_hash, sample_round, tree, metrics,
+                          guided_root_actions);
     }
     const auto root_found = tree.find(root_key);
     if (root_found == tree.end() || root_found->second.visits != simulations) {
@@ -1963,6 +1970,12 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
       action->search_visits = stats.visits;
       action->value_sum = stats.value_sum;
     }
+  }
+  const std::uint64_t non_root_nodes =
+      metrics.expanded_nodes == 0 ? 0 : metrics.expanded_nodes - 1;
+  if (metrics.greedy_head_nodes > retained.size() ||
+      metrics.greedy_head_nodes > non_root_nodes) {
+    throw std::runtime_error("ISMCTS Greedy head bound is invalid");
   }
 
   const auto search_mean_value = [](const RootActionSearch &action) {
@@ -2004,6 +2017,7 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
       {"chance_samples", metrics.chance_samples},
       {"distinct_chance_outcomes", metrics.chance_outcomes.size()},
       {"expanded_nodes", metrics.expanded_nodes},
+      {"greedy_head_nodes", metrics.greedy_head_nodes},
       {"knowledge_hash", knowledge_hash},
       {"maximum_chance_ordinal", metrics.maximum_chance_ordinal},
       {"maximum_choice_depth", metrics.maximum_choice_depth},
@@ -2158,7 +2172,7 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v5\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v6\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -2189,7 +2203,7 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "chance-ordinal=per-root-simulation-v1\n"
          "transition-guard=max-game-length-v1\n"
          "node-key=player-information-state-v1\n"
-         "expansion=observation-closed-greedy-head-v1\n"
+         "expansion=first-information-set-per-root-action-greedy-head-v1\n"
          "root-expansion=preallocated-top-k-v1\n"
          "root-selection=conservative-search-mean-guidance-order-v1\n"
          "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"

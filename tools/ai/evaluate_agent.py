@@ -425,6 +425,7 @@ def _runner_policy_payload(report, name):
 
 
 def _tune_summary(profile, contract, report):
+    tune_begin, tune_end = ROOT_DOMAINS["tune"]
     _selection_require(
         isinstance(report, dict) and set(report) == TUNE_REPORT_FIELDS,
         f"{profile} Tune report fields mismatch",
@@ -442,7 +443,7 @@ def _tune_summary(profile, contract, report):
         isinstance(roots, list)
         and len(roots) == 2
         and all(isinstance(root, int) and not isinstance(root, bool) for root in roots)
-        and roots == [20512, 20575],
+        and roots == [tune_begin, tune_end - 1],
         "Tune root domain mismatch",
     )
     candidate = report.get("candidate")
@@ -473,8 +474,8 @@ def _tune_summary(profile, contract, report):
             "candidate_artifact_sha256": candidate["artifact_sha256"],
             "opponent_artifact_sha256": opponent["artifact_sha256"],
             "evaluation_set": "tune",
-            "root_start": 20512,
-            "root_count": 64,
+            "root_start": tune_begin,
+            "root_count": tune_end - tune_begin,
             "peak_rss_kb": peak_rss_kb,
             "games": report["games"],
         }
