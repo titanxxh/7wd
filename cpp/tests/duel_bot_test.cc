@@ -1900,12 +1900,12 @@ void CheckIsmctsObservationClosedGreedyExpansion(
   Check(std::abs(RootActionDetail(detail, 0)
                      .at("search_mean_value")
                      .get<double>() +
-                 0.012114316480508001) <
+                 0.010985529187282118) <
         1e-12);
   Check(std::abs(RootActionDetail(detail, 13)
                      .at("search_mean_value")
                      .get<double>() -
-                 0.025499299677498685) <
+                 0.023721128364744586) <
         1e-12);
 }
 

@@ -989,10 +989,10 @@ constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "31841ff0a63adc70f15a9949d60cb404af50e663b8572c855358fdea50f0c4f9",
-    "0c308023aa97d1172e4fe00ec6b5079f6fc98cec03d24f0270ee1643eecc40ac",
-    "d268dd6c6b89e28da4cc9dfed797ab882caefb888a3ef10bd2175f15bbcaa4f1",
-    "18ee5e607cd5b0694130e0d3d5c4e3d26fa0f9804eae5bd26e63acac3d9f7cdd",
+    "cc93220ce1570adca3e5950effd3e22ea7eed716e074497a76f73ea1f80adc52",
+    "c6294c7e1c67a4e1ff182edba96f14b3856a2ef23e9bdaf14d4a610ab0063025",
+    "4337f531101b21ef824c2ce758791ff45881a24fafe23cfacff1dc137262eb05",
+    "8176a577bfd0632fe8a99333658b52c0484e479cac12db2b30a21dc917ef7589",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {

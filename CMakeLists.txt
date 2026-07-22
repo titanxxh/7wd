@@ -264,6 +264,13 @@ if(SEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER)
       absl::time
       Threads::Threads
   )
+  add_test(
+    NAME duel_evaluation_runner_contract_test
+    COMMAND
+      "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/tools/ai/check_runner_policy_contracts.py"
+      "$<TARGET_FILE:duel_evaluation_runner>"
+  )
 endif()
 
 add_executable(
