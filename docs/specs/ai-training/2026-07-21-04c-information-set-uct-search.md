@@ -1,6 +1,8 @@
 # 阶段 4C：完整游戏观测封闭 UCT 搜索
 
-> 状态：V1 候选已执行到一次性 Holdout 并失败；未冻结 `ismcts:v1`，未读取 Validation/Test roots。后续强度恢复由独立 R4 规格承接，既有 V1 门槛和失败证据保持不变。
+> 状态：V1 一次性 Holdout 失败；R4 的 `ismcts:v2` 四档随后全部未通过
+> Development go/no-go。V1/V2 均未冻结，Tune V2、Holdout V2、Validation
+> 和 Test roots 未读取；后续恢复必须使用新的版本化规格。
 
 > V1 结果：L0 是唯一 4C-P 合格档，Tune score 为 `0.42578125`；预选后在
 > roots `[20064,20127]` 的一次性 Holdout score 为 `0.40625`，seat 0/1

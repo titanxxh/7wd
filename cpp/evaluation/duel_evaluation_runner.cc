@@ -352,6 +352,8 @@ std::uint64_t ParseUint64(const std::string& value,
 }
 
 protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
+  if (value == "development")
+    return protocol::EvaluationSet::kDevelopment;
   if (value == "tune")
     return protocol::EvaluationSet::kTune;
   if (value == "holdout")
@@ -363,6 +365,8 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
 
 std::string_view EvaluationSetName(protocol::EvaluationSet set) {
   switch (set) {
+  case protocol::EvaluationSet::kDevelopment:
+    return "development";
   case protocol::EvaluationSet::kTune:
     return "tune";
   case protocol::EvaluationSet::kHoldout:
@@ -423,8 +427,8 @@ Policy LoadPolicy(const std::map<std::string, std::string>& arguments,
 
 void ValidatePolicyDomain(const Policy& policy, protocol::EvaluationSet set) {
   if (policy.is_calibration() && set == protocol::EvaluationSet::kValidation) {
-    throw std::invalid_argument(
-        "ISMCTS calibration policies accept Tune/Holdout roots only");
+    throw std::invalid_argument("ISMCTS calibration policies accept "
+                                "Development/Tune/Holdout roots only");
   }
 }
 

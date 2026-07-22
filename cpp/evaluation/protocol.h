@@ -119,6 +119,7 @@ inline std::string CanonicalTraceRecord(std::uint64_t decision_index,
 }
 
 enum class EvaluationSet {
+  kDevelopment,
   kTune,
   kHoldout,
   kValidation,
@@ -134,10 +135,12 @@ struct RootDomain {
 
 inline constexpr RootDomain EvaluationRootDomain(EvaluationSet set) {
   switch (set) {
-  case EvaluationSet::kTune:
+  case EvaluationSet::kDevelopment:
     return {20000, 20064};
+  case EvaluationSet::kTune:
+    return {20128, 20192};
   case EvaluationSet::kHoldout:
-    return {20064, 20128};
+    return {20192, 20256};
   case EvaluationSet::kValidation:
     return {30000, 30256};
   }

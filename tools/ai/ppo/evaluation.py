@@ -12,15 +12,16 @@ from tools.ai.ppo.contract import MASK64, STREAM_TAGS, splitmix64
 
 
 ROOT_DOMAINS = {
-    "tune": (20000, 20064),
-    "holdout": (20064, 20128),
+    "development": (20000, 20064),
+    "tune": (20128, 20192),
+    "holdout": (20192, 20256),
     "validation": (30000, 30256),
 }
 VALIDATION_START, VALIDATION_STOP = ROOT_DOMAINS["validation"]
 CALIBRATION_TOKENS = frozenset(
     ("ismcts:l0", "ismcts:l1", "ismcts:l2", "ismcts:l3")
 )
-FINAL_SEARCH_TOKENS = frozenset(("ismcts:v1",))
+FINAL_SEARCH_TOKENS = frozenset(("ismcts:v2",))
 BUILTIN_POLICY_TOKENS = frozenset(
     ("uniform", "greedy:v1", "one_step:v1")
 ) | CALIBRATION_TOKENS | FINAL_SEARCH_TOKENS
@@ -163,8 +164,8 @@ def _expected_policy_kind(token):
 def _validate_policy_domain(token, evaluation_set):
     if token in CALIBRATION_TOKENS:
         _require(
-            evaluation_set in ("tune", "holdout"),
-            "ISMCTS calibration policies accept Tune/Holdout roots only",
+            evaluation_set in ("development", "tune", "holdout"),
+            "ISMCTS calibration policies accept Development/Tune/Holdout roots only",
         )
     if token in FINAL_SEARCH_TOKENS:
         _require(

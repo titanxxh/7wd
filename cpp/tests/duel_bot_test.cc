@@ -1426,6 +1426,12 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
                          "proven_immediate_loss",
                          "proven_immediate_win",
                          "unresolved",
+                         "terminal_loss",
+                         "allows_forced_win",
+                         "safe",
+                         "blocks_forced_win",
+                         "immediate_win",
+                         std::string(duel::OneStepPolicyHash()),
                      });
   Check(JsonKeys(detail) == std::set<std::string>{
                                 "action",
@@ -1441,8 +1447,11 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
                                 "policy_id",
                                 "profile",
                                 "proof_work",
+                                "root_guidance_policy_hash",
                                 "root_actions",
                                 "root_expansion_order",
+                                "root_prior_visits",
+                                "root_tactical_rank",
                                 "root_tactical_proof",
                                 "simulations",
                             });
@@ -1463,6 +1472,7 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
            "maximum_transition_count",
            "policy_id",
            "proof_work",
+           "root_prior_visits",
            "simulations",
        }) {
     Check(detail.at(key).is_number_unsigned());
@@ -1483,14 +1493,21 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
   nlohmann::json proof = nlohmann::json::array();
   for (std::size_t index = 0; index < legal.size(); ++index) {
     const nlohmann::json &action = detail.at("root_actions").at(index);
-    Check(JsonKeys(action) == std::set<std::string>{"action", "mean_value",
-                                                    "proof", "proof_work",
-                                                    "visits"});
+    Check(JsonKeys(action) ==
+          std::set<std::string>{"action", "mean_value", "one_step_total",
+                                "one_step_tactical_rank", "one_step_value",
+                                "prior_visits", "proof", "proof_work",
+                                "search_visits", "visits"});
     Check(action.at("action").is_number_integer());
     Check(action.at("mean_value").is_number_float());
     Check(action.at("proof_work").is_number_unsigned());
+    Check(action.at("prior_visits").is_number_unsigned());
+    Check(action.at("search_visits").is_number_unsigned());
     Check(action.at("visits").is_number_unsigned());
     Check(action.at("action") == legal[index]);
+    Check(std::abs(action.at("one_step_value").get<double>() -
+                   std::tanh(action.at("one_step_total").get<double>() /
+                             8192.0)) < 1e-12);
     const std::string status = action.at("proof").get<std::string>();
     Check(status == "proven_immediate_win" ||
           status == "proven_immediate_loss" || status == "unresolved");
@@ -1735,16 +1752,25 @@ void CheckIsmctsChoiceDepth(
   Check(detail.at("maximum_transition_count") == 4);
   Check(detail.at("maximum_chance_ordinal") == 0);
   std::uint64_t visits = 0;
+  std::uint64_t prior_visits = 0;
+  std::uint64_t search_visits = 0;
   std::vector<open_spiel::Action> expansion_order;
   for (const nlohmann::json &action : detail.at("root_actions")) {
     visits += action.at("visits").get<std::uint64_t>();
+    prior_visits += action.at("prior_visits").get<std::uint64_t>();
+    search_visits += action.at("search_visits").get<std::uint64_t>();
+    Check(action.at("visits").get<std::uint64_t>() ==
+          action.at("prior_visits").get<std::uint64_t>() +
+              action.at("search_visits").get<std::uint64_t>());
   }
   for (const nlohmann::json &action : detail.at("root_expansion_order")) {
     expansion_order.push_back(action.get<open_spiel::Action>());
   }
-  Check(visits == 64);
-  Check(expansion_order ==
-        std::vector<open_spiel::Action>({0, 4, 9, 13}));
+  Check(search_visits == 64);
+  Check(visits == 64 + prior_visits);
+  Check(prior_visits >= 4);
+  Check(prior_visits % 4 == 0);
+  Check(expansion_order.empty());
 
   const std::unique_ptr<duel::DuelState> single =
       ReplayDecision(*game, {100000, 70});

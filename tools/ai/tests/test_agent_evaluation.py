@@ -82,12 +82,12 @@ def policies(extra=None):
         result[token] = policy(
             token,
             "builtin_deterministic",
-            canonical_bytes=f"ismcts:v1\nprofile={token}\nfixture=v2",
+            canonical_bytes=f"ismcts:v2\nprofile={token}\nfixture=v2",
         )
-    result["ismcts:v1"] = policy(
-        "ismcts:v1",
+    result["ismcts:v2"] = policy(
+        "ismcts:v2",
         "builtin_deterministic",
-        canonical_bytes="ismcts:v1\nprofile=selected\nfixture=v2",
+        canonical_bytes="ismcts:v2\nprofile=selected\nfixture=v2",
     )
     if extra:
         result.update(extra)
@@ -436,7 +436,7 @@ def calibration_input():
             candidate_token=token,
             opponent_token="one_step:v1",
             evaluation_set="tune",
-            root_start=20000,
+            root_start=20128,
             root_count=64,
         )
         raw["candidate_artifact_sha256"] = None
@@ -472,7 +472,7 @@ def calibration_input():
                 **PROTOCOL,
                 "peak_rss_kb": 1234,
             },
-            "evaluation_roots": [20000, 20063],
+            "evaluation_roots": [20128, 20191],
             "summary": summarize_runner_output(raw),
             "games": raw["games"],
         }
@@ -519,7 +519,7 @@ def tune_summary(report):
     raw.update(
         {
             "evaluation_set": "tune",
-            "root_start": 20000,
+            "root_start": 20128,
             "root_count": 64,
             "peak_rss_kb": report["runner"]["peak_rss_kb"],
             "games": report["games"],
@@ -540,7 +540,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 None,
                 "uniform",
                 None,
-                evaluation_set="tune",
+                evaluation_set="development",
                 root_start=20000,
                 root_count=1,
                 root_batch_size=1,
@@ -609,15 +609,23 @@ class AgentEvaluationTest(unittest.TestCase):
                         "candidate": "ismcts:l0",
                         "root_start": 30000,
                     },
-                    "Tune/Holdout",
+                    "Development/Tune/Holdout",
                 ),
                 (
                     {
                         "evaluation_set": "tune",
-                        "candidate": "ismcts:v1",
-                        "root_start": 20000,
+                        "candidate": "ismcts:v2",
+                        "root_start": 20128,
                     },
                     "Validation",
+                ),
+                (
+                    {
+                        "evaluation_set": "development",
+                        "candidate": "greedy:v1",
+                        "root_start": 20064,
+                    },
+                    "root domain",
                 ),
                 (
                     {
@@ -738,7 +746,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 None,
                 "uniform",
                 None,
-                evaluation_set="tune",
+                evaluation_set="development",
                 root_start=20000,
                 root_count=25,
                 root_batch_size=1,
@@ -772,7 +780,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "candidate_id": None,
                 "opponent": "uniform",
                 "opponent_id": None,
-                "evaluation_set": "tune",
+                "evaluation_set": "development",
                 "root_start": 20000,
                 "root_count": 4,
                 "root_batch_size": 1,
@@ -811,7 +819,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "candidate_id": None,
                 "opponent": "uniform",
                 "opponent_id": None,
-                "evaluation_set": "tune",
+                "evaluation_set": "development",
                 "root_start": 20000,
                 "root_count": 4,
                 "root_batch_size": 1,
@@ -928,7 +936,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "candidate_id": None,
                 "opponent": "uniform",
                 "opponent_id": None,
-                "evaluation_set": "tune",
+                "evaluation_set": "development",
                 "root_start": 20000,
                 "root_count": 1,
                 "root_batch_size": 1,
@@ -996,7 +1004,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "uniform",
                 output,
                 evaluation_set="tune",
-                root_start=20000,
+                root_start=20128,
                 root_count=1,
                 root_batch_size=1,
                 workers=1,
@@ -1004,7 +1012,7 @@ class AgentEvaluationTest(unittest.TestCase):
             )
             self.assertEqual(json.loads(output.read_text()), report)
         self.assertEqual(report["evaluation_set"], "Tune")
-        self.assertEqual(report["evaluation_roots"], [20000, 20000])
+        self.assertEqual(report["evaluation_roots"], [20128, 20128])
         self.assertEqual(report["candidate"]["kind"], "builtin_deterministic")
 
     def test_select_search_profile_filters_and_uses_exact_equivalence_band(self):
@@ -1128,7 +1136,7 @@ class AgentEvaluationTest(unittest.TestCase):
             profile["search_closure_sha256"] = duplicate_closure_hash
         cases["unique policy contracts"] = duplicate_contract
         roots = copy.deepcopy(base)
-        roots["profiles"][0]["tune_report"]["evaluation_roots"] = [20064, 20127]
+        roots["profiles"][0]["tune_report"]["evaluation_roots"] = [20192, 20255]
         cases["Tune root"] = roots
         tune_version = copy.deepcopy(base)
         tune_version["profiles"][0]["tune_report"]["report_version"] = 2.0
@@ -1173,7 +1181,7 @@ class AgentEvaluationTest(unittest.TestCase):
         hidden_root = copy.deepcopy(base)
         hidden_root["profiles"][0]["tune_report"]["games"][0][
             "root_seed"
-        ] = 20064
+        ] = 20192
         cases["root|pair"] = hidden_root
         runner = copy.deepcopy(base)
         runner["profiles"][1]["tune_report"]["runner"]["sha256"] = "d" * 64

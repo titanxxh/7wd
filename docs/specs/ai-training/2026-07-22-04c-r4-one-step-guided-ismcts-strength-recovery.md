@@ -1,6 +1,6 @@
 # 阶段 4C-R4：OneStep 引导的 ISMCTS V2 强度恢复
 
-状态：已预注册，待串行 TDD 实施（2026-07-22）
+状态：Development go/no-go 失败，已停止（2026-07-22）
 
 ## Problem Statement
 
@@ -52,7 +52,7 @@ OneStep 评估与根证明并行计算，二者只读同一组 belief worlds；U
 | L2 | 16 |
 | L3 | 32 |
 
-canonical policy bytes 首行升级为 `ismcts:v2`，并记录 OneStep contract hash、
+canonical policy bytes 首行升级为 `ismcts:v2`，并记录 OneStep policy hash、
 根 tactical-rank gate、先验公式、prior visits 和全部既有搜索合同。四档必须产生
 不同的完整 SHA256 与 64 位 ID；最终只把 selector 选中的档位冻结为
 `ismcts:v2`。开发 token 仍为 `ismcts:l0` 至 `ismcts:l3`，但其 V2 contract
@@ -132,6 +132,29 @@ Validation 仍使用 `[30000,30255]`，对 `one_step:v1` 的门槛保持 score
 4. 完成聚焦测试、4C-0B、全量 enabled CTest 和 Development go/no-go。
 5. 通过后执行四档 fresh 4C-P、Tune V2、selector、一次 Holdout V2。
 6. 通过后冻结 `ismcts:v2`，继续原 Issue 09 及全部 Stage 4C 验收。
+
+## Execution Result
+
+V2 通过了聚焦 C++/Python 测试、两次字节一致的完整 4C-0B 和全部 30 个
+enabled CTest。4C-0B 文件 SHA256 均为
+`c242e1b1cdde40097d628ea6a17c55f74aa94b7b17ef8f795fc99314647f14c6`，
+四档各验证 `944583` 个 structurally closed pairs，`counterexample=null`。
+Clang 17 runner SHA256 为
+`6791e37738e93c8fb5b4afa6abce03dd4064058c23a9878c0caf38447566b377`。
+
+四档随后各在 Development `[20000,20063]` 上按单 worker、双座位对战
+`one_step:v1`：
+
+| Profile | Total | Seat 0 | Seat 1 | Canonical result SHA256 |
+| --- | ---: | ---: | ---: | --- |
+| L0 | 0.453125 | 0.40625 | 0.50000 | `8c2adb7f8a98ed5c6dc167ef39be648d5bda046c8af4ecd615e6be77aba1daa8` |
+| L1 | 0.484375 | 0.62500 | 0.34375 | `20bb62149d64b209fc7117c20c239d170249278f1c9a7e84e90b2fcd8e988580` |
+| L2 | 0.4765625 | 0.40625 | 0.546875 | `aed9fa9c6fcd453bd03834f102f79d2929961fd18c30c96d2fec75bb15911dee` |
+| L3 | 0.4921875 | 0.453125 | 0.53125 | `8a981ba9d056484c17f4ab78a593fb5d403aca1973d9c05866c938570c171f2d` |
+
+没有 profile 同时满足 total `>=0.55` 和两个座位 `>0.50`。因此 R4 按预注册
+规则终止；Tune V2、Holdout V2、Validation 和 Test roots 均未读取，
+`ismcts:v2` 未冻结。
 
 ## Out of Scope
 
