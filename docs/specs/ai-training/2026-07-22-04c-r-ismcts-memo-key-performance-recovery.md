@@ -1,6 +1,6 @@
 # 阶段 4C-R：ISMCTS Memo Key 性能恢复
 
-状态：待书面审阅
+状态：已批准（2026-07-22）
 
 ## 背景
 
@@ -49,8 +49,9 @@ frontier key 仍包含 `prove_win` 和 root player，并继续在编码前排序
 对同一固定根状态，游戏转移由完整动作序列确定，所以新 key 与原完整序列化 key
 区分相同的派生状态。memo 命中行为、transition 计数和证明结果必须保持一致。
 
-若历史长度缩短、根序号重复或派生状态不满足上述身份条件，决策立即失败，不得
-回退到 JSON key 或无 memo 搜索。
+若历史长度缩短、根序号超出初始 root table 或派生状态不满足上述身份条件，决策
+立即失败，不得回退到 JSON key 或无 memo 搜索。同一根 world 经 chance 分叉后
+可产生多个共享根序号、但动作后缀不同的派生状态。
 
 ## TDD 与验收
 
@@ -64,7 +65,7 @@ taskset -c 0-23 /tmp/seven-wonders-duel-clang/duel_benchmark \
 
 该命令当前稳定为 RED。实现前保留既有 4C-0B canonical 摘要和 L0 checksum
 `fb025151546165c0`；摘要 SHA256 为
-`ee97c614cbe126d6f6293040496d1431cd688e8279586e3757cbade29def419d`。实现后
+`aa66a1f85aabbf4b090c1731872312025b237baeb2c3cb51d6d133d9dad6f579`。实现后
 必须满足：
 
 - Clang 17 构建及全部 `duel_bot_test` 通过；
