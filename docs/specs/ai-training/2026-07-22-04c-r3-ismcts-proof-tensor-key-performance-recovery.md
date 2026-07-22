@@ -1,6 +1,6 @@
 # 阶段 4C-R3：ISMCTS Proof Tensor Key 性能恢复
 
-状态：已批准，待执行（2026-07-22）
+状态：已批准，执行中（2026-07-22）
 
 ## Problem Statement
 
@@ -19,9 +19,11 @@ tensor 双向区分一致。
 
 只把 `ProveFrontier()` 的局部分组 key 从
 `std::pair<Player, std::string>` 改为
-`std::pair<Player, std::vector<float>>`，并通过公开
-`InformationStateTensor()` 生成 key。UCT 的 `SearchNodeKey`、belief、memo key、
-根战术证明顺序和全部预算保持不变。
+`std::pair<Player, std::vector<float>>`。key 使用引擎已有的
+`InformationStateHashTensor()`：它与公开固定 tensor 使用同一 writer，只省略
+可见历史之后必为零的 padding。先把这个已有方法公开并锁定“完整 tensor 的有效
+前缀 + 省略全零后缀”合同，不引入新 schema。UCT 的 `SearchNodeKey`、belief、
+memo key、根战术证明顺序和全部预算保持不变。
 
 这不是概率 hash：完整 tensor 参与 `std::map` 的精确字典序比较。先用既有
 counterfactual fixtures 锁定 string/tensor 等价，再用固定 L0 seam 完成
@@ -39,8 +41,9 @@ Tune、selector、Holdout、Validation 或 Test。
 ## Implementation Decisions
 
 - 仅修改 proof frontier 的局部 map key；不修改 UCT `SearchNodeKey`。
-- 复用公开 `InformationStateTensor()`；不新增缓存、私有 hook、schema 或依赖。
-- tensor 全量比较，不截断、不 hash、不量化。
+- 公开并复用已有 `InformationStateHashTensor()`；不新增缓存、schema 或依赖。
+- compact tensor 必须等于固定 tensor 的完整有效前缀，省略部分必须全部为零。
+- tensor 全量比较，不 hash、不量化。
 - 保持 L0–L3 simulations、choice depth、proof transition、tie-break、随机域、
   policy canonical bytes、SHA256 和 policy ID 不变。
 - 所有性能命令使用 `taskset -c 0-23`，构建最多 24 路并行。
@@ -53,7 +56,8 @@ Tune、selector、Holdout、Validation 或 Test。
 - RED：固定 125 状态 L0 seam 必须保持 checksum `fb025151546165c0`、125 次
   决策、零非法动作、零非有限值，并复现 P95 `> 80 ms`。
 - characterization：既有 conditioned counterfactual pair 的 acting player
-  information string 相同时，完整公开 tensor 必须逐元素相同。
+  information string 相同时，完整公开 tensor 必须逐元素相同；compact tensor
+  必须等于完整 tensor 的有效前缀，且剩余 padding 全为零。
 - GREEN：同一 seam 的 checksum、policy contract SHA256
   `3003b9906cec0a9e93641a11d833ac70e050045a75ff00128d16d1550732495f` 和
   policy ID `3459812968704510622` 不变，P95 `<= 80 ms`。
@@ -76,3 +80,8 @@ Tune、selector、Holdout、Validation 或 Test。
 `82.567770 ms`、median P50 `28.292422 ms`、peak RSS `35655680` bytes。
 profile 原始数据仅保存在 `/tmp/4c-r3-l0.perf`，不提交。R3 转换为一个串行本地
 ticket，并独立提交；若仍失败，整个阶段 4C 保持未完成并立即进入下一份恢复 PRD。
+
+首次实现直接把固定长度公开 tensor 作为 map key，策略身份与 checksum 不变，但
+单轮 P95 为 `90.694925 ms`、peak RSS 为 `38653952` bytes。原因是每个 key 都
+分配、清零并比较约 18K floats；该尝试在正式性能门禁前废弃。改用已有 compact
+tensor 属于同一精确 key 方案，不叠加第二类优化。
