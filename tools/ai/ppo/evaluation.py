@@ -13,15 +13,15 @@ from tools.ai.ppo.contract import MASK64, STREAM_TAGS, splitmix64
 
 ROOT_DOMAINS = {
     "development": (20000, 20064),
-    "tune": (20128, 20192),
-    "holdout": (20192, 20256),
+    "tune": (20256, 20320),
+    "holdout": (20320, 20384),
     "validation": (30000, 30256),
 }
 VALIDATION_START, VALIDATION_STOP = ROOT_DOMAINS["validation"]
 CALIBRATION_TOKENS = frozenset(
     ("ismcts:l0", "ismcts:l1", "ismcts:l2", "ismcts:l3")
 )
-FINAL_SEARCH_TOKENS = frozenset(("ismcts:v2",))
+FINAL_SEARCH_TOKENS = frozenset(("ismcts:v3",))
 BUILTIN_POLICY_TOKENS = frozenset(
     ("uniform", "greedy:v1", "one_step:v1")
 ) | CALIBRATION_TOKENS | FINAL_SEARCH_TOKENS

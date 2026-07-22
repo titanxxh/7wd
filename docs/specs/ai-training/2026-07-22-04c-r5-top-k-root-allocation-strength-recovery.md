@@ -1,6 +1,6 @@
 # 阶段 4C-R5：Top-K 根分配的 ISMCTS V3 强度恢复
 
-状态：已预注册，待执行（2026-07-22）
+状态：Development go/no-go 失败，已停止（2026-07-22）
 
 ## Problem Statement
 
@@ -73,8 +73,9 @@ Holdout 通过并冻结后注册，且只接受 Validation。所有旧校准区�
 - 四档精确得到 Top-K `1/2/4/8`，round-robin 次数差不超过 1，根总真实
   visits 为 64，且 verbose 不再含伪访问；
 - 同分动作保持 OneStep 的 Action ID tie-break，不由访问数覆盖；
-- 既有 21 动作多步 trap 在 L1 的两个根候选各获得 32 次模拟，选择固定
-  Greedy continuation 下获胜的动作；
+- 固定轨迹 `{100000,11}` 的多步 trap 在 L1 的两个根候选各获得 32 次模拟，
+  选择固定 Greedy continuation 下获胜的动作；旧 `{100000,9}` 夹具只因 V2
+  访问数取模偶然选对，不再作为搜索正确性证据；
 - policy bytes/hash/ID、V3 root domains、旧域拒绝和 final-token 隔离。
 
 GREEN 后依次运行聚焦 C++/Python 测试、两次字节一致的完整 4C-0B、Clang 17
@@ -93,6 +94,32 @@ Holdout 通过后才冻结并注册唯一 `ismcts:v3`，重跑最终 4C-0B、全
 `>=0.55`、95% 下界 `>0.50`、两个座位均 `>0.50`；性能、确定性、local、
 stress、W01-W16、10 个 cross-wonder、41/41 action family 和全扩展流程门槛
 全部不变。
+
+## Execution Result
+
+V3 实现通过聚焦 C++ 测试、22 个 Python evaluation 测试和 30 个 enabled
+CTest；`duel_mccfr_subgame_test` 用时 `2376.52 s`。两次完整 4C-0B 均覆盖
+512 局、59036 个决策根和 944583 个反事实对，无反例且字节相同，报告 SHA256
+均为 `f910bb513b26b6ab76bd9c488ff5a16d6bfdc3175b929ade94c6d3931b08ab0e`。
+
+四档随后在 Development `[20000,20063]` 上以单 worker、双座位对战
+`one_step:v1`：
+
+| Profile | Total | Seat 0 | Seat 1 | Canonical result SHA256 |
+| --- | ---: | ---: | ---: | --- |
+| L0 | 0.5000000 | 0.5078125 | 0.4921875 | `425ba01d59889b01f3d06b23787ae8c70e9f7c844c3c5d137fe68eb7e7aff9f7` |
+| L1 | 0.4648438 | 0.4687500 | 0.4609375 | `d4d37719f7ca4f1335b7a2561bd23a0f3108fb49c6a22cb4b56b34351f5cc864` |
+| L2 | 0.4921875 | 0.4843750 | 0.5000000 | `533617a80037849b15ed006ee8e239e01218d06e540dd248d5b6a983bbdb3d4c` |
+| L3 | 0.4609375 | 0.5625000 | 0.3593750 | `1e5443dd9bd02320e04919a6311b7e352a2264b8b38ab8f679f9735e24b6b7ad` |
+
+没有 profile 同时满足 total `>=0.55` 和两个座位 `>0.50`，因此 R5 按
+预注册规则停止。Tune V3、Holdout V3、Validation 和 Test roots 均未读取，
+`ismcts:v3` 未注册为 final policy。
+
+Development 诊断还确认，L1-L3 的根动作按全局 simulation index 的不同余数类
+取得互不重叠的 belief/chance 样本，搜索均值不是配对比较；同时根以下新节点仍
+按最小 Action ID 首次展开并立即截断。后续恢复必须使用新 policy 版本和新根域，
+不得重新解释或选择 V3 结果。
 
 ## Out of Scope
 

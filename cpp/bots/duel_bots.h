@@ -22,7 +22,7 @@ struct IsmctsConfig {
   std::uint64_t simulations;
   std::uint64_t maximum_choice_depth;
   std::uint64_t proof_transitions_per_root_action;
-  std::uint64_t root_prior_visits;
+  std::uint64_t root_action_limit;
 
   friend constexpr bool operator==(const IsmctsConfig&,
                                    const IsmctsConfig&) = default;

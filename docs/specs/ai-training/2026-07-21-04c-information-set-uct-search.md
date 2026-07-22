@@ -1,8 +1,8 @@
 # 阶段 4C：完整游戏观测封闭 UCT 搜索
 
-> 状态：V1 一次性 Holdout 失败；R4 的 `ismcts:v2` 四档随后全部未通过
-> Development go/no-go。V1/V2 均未冻结，Tune V2、Holdout V2、Validation
-> 和 Test roots 未读取；R5 已按独立规格预注册 `ismcts:v3`，尚未执行。
+> 状态：V1 一次性 Holdout 失败；R4 的 `ismcts:v2` 与 R5 的 `ismcts:v3`
+> 四档随后均未通过各自 Development go/no-go。V1/V2/V3 均未冻结；Tune V2、
+> Holdout V2、Tune V3、Holdout V3、Validation 和 Test roots 未读取。
 
 > V1 结果：L0 是唯一 4C-P 合格档，Tune score 为 `0.42578125`；预选后在
 > roots `[20064,20127]` 的一次性 Holdout score 为 `0.40625`，seat 0/1

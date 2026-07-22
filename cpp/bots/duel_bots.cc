@@ -982,17 +982,17 @@ std::string OneStepCanonicalBytes() {
 }
 
 constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
-    {"ismcts:l0", 64, 8, 256, 4},
-    {"ismcts:l1", 64, 8, 256, 8},
-    {"ismcts:l2", 64, 8, 256, 16},
-    {"ismcts:l3", 64, 8, 256, 32},
+    {"ismcts:l0", 0, 8, 256, 1},
+    {"ismcts:l1", 64, 8, 256, 2},
+    {"ismcts:l2", 64, 8, 256, 4},
+    {"ismcts:l3", 64, 8, 256, 8},
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "60bc8000d8f2096ad76cc9678a5c3a26c9adbd3073832caf7c0e8306ad33975a",
-    "512da5d3f7d09444e650066b0770873d01fce3a7ea08ab79b2e4054f8060b0b4",
-    "07a3778491d27ac846d3b210a4e88083842f4378e28e85d3e0aed50e7a0128f1",
-    "ce7633bb2c86f728761fd8110f16c5299f1fbae1af34bd2bd038a0bbf336afbb",
+    "bbec9fa2556b24c237b6e41508226753697c1c4d3decdc6ebcbf15b20dabcb09",
+    "d8570cb4164dbe5dbf64a7b2e00b1ea54bf5debf8100492a8772c1901d82b073",
+    "2270ce70bc71fe723758c6781577292eed1bb93dac6df496c9904ac6365c5c4e",
+    "a6236f5ae5c8030edc6ac7354feedf596a2fc98d9efd5b2f4baf846ee4388630",
 }};
 
 std::size_t IsmctsProfileIndex(IsmctsProfile profile) {
@@ -1042,16 +1042,13 @@ struct RootActionSearch {
   TacticalRank one_step_tactical_rank = TacticalRank::kSafe;
   double one_step_total = 0;
   double one_step_value = 0;
-  std::uint64_t prior_visits = 0;
+  bool retained = false;
   std::uint64_t search_visits = 0;
-  std::uint64_t visits = 0;
   double value_sum = 0;
 };
 
 struct SearchActionStats {
   Action action;
-  std::uint64_t prior_visits = 0;
-  std::uint64_t search_visits = 0;
   std::uint64_t visits = 0;
   double value_sum = 0;
 };
@@ -1072,9 +1069,7 @@ struct SearchMetrics {
   std::uint64_t maximum_transition_count = 0;
   std::uint64_t chance_samples = 0;
   std::uint64_t maximum_chance_ordinal = 0;
-  std::set<std::tuple<std::uint64_t, std::uint64_t, Action>>
-      chance_outcomes;
-  std::vector<Action> root_expansion_order;
+  std::set<std::tuple<std::uint64_t, std::uint64_t, Action>> chance_outcomes;
 };
 
 struct SearchPathEntry {
@@ -1410,12 +1405,13 @@ RootActionSearch ProveRootAction(
   return result;
 }
 
-std::vector<WeightedWorld> ValidatedBelief(const DuelState& state,
-                                           Player player) {
+std::vector<WeightedWorld>
+ValidatedBelief(const DuelState &state, Player player,
+                std::size_t world_limit = kBeliefWorldLimit) {
   DuelBeliefSampler sampler;
   std::vector<WeightedWorld> worlds =
-      sampler.Sample(state, player, kBeliefWorldLimit);
-  if (worlds.empty() || worlds.size() > kBeliefWorldLimit) {
+      sampler.Sample(state, player, world_limit);
+  if (worlds.empty() || worlds.size() > world_limit) {
     throw std::runtime_error("ISMCTS belief has an invalid world count");
   }
   const std::string information = state.InformationStateString(player);
@@ -1448,6 +1444,7 @@ struct PreparedIsmctsRoot {
   Player player;
   std::vector<Action> legal_actions;
   std::vector<WeightedWorld> worlds;
+  std::vector<WeightedWorld> guidance_worlds;
   std::uint64_t knowledge_hash;
   std::uint64_t belief_hash;
   SearchNodeKey information_key;
@@ -1460,12 +1457,17 @@ PreparedIsmctsRoot PrepareIsmctsRoot(const DuelState &state) {
     throw std::runtime_error("IsmctsBot has no legal action");
   }
   std::vector<WeightedWorld> worlds = ValidatedBelief(state, player);
+  std::vector<WeightedWorld> guidance_worlds;
+  if (state.Age() == 0) {
+    guidance_worlds = ValidatedBelief(state, player, 1);
+  }
   const std::uint64_t knowledge_hash = KnowledgeHash(state, player);
   const std::uint64_t belief_hash = BeliefHash(worlds);
   return {
       player,
       std::move(legal),
       std::move(worlds),
+      std::move(guidance_worlds),
       knowledge_hash,
       belief_hash,
       {player, state.InformationStateString(player)},
@@ -1611,12 +1613,13 @@ SearchNode& FindOrCreateSearchNode(
   return node;
 }
 
-void RunIsmctsSimulation(
-    const std::vector<WeightedWorld>& worlds,
-    const SearchNodeKey& root_key, const std::vector<Action>& root_actions,
-    IsmctsProfile profile, std::uint64_t knowledge_hash,
-    std::uint64_t simulation_index, SearchTree& tree,
-    SearchMetrics& metrics) {
+void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
+                         const SearchNodeKey &root_key,
+                         const std::vector<Action> &root_actions,
+                         Action root_action, IsmctsProfile profile,
+                         std::uint64_t knowledge_hash,
+                         std::uint64_t simulation_index, SearchTree &tree,
+                         SearchMetrics &metrics) {
   const std::uint64_t policy_id = IsmctsPolicyId(profile);
   std::vector<double> probabilities;
   probabilities.reserve(worlds.size());
@@ -1658,10 +1661,22 @@ void RunIsmctsSimulation(
     SearchNode& node =
         FindOrCreateSearchNode(tree, key, player, legal, metrics);
     bool expanded = false;
-    const std::size_t action_index = SelectSearchAction(node, expanded);
-    if (expanded && key == root_key) {
-      metrics.root_expansion_order.push_back(
-          node.actions[action_index].action);
+    std::size_t action_index;
+    if (path.empty()) {
+      if (key != root_key) {
+        throw std::runtime_error("ISMCTS simulation root key changed");
+      }
+      const auto found = std::lower_bound(
+          node.actions.begin(), node.actions.end(), root_action,
+          [](const SearchActionStats &candidate, Action value) {
+            return candidate.action < value;
+          });
+      if (found == node.actions.end() || found->action != root_action) {
+        throw std::runtime_error("ISMCTS allocated root action is invalid");
+      }
+      action_index = std::distance(node.actions.begin(), found);
+    } else {
+      action_index = SelectSearchAction(node, expanded);
     }
     path.push_back({&node, action_index});
     ApplySimulationAction(*state, node.actions[action_index].action,
@@ -1681,8 +1696,7 @@ void RunIsmctsSimulation(
     }
   }
   for (const SearchPathEntry& entry : path) {
-    SearchActionStats& action = entry.node->actions[entry.action_index];
-    ++action.search_visits;
+    SearchActionStats &action = entry.node->actions[entry.action_index];
     ++action.visits;
     action.value_sum += leaf[entry.node->player];
     ++entry.node->visits;
@@ -1721,12 +1735,17 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
   const IsmctsConfig& config = GetIsmctsConfig(profile);
   const std::vector<Action> &legal = input.legal_actions;
   const std::vector<WeightedWorld> &worlds = input.worlds;
+  const std::span<const WeightedWorld> guidance_worlds =
+      input.guidance_worlds.empty()
+          ? std::span<const WeightedWorld>(worlds)
+          : std::span<const WeightedWorld>(input.guidance_worlds);
   const std::uint64_t knowledge_hash = input.knowledge_hash;
   const std::uint64_t belief_hash = input.belief_hash;
   std::future<std::vector<OneStepEvaluation>> guidance;
   if (legal.size() > 1) {
     guidance = std::async(std::launch::async, [&] {
-      return EvaluateOneStepActions(player, legal, worlds, knowledge_hash);
+      return EvaluateOneStepActions(player, legal, guidance_worlds,
+                                    knowledge_hash);
     });
   }
   std::vector<RootActionSearch> root;
@@ -1797,50 +1816,75 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
     }
   }
 
+  const auto find_root = [&](Action action) {
+    return std::lower_bound(
+        root.begin(), root.end(), action,
+        [](const RootActionSearch &candidate, Action value) {
+          return candidate.action < value;
+        });
+  };
+  std::sort(retained.begin(), retained.end(), [&](Action left, Action right) {
+    const auto left_root = find_root(left);
+    const auto right_root = find_root(right);
+    if (left_root == root.end() || left_root->action != left ||
+        right_root == root.end() || right_root->action != right) {
+      throw std::runtime_error("ISMCTS root guidance action is invalid");
+    }
+    if (left_root->one_step_tactical_rank !=
+        right_root->one_step_tactical_rank) {
+      return left_root->one_step_tactical_rank >
+             right_root->one_step_tactical_rank;
+    }
+    if (std::abs(left_root->one_step_total - right_root->one_step_total) >
+        1e-12) {
+      return left_root->one_step_total > right_root->one_step_total;
+    }
+    return left < right;
+  });
+  if (config.root_action_limit == 0) {
+    throw std::runtime_error("ISMCTS root action limit is zero");
+  }
+  if (retained.size() > config.root_action_limit) {
+    retained.resize(config.root_action_limit);
+  }
+  for (Action action : retained) {
+    const auto found = find_root(action);
+    if (found == root.end() || found->action != action) {
+      throw std::runtime_error("ISMCTS retained root action is invalid");
+    }
+    found->retained = true;
+  }
+
   SearchTree tree;
   SearchMetrics metrics;
   const SearchNodeKey &root_key = input.information_key;
   std::uint64_t simulations = 0;
   if (retained.size() > 1) {
-    SearchNode seeded_root;
-    seeded_root.player = player;
-    seeded_root.legal_actions = retained;
-    for (Action action : retained) {
-      auto found =
-          std::lower_bound(root.begin(), root.end(), action,
-                           [](const RootActionSearch &candidate, Action value) {
-                             return candidate.action < value;
-                           });
-      if (found == root.end() || found->action != action) {
-        throw std::runtime_error("ISMCTS root guidance action is invalid");
-      }
-      found->prior_visits = config.root_prior_visits;
-      SearchActionStats stats;
-      stats.action = action;
-      stats.prior_visits = config.root_prior_visits;
-      stats.visits = config.root_prior_visits;
-      stats.value_sum =
-          static_cast<double>(config.root_prior_visits) * found->one_step_value;
-      seeded_root.actions.push_back(stats);
-      seeded_root.visits += config.root_prior_visits;
+    std::vector<Action> root_actions = retained;
+    std::sort(root_actions.begin(), root_actions.end());
+    SearchNode root_node;
+    root_node.player = player;
+    root_node.legal_actions = root_actions;
+    for (Action action : root_actions) {
+      root_node.actions.push_back({action});
     }
-    tree.emplace(root_key, std::move(seeded_root));
+    tree.emplace(root_key, std::move(root_node));
     ++metrics.expanded_nodes;
     simulations = config.simulations;
+    if (simulations == 0) {
+      throw std::runtime_error("ISMCTS multi-action root has no simulations");
+    }
     for (std::uint64_t simulation = 0; simulation < simulations;
          ++simulation) {
-      RunIsmctsSimulation(
-          worlds, root_key, retained, profile, knowledge_hash,
-          simulation, tree, metrics);
+      RunIsmctsSimulation(worlds, root_key, root_actions,
+                          retained[simulation % retained.size()], profile,
+                          knowledge_hash, simulation, tree, metrics);
     }
-    const auto root_node = tree.find(root_key);
-    const std::uint64_t expected_visits =
-        simulations + config.root_prior_visits * retained.size();
-    if (root_node == tree.end() ||
-        root_node->second.visits != expected_visits) {
+    const auto root_found = tree.find(root_key);
+    if (root_found == tree.end() || root_found->second.visits != simulations) {
       throw std::runtime_error("ISMCTS root visit count is invalid");
     }
-    for (const SearchActionStats& stats : root_node->second.actions) {
+    for (const SearchActionStats &stats : root_found->second.actions) {
       const auto action = std::find_if(
           root.begin(), root.end(), [&](const RootActionSearch& candidate) {
             return candidate.action == stats.action;
@@ -1848,54 +1892,41 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
       if (action == root.end()) {
         throw std::runtime_error("ISMCTS root statistics are invalid");
       }
-      action->prior_visits = stats.prior_visits;
-      action->search_visits = stats.search_visits;
-      action->visits = stats.visits;
+      action->search_visits = stats.visits;
       action->value_sum = stats.value_sum;
     }
   }
 
-  const auto mean_value = [](const RootActionSearch& action) {
-    return action.visits == 0
+  const auto search_mean_value = [](const RootActionSearch &action) {
+    return action.search_visits == 0
                ? 0.0
-               : action.value_sum / static_cast<double>(action.visits);
+               : action.value_sum / static_cast<double>(action.search_visits);
   };
-  RootActionSearch* selected = nullptr;
-  for (RootActionSearch& action : root) {
-    if (!std::binary_search(retained.begin(), retained.end(),
-                            action.action)) {
-      continue;
-    }
-    const double candidate_mean = mean_value(action);
+  RootActionSearch *selected = &*find_root(retained.front());
+  for (Action action : retained) {
+    RootActionSearch &candidate = *find_root(action);
+    const double candidate_mean = search_mean_value(candidate);
     if (!std::isfinite(candidate_mean)) {
       throw std::runtime_error("ISMCTS root mean is non-finite");
     }
-    if (!selected || action.visits > selected->visits ||
-        (action.visits == selected->visits &&
-         (candidate_mean > mean_value(*selected) ||
-          (candidate_mean == mean_value(*selected) &&
-           action.action < selected->action)))) {
-      selected = &action;
+    if (candidate_mean > search_mean_value(*selected) + 1e-12) {
+      selected = &candidate;
     }
-  }
-  if (!selected) {
-    throw std::runtime_error("ISMCTS did not select an action");
   }
 
   Json root_actions = Json::array();
   for (const RootActionSearch& action : root) {
     root_actions.push_back({
         {"action", action.action},
-        {"mean_value", mean_value(action)},
         {"one_step_total", action.one_step_total},
         {"one_step_tactical_rank",
          TacticalRankName(action.one_step_tactical_rank)},
         {"one_step_value", action.one_step_value},
-        {"prior_visits", action.prior_visits},
         {"proof", RootTacticalProofName(action.proof)},
         {"proof_work", action.proof_work},
+        {"retained", action.retained},
+        {"search_mean_value", search_mean_value(action)},
         {"search_visits", action.search_visits},
-        {"visits", action.visits},
     });
   }
   const Json detail{
@@ -1912,10 +1943,12 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
       {"policy_id", IsmctsPolicyId(profile)},
       {"profile", IsmctsProfileName(profile)},
       {"proof_work", selected->proof_work},
+      {"root_action_limit", config.root_action_limit},
+      {"root_guidance_action", retained.front()},
       {"root_guidance_policy_hash", OneStepPolicyHash()},
+      {"root_guidance_worlds", guidance_worlds.size()},
       {"root_actions", std::move(root_actions)},
-      {"root_expansion_order", metrics.root_expansion_order},
-      {"root_prior_visits", config.root_prior_visits},
+      {"root_retained_actions", retained},
       {"root_tactical_rank", TacticalRankName(root_tactical_rank)},
       {"root_tactical_proof", RootTacticalProofName(selected->proof)},
       {"simulations", simulations},
@@ -2042,7 +2075,7 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v2\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v3\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -2050,14 +2083,17 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "proof-control-period=until-opponent-control-v1\n"
          "proof-transitions-per-root-action=" +
          std::to_string(config.proof_transitions_per_root_action) +
-         "\nroot-guidance=one-step-all-actions-v1\n"
+         "\nroot-guidance=one-step-all-actions-v2\n"
          "root-guidance-policy=" +
          std::string(OneStepPolicyHash()) +
-         "\nroot-guidance-gate=maximum-tactical-rank-v1\n"
-         "root-prior-visits=" +
-         std::to_string(config.root_prior_visits) +
-         "\nroot-prior-value=tanh-breakdown-total-v1\n"
-         "root-prior-scale=8192" +
+         "\nroot-guidance-setup-worlds=1\n"
+         "root-guidance-other-worlds=16\n"
+         "root-guidance-gate=maximum-tactical-rank-v1\n"
+         "root-action-order=one-step-better-v1\n"
+         "root-action-limit=" +
+         std::to_string(config.root_action_limit) +
+         "\nroot-allocation=guidance-round-robin-v1\n"
+         "root-prior=none" +
          "\nsimulations=" + std::to_string(config.simulations) +
          "\nmaximum-choice-depth=" +
          std::to_string(config.maximum_choice_depth) +
@@ -2067,8 +2103,8 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "transition-guard=max-game-length-v1\n"
          "node-key=player-information-state-v1\n"
          "expansion=lowest-unvisited-action-id-v1\n"
-         "root-expansion=one-step-guided-pseudocount-v1\n"
-         "root-tie-break=visits-mean-smallest-action-id-v1\n"
+         "root-expansion=preallocated-top-k-v1\n"
+         "root-selection=search-mean-guidance-order-v1\n"
          "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
          "simulation-stream=splitmix64-ismcts-belief-v1\n"
          "chance-stream=splitmix64-ismcts-chance-v1\nstate=" +

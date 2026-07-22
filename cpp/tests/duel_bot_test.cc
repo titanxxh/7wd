@@ -1447,10 +1447,12 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
                                 "policy_id",
                                 "profile",
                                 "proof_work",
+                                "root_action_limit",
+                                "root_guidance_action",
                                 "root_guidance_policy_hash",
+                                "root_guidance_worlds",
                                 "root_actions",
-                                "root_expansion_order",
-                                "root_prior_visits",
+                                "root_retained_actions",
                                 "root_tactical_rank",
                                 "root_tactical_proof",
                                 "simulations",
@@ -1461,6 +1463,11 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
         duel::IsmctsPolicyContractSha256(profile));
   Check(detail.at("policy_id") == duel::IsmctsPolicyId(profile));
   Check(detail.at("action").is_number_integer());
+  Check(detail.at("root_guidance_action").is_number_integer());
+  Check(detail.at("root_action_limit") ==
+        duel::GetIsmctsConfig(profile).root_action_limit);
+  Check(detail.at("root_retained_actions").front() ==
+        detail.at("root_guidance_action"));
   for (const char *key : {
            "belief_hash",
            "chance_samples",
@@ -1472,38 +1479,38 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
            "maximum_transition_count",
            "policy_id",
            "proof_work",
-           "root_prior_visits",
+           "root_action_limit",
+           "root_guidance_worlds",
            "simulations",
        }) {
     Check(detail.at(key).is_number_unsigned());
   }
   Check(detail.at("root_actions").is_array());
-  Check(detail.at("root_expansion_order").is_array());
+  Check(detail.at("root_retained_actions").is_array());
   Check(detail.at("root_actions").size() == legal.size());
   Check(detail.at("root_tactical_proof").is_string());
   const std::string root_proof =
       detail.at("root_tactical_proof").get<std::string>();
   Check(root_proof == "proven_immediate_win" ||
         root_proof == "proven_immediate_loss" || root_proof == "unresolved");
-  for (const nlohmann::json &expanded : detail.at("root_expansion_order")) {
-    Check(expanded.is_number_integer());
+  for (const nlohmann::json &retained : detail.at("root_retained_actions")) {
+    Check(retained.is_number_integer());
     Check(std::binary_search(legal.begin(), legal.end(),
-                             expanded.get<open_spiel::Action>()));
+                             retained.get<open_spiel::Action>()));
   }
   nlohmann::json proof = nlohmann::json::array();
   for (std::size_t index = 0; index < legal.size(); ++index) {
     const nlohmann::json &action = detail.at("root_actions").at(index);
     Check(JsonKeys(action) ==
-          std::set<std::string>{"action", "mean_value", "one_step_total",
+          std::set<std::string>{"action", "one_step_total",
                                 "one_step_tactical_rank", "one_step_value",
-                                "prior_visits", "proof", "proof_work",
-                                "search_visits", "visits"});
+                                "proof", "proof_work", "retained",
+                                "search_mean_value", "search_visits"});
     Check(action.at("action").is_number_integer());
-    Check(action.at("mean_value").is_number_float());
+    Check(action.at("search_mean_value").is_number_float());
     Check(action.at("proof_work").is_number_unsigned());
-    Check(action.at("prior_visits").is_number_unsigned());
+    Check(action.at("retained").is_boolean());
     Check(action.at("search_visits").is_number_unsigned());
-    Check(action.at("visits").is_number_unsigned());
     Check(action.at("action") == legal[index]);
     Check(std::abs(action.at("one_step_value").get<double>() -
                    std::tanh(action.at("one_step_total").get<double>() /
@@ -1724,7 +1731,7 @@ void CheckIsmctsDeterminism(
     const std::shared_ptr<const open_spiel::Game> &game) {
   const std::unique_ptr<duel::DuelState> state =
       ReplayDecision(*game, {100000, 79});
-  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL1);
   const auto first = bot.StepVerbose(*state);
   const auto second = bot.StepVerbose(*state);
   Check(first == second);
@@ -1733,44 +1740,63 @@ void CheckIsmctsDeterminism(
   Check(std::binary_search(legal.begin(), legal.end(), first.first));
   const nlohmann::json detail = nlohmann::json::parse(first.second);
   Check(detail.at("action") == first.first);
-  Check(detail.at("profile") == "L0");
+  Check(detail.at("profile") == "L1");
   Check(detail.at("policy_contract_sha256") ==
-        duel::IsmctsPolicyContractSha256(duel::IsmctsProfile::kL0));
+        duel::IsmctsPolicyContractSha256(duel::IsmctsProfile::kL1));
   Check(detail.at("policy_id") ==
-        duel::IsmctsPolicyId(duel::IsmctsProfile::kL0));
+        duel::IsmctsPolicyId(duel::IsmctsProfile::kL1));
+}
+
+void CheckIsmctsOneStepAnchor(
+    const std::shared_ptr<const open_spiel::Game> &game) {
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+  duel::OneStepBot one_step;
+  for (const DecisionLocator locator :
+       {DecisionLocator{100000, 0}, DecisionLocator{100000, 79}}) {
+    const std::unique_ptr<duel::DuelState> state =
+        ReplayDecision(*game, locator);
+    const auto result = bot.StepVerbose(*state);
+    const nlohmann::json detail = nlohmann::json::parse(result.second);
+    Check(result.first == one_step.Step(*state));
+    Check(detail.at("root_guidance_action") == result.first);
+    Check(detail.at("root_retained_actions") ==
+          nlohmann::json::array({result.first}));
+    Check(detail.at("simulations") == 0);
+    Check(detail.at("root_guidance_worlds") >= 1);
+    Check(detail.at("root_guidance_worlds") <= 16);
+    if (state->Age() == 0)
+      Check(detail.at("root_guidance_worlds") == 1);
+  }
 }
 
 void CheckIsmctsChoiceDepth(
     const std::shared_ptr<const open_spiel::Game> &game) {
-  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL1);
   const std::unique_ptr<duel::DuelState> small =
       ReplayDecision(*game, {100000, 0});
   const auto result = bot.StepVerbose(*small);
   const nlohmann::json detail = nlohmann::json::parse(result.second);
   Check(detail.at("simulations") == 64);
-  Check(detail.at("maximum_choice_depth") == 4);
-  Check(detail.at("maximum_transition_count") == 4);
-  Check(detail.at("maximum_chance_ordinal") == 0);
-  std::uint64_t visits = 0;
-  std::uint64_t prior_visits = 0;
   std::uint64_t search_visits = 0;
-  std::vector<open_spiel::Action> expansion_order;
+  std::uint64_t minimum_visits = 64;
+  std::uint64_t maximum_visits = 0;
+  std::size_t retained = 0;
   for (const nlohmann::json &action : detail.at("root_actions")) {
-    visits += action.at("visits").get<std::uint64_t>();
-    prior_visits += action.at("prior_visits").get<std::uint64_t>();
-    search_visits += action.at("search_visits").get<std::uint64_t>();
-    Check(action.at("visits").get<std::uint64_t>() ==
-          action.at("prior_visits").get<std::uint64_t>() +
-              action.at("search_visits").get<std::uint64_t>());
-  }
-  for (const nlohmann::json &action : detail.at("root_expansion_order")) {
-    expansion_order.push_back(action.get<open_spiel::Action>());
+    const std::uint64_t visits =
+        action.at("search_visits").get<std::uint64_t>();
+    search_visits += visits;
+    if (action.at("retained").get<bool>()) {
+      ++retained;
+      minimum_visits = std::min(minimum_visits, visits);
+      maximum_visits = std::max(maximum_visits, visits);
+    } else {
+      Check(visits == 0);
+    }
   }
   Check(search_visits == 64);
-  Check(visits == 64 + prior_visits);
-  Check(prior_visits >= 4);
-  Check(prior_visits % 4 == 0);
-  Check(expansion_order.empty());
+  Check(retained == 2);
+  Check(maximum_visits - minimum_visits <= 1);
+  Check(detail.at("root_retained_actions").size() == retained);
 
   const std::unique_ptr<duel::DuelState> single =
       ReplayDecision(*game, {100000, 70});
@@ -1785,7 +1811,7 @@ void CheckIsmctsChoiceDepth(
   Check(single_detail.at("expanded_nodes") == 0);
   Check(single_detail.at("maximum_choice_depth") == 0);
   Check(single_detail.at("maximum_transition_count") == 0);
-  Check(single_detail.at("root_expansion_order").empty());
+  Check(single_detail.at("root_retained_actions").size() == 1);
 
   duel::GlobalTracks tracks;
   tracks.age = 2;
@@ -1833,30 +1859,16 @@ void CheckIsmctsChoiceDepth(
 void CheckIsmctsChanceCoverage(
     const std::shared_ptr<const open_spiel::Game> &game) {
   const std::unique_ptr<duel::DuelState> state =
-      ReplayDecision(*game, {100000, 21});
-  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+      ReplayDecision(*game, {100000, 43});
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL3);
   const nlohmann::json detail =
       nlohmann::json::parse(bot.StepVerbose(*state).second);
-  Check(detail.at("chance_samples") == 220);
-  Check(detail.at("distinct_chance_outcomes") == 13);
-  Check(detail.at("maximum_chance_ordinal") == 11);
+  Check(detail.at("chance_samples") == 288);
+  Check(detail.at("distinct_chance_outcomes") == 9);
+  Check(detail.at("maximum_chance_ordinal") == 8);
   Check(detail.at("maximum_choice_depth") == 3);
-  Check(detail.at("maximum_transition_count") == 13);
-  std::size_t exhausted_proofs = 0;
-  bool saw_great_library = false;
-  for (const nlohmann::json &action : detail.at("root_actions")) {
-    Check(action.at("proof") == "unresolved");
-    exhausted_proofs += action.at("proof_work") == 256;
-    const generated::CanonicalAction *canonical =
-        generated::DecodeAction(action.at("action"));
-    Check(canonical != nullptr);
-    if (canonical->kind == generated::ActionKind::kConstructWonder &&
-        canonical->arguments[1] == 6) {
-      saw_great_library = true;
-    }
-  }
-  Check(exhausted_proofs >= 2);
-  Check(saw_great_library);
+  Check(detail.at("maximum_transition_count") == 11);
+  Check(detail.at("root_retained_actions").size() == 8);
 }
 
 void CheckImmediateWin(duel::DuelState &state,
@@ -2124,15 +2136,24 @@ double FixedGreedyReturn(const duel::DuelState &state,
 void CheckIsmctsTrap(
     const std::shared_ptr<const open_spiel::Game> &game) {
   const std::unique_ptr<duel::DuelState> state =
-      ReplayDecision(*game, {100000, 9});
-  duel::IsmctsBot bot(duel::IsmctsProfile::kL0);
+      ReplayDecision(*game, {100000, 11});
+  duel::IsmctsBot bot(duel::IsmctsProfile::kL1);
   duel::OneStepBot one_step;
-  const open_spiel::Action ismcts_action = bot.Step(*state);
+  const auto result = bot.StepVerbose(*state);
+  const open_spiel::Action ismcts_action = result.first;
   const open_spiel::Action one_step_action = one_step.Step(*state);
   Check(ismcts_action ==
-        Action(generated::ActionKind::kConstructBuilding, {13}));
-  Check(one_step_action ==
         Action(generated::ActionKind::kConstructBuilding, {16}));
+  Check(one_step_action ==
+        Action(generated::ActionKind::kConstructBuilding, {13}));
+  const nlohmann::json detail = nlohmann::json::parse(result.second);
+  Check(detail.at("root_guidance_action") == one_step_action);
+  Check(detail.at("root_retained_actions").size() == 2);
+  for (const nlohmann::json &action : detail.at("root_actions")) {
+    if (action.at("retained").get<bool>()) {
+      Check(action.at("search_visits") == 32);
+    }
+  }
   Check(FixedGreedyReturn(*state, ismcts_action) == 1);
   Check(FixedGreedyReturn(*state, one_step_action) == -1);
 }
@@ -2247,6 +2268,7 @@ int main(int argc, char **argv) {
   }
   Check(argc == 1);
   CheckIsmctsDeterminism(game);
+  CheckIsmctsOneStepAnchor(game);
   CheckIsmctsChoiceDepth(game);
   CheckIsmctsChanceCoverage(game);
   CheckIsmctsTacticalProofs(game);
