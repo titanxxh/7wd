@@ -1148,6 +1148,8 @@ struct ProofInformationGroup {
   std::vector<ProofWorld> worlds;
 };
 
+using ProofInformationKey = std::pair<Player, std::vector<float>>;
+
 bool ProofGroupUsesExistentialAction(const ProofInformationGroup& group,
                                      bool prove_win,
                                      const ProofContext& context) {
@@ -1272,11 +1274,11 @@ ProofResult ProveFrontier(std::vector<ProofWorld> worlds, bool prove_win,
     return result;
   }
 
-  std::map<SearchNodeKey, std::vector<ProofWorld>> groups;
+  std::map<ProofInformationKey, std::vector<ProofWorld>> groups;
   for (ProofWorld& world : live) {
     const Player player = world.state->CurrentPlayer();
-    groups[{player, world.state->InformationStateString(player)}]
-        .push_back(std::move(world));
+    groups[{player, world.state->InformationStateHashTensor(player)}].push_back(
+        std::move(world));
   }
   std::vector<ProofInformationGroup> information_groups;
   information_groups.reserve(groups.size());

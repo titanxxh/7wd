@@ -51,6 +51,16 @@ void CheckCounterfactualBelief(
   Check(left->Serialize() != right->Serialize());
   Check(left->InformationStateString(pair.viewer) ==
         right->InformationStateString(pair.viewer));
+  const std::vector<float> information =
+      left->InformationStateTensor(pair.viewer);
+  Check(information == right->InformationStateTensor(pair.viewer));
+  const std::vector<float> compact =
+      left->InformationStateHashTensor(pair.viewer);
+  Check(compact == right->InformationStateHashTensor(pair.viewer));
+  Check(compact.size() <= information.size());
+  Check(std::equal(compact.begin(), compact.end(), information.begin()));
+  Check(std::all_of(information.begin() + compact.size(), information.end(),
+                    [](float value) { return value == 0.0f; }));
   Check(game::KnowledgeHash(*left, pair.viewer) ==
         game::KnowledgeHash(*right, pair.viewer));
 

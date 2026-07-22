@@ -1,6 +1,6 @@
 # 阶段 4C-R3：ISMCTS Proof Tensor Key 性能恢复
 
-状态：已批准，执行中（2026-07-22）
+状态：已执行，通过 4C-P（2026-07-22）
 
 ## Problem Statement
 
@@ -65,6 +65,31 @@ Tune、selector、Holdout、Validation 或 Test。
   `aa66a1f85aabbf4b090c1731872312025b237baeb2c3cb51d6d133d9dad6f579` 字节一致。
 - 聚焦测试通过后运行 Clang 17 全量 enabled CTest；随后在空闲机器上运行各档
   五个 fresh process，机械生成资格摘要。
+
+## 执行结果
+
+compact-prefix characterization 与三个聚焦测试通过；同一固定 L0 seam 的单轮
+P95 为 `68.356243 ms`，checksum `fb025151546165c0`、policy contract SHA256
+`3003b9906cec0a9e93641a11d833ac70e050045a75ff00128d16d1550732495f`、policy ID
+`3459812968704510622`、125 次决策和零错误计数均保持不变。
+
+两次完整 4C-0B 与恢复前基线逐字节一致，文件 SHA256 均为
+`aa66a1f85aabbf4b090c1731872312025b237baeb2c3cb51d6d133d9dad6f579`，canonical
+object SHA256 为 `ee97c614cbe126d6f6293040496d1431cd688e8279586e3757cbade29def419d`。
+Clang 17 全量构建通过；CTest 注册 313 项，其中 30/30 enabled tests 通过、283 项
+上游测试按配置 Disabled。`duel_mccfr_subgame_test` 用时 `2383.47 s`。
+
+空闲机器上四档各运行五个 fresh process，得到：
+
+| Profile | Median P95 | Max P95 | Peak RSS | 资格 |
+| --- | ---: | ---: | ---: | --- |
+| L0 | `68.358557 ms` | `69.063733 ms` | `35831808` | 合格 |
+| L1 | `305.529589 ms` | `313.616330 ms` | `116826112` | median/max P95 |
+| L2 | `1420.934303 ms` | `1526.040933 ms` | `1514815488` | median/max P95 |
+| L3 | `7865.164512 ms` | `8041.773401 ms` | `5213818880` | median/max P95、RSS |
+
+因此 R3 恢复了 4C-P，唯一性能合格档为 L0。R3 未运行 Tune、selector、Holdout、
+Validation 或 Test roots；原 Issue 08 已解除阻塞，后续只允许 L0 进入 Tune。
 
 ## Out of Scope
 

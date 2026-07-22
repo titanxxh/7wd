@@ -528,6 +528,7 @@ class DuelState final : public State {
   std::string InformationStateString(Player player) const override;
   void InformationStateTensor(Player player,
                               absl::Span<float> values) const override;
+  std::vector<float> InformationStateHashTensor(Player player) const;
   std::optional<ChanceDescriptor> CurrentChanceDescriptor() const;
   std::vector<ChanceInvocation> ChanceInvocationsSince(
       std::size_t cursor) const;
@@ -544,7 +545,6 @@ class DuelState final : public State {
             std::vector<ChanceInvocation> chance_ledger = {});
   static void ValidateData(const DuelStateData& data);
   std::uint64_t InformationStateCanonicalHash(Player player) const;
-  std::vector<float> InformationStateHashTensor(Player player) const;
   std::vector<Action> ComputeLegalActions() const;
   void InvalidateLegalActions();
   void StartShuffle(ChanceScope scope,
