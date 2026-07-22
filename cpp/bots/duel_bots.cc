@@ -982,18 +982,66 @@ std::string OneStepCanonicalBytes() {
 }
 
 constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
-    {"ismcts:l0", 0, 8, 256, 1},
-    {"ismcts:l1", 64, 8, 256, 2},
-    {"ismcts:l2", 64, 8, 256, 4},
-    {"ismcts:l3", 64, 8, 256, 8},
+    {"ismcts:l0", 0, 8, 256, 1, 0, 0},
+    {"ismcts:l1", 64, 8, 256, 2, 32, 0},
+    {"ismcts:l2", 64, 8, 256, 2, 32, 1.0 / 32.0},
+    {"ismcts:l3", 64, 8, 256, 4, 16, 1.0 / 16.0},
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "bbec9fa2556b24c237b6e41508226753697c1c4d3decdc6ebcbf15b20dabcb09",
-    "d8570cb4164dbe5dbf64a7b2e00b1ea54bf5debf8100492a8772c1901d82b073",
-    "2270ce70bc71fe723758c6781577292eed1bb93dac6df496c9904ac6365c5c4e",
-    "a6236f5ae5c8030edc6ac7354feedf596a2fc98d9efd5b2f4baf846ee4388630",
+    "e757980e61fc9d112d8cd2676cf7d9541ad99e137784adb172fd3709b5b5ca46",
+    "4d6b7cbed32160491b610feb58e2dc175f63a56ea429c42fb18fb53e4d1e8713",
+    "bae95bebfe9ab19033246447a930c2e2fae21786fc8e050179f53d4d06b542f1",
+    "d5c4dcec7a3d25a2ccdadce236ff7d8c828f1a04fe692a4030e0217d170907c5",
 }};
+
+std::string RootOverrideMarginCanonical(double value) {
+  if (value == 0)
+    return "0";
+  if (value == 1.0 / 32.0)
+    return "0.03125";
+  if (value == 1.0 / 16.0)
+    return "0.0625";
+  throw std::logic_error("invalid ISMCTS root override margin");
+}
+
+std::vector<std::pair<std::size_t, std::uint64_t>>
+IsmctsRootSchedule(std::size_t retained_actions, std::uint64_t sample_rounds) {
+  if (retained_actions == 0) {
+    throw std::invalid_argument("ISMCTS root schedule has no action");
+  }
+  std::vector<std::pair<std::size_t, std::uint64_t>> schedule;
+  schedule.reserve(retained_actions * sample_rounds);
+  for (std::uint64_t round = 0; round < sample_rounds; ++round) {
+    for (std::size_t index = 0; index < retained_actions; ++index) {
+      schedule.emplace_back(index, round);
+    }
+  }
+  return schedule;
+}
+
+std::size_t SelectIsmctsRootIndex(std::span<const double> search_means,
+                                  double override_margin) {
+  if (search_means.empty() || !std::isfinite(override_margin) ||
+      override_margin < 0) {
+    throw std::invalid_argument("ISMCTS root comparison is invalid");
+  }
+  for (double value : search_means) {
+    if (!std::isfinite(value)) {
+      throw std::invalid_argument("ISMCTS root mean is non-finite");
+    }
+  }
+  std::size_t selected = 0;
+  for (std::size_t index = 1; index < search_means.size(); ++index) {
+    if (search_means[index] <= search_means.front() + override_margin + 1e-12) {
+      continue;
+    }
+    if (selected == 0 || search_means[index] > search_means[selected] + 1e-12) {
+      selected = index;
+    }
+  }
+  return selected;
+}
 
 std::size_t IsmctsProfileIndex(IsmctsProfile profile) {
   switch (profile) {
@@ -1618,7 +1666,7 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
                          const std::vector<Action> &root_actions,
                          Action root_action, IsmctsProfile profile,
                          std::uint64_t knowledge_hash,
-                         std::uint64_t simulation_index, SearchTree &tree,
+                         std::uint64_t sample_round, SearchTree &tree,
                          SearchMetrics &metrics) {
   const std::uint64_t policy_id = IsmctsPolicyId(profile);
   std::vector<double> probabilities;
@@ -1627,9 +1675,8 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
     probabilities.push_back(world.weight);
   }
   const std::size_t world_index = protocol::SampleIndex(
-      probabilities,
-      protocol::UnitInterval(protocol::IsmctsBeliefWord(
-          policy_id, knowledge_hash, simulation_index)));
+      probabilities, protocol::UnitInterval(protocol::IsmctsBeliefWord(
+                         policy_id, knowledge_hash, sample_round)));
   std::unique_ptr<DuelState> state =
       CloneDuelState(*worlds[world_index].state);
   std::uint64_t choice_depth = 0;
@@ -1682,9 +1729,8 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
     ApplySimulationAction(*state, node.actions[action_index].action,
                           transition_count);
     ++choice_depth;
-    AdvanceToChoiceBoundary(
-        *state, policy_id, knowledge_hash, simulation_index,
-        chance_ordinal, transition_count, metrics);
+    AdvanceToChoiceBoundary(*state, policy_id, knowledge_hash, sample_round,
+                            chance_ordinal, transition_count, metrics);
     metrics.maximum_choice_depth =
         std::max(metrics.maximum_choice_depth, choice_depth);
     metrics.maximum_transition_count =
@@ -1859,6 +1905,7 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
   SearchMetrics metrics;
   const SearchNodeKey &root_key = input.information_key;
   std::uint64_t simulations = 0;
+  std::uint64_t root_sample_rounds = 0;
   if (retained.size() > 1) {
     std::vector<Action> root_actions = retained;
     std::sort(root_actions.begin(), root_actions.end());
@@ -1870,15 +1917,19 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
     }
     tree.emplace(root_key, std::move(root_node));
     ++metrics.expanded_nodes;
-    simulations = config.simulations;
-    if (simulations == 0) {
+    root_sample_rounds = config.root_sample_rounds;
+    if (root_sample_rounds == 0) {
       throw std::runtime_error("ISMCTS multi-action root has no simulations");
     }
-    for (std::uint64_t simulation = 0; simulation < simulations;
-         ++simulation) {
-      RunIsmctsSimulation(worlds, root_key, root_actions,
-                          retained[simulation % retained.size()], profile,
-                          knowledge_hash, simulation, tree, metrics);
+    const auto schedule =
+        IsmctsRootSchedule(retained.size(), root_sample_rounds);
+    simulations = schedule.size();
+    if (simulations > config.simulations) {
+      throw std::runtime_error("ISMCTS root simulation budget exceeded");
+    }
+    for (const auto &[root_index, sample_round] : schedule) {
+      RunIsmctsSimulation(worlds, root_key, root_actions, retained[root_index],
+                          profile, knowledge_hash, sample_round, tree, metrics);
     }
     const auto root_found = tree.find(root_key);
     if (root_found == tree.end() || root_found->second.visits != simulations) {
@@ -1902,17 +1953,18 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
                ? 0.0
                : action.value_sum / static_cast<double>(action.search_visits);
   };
-  RootActionSearch *selected = &*find_root(retained.front());
+  std::vector<double> search_means;
+  search_means.reserve(retained.size());
   for (Action action : retained) {
     RootActionSearch &candidate = *find_root(action);
     const double candidate_mean = search_mean_value(candidate);
     if (!std::isfinite(candidate_mean)) {
       throw std::runtime_error("ISMCTS root mean is non-finite");
     }
-    if (candidate_mean > search_mean_value(*selected) + 1e-12) {
-      selected = &candidate;
-    }
+    search_means.push_back(candidate_mean);
   }
+  RootActionSearch *selected = &*find_root(retained[SelectIsmctsRootIndex(
+      search_means, config.root_override_margin)]);
 
   Json root_actions = Json::array();
   for (const RootActionSearch& action : root) {
@@ -1947,8 +1999,10 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
       {"root_guidance_action", retained.front()},
       {"root_guidance_policy_hash", OneStepPolicyHash()},
       {"root_guidance_worlds", guidance_worlds.size()},
+      {"root_override_margin", config.root_override_margin},
       {"root_actions", std::move(root_actions)},
       {"root_retained_actions", retained},
+      {"root_sample_rounds", root_sample_rounds},
       {"root_tactical_rank", TacticalRankName(root_tactical_rank)},
       {"root_tactical_proof", RootTacticalProofName(selected->proof)},
       {"simulations", simulations},
@@ -1959,6 +2013,18 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
 
 #ifdef DUEL_ISMCTS_TESTING
 namespace testing {
+
+std::vector<std::pair<std::size_t, std::uint64_t>>
+IsmctsRootScheduleForTesting(std::size_t retained_actions,
+                             std::uint64_t sample_rounds) {
+  return IsmctsRootSchedule(retained_actions, sample_rounds);
+}
+
+std::size_t
+SelectIsmctsRootIndexForTesting(const std::vector<double> &search_means,
+                                double override_margin) {
+  return SelectIsmctsRootIndex(search_means, override_margin);
+}
 
 std::pair<std::string, std::uint64_t> ProveIsmctsFrontierForTesting(
     const std::vector<const DuelState*>& states, Player root_player,
@@ -2075,7 +2141,7 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v3\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v4\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -2092,22 +2158,26 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "root-action-order=one-step-better-v1\n"
          "root-action-limit=" +
          std::to_string(config.root_action_limit) +
-         "\nroot-allocation=guidance-round-robin-v1\n"
+         "\nroot-allocation=paired-sample-round-v1\n"
+         "root-sample-rounds=" +
+         std::to_string(config.root_sample_rounds) + "\nroot-override-margin=" +
+         RootOverrideMarginCanonical(config.root_override_margin) +
+         "\n"
          "root-prior=none" +
          "\nsimulations=" + std::to_string(config.simulations) +
          "\nmaximum-choice-depth=" +
          std::to_string(config.maximum_choice_depth) +
          "\nuct=sqrt(2)\nbranching-node=multi-action-choice-v1\n"
          "single-action-prefix=forced-transition-no-depth-v1\n"
-         "chance-ordinal=per-simulation-v1\n"
+         "chance-ordinal=per-root-simulation-v1\n"
          "transition-guard=max-game-length-v1\n"
          "node-key=player-information-state-v1\n"
          "expansion=lowest-unvisited-action-id-v1\n"
          "root-expansion=preallocated-top-k-v1\n"
-         "root-selection=search-mean-guidance-order-v1\n"
+         "root-selection=conservative-search-mean-guidance-order-v1\n"
          "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
-         "simulation-stream=splitmix64-ismcts-belief-v1\n"
-         "chance-stream=splitmix64-ismcts-chance-v1\nstate=" +
+         "simulation-stream=splitmix64-ismcts-belief-v2\n"
+         "chance-stream=splitmix64-ismcts-chance-v2\nstate=" +
          std::string(kStateSchemaSha256) +
          "\naction=" + std::string(kGameActionRegistrySha256) +
          "\nmaterial=" + std::string(generated::kMaterialSha256) +

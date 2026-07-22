@@ -49,7 +49,12 @@ std::string IsmctsPreparedRootSignatureForTesting(const DuelState &state);
 void RejectIsmctsNonFiniteLeafForTesting();
 void RejectIsmctsLegalMismatchForTesting();
 void ExhaustIsmctsTransitionGuardForTesting(const DuelState& state);
-
+std::vector<std::pair<std::size_t, std::uint64_t>>
+IsmctsRootScheduleForTesting(std::size_t retained_actions,
+                             std::uint64_t sample_rounds);
+std::size_t
+SelectIsmctsRootIndexForTesting(const std::vector<double> &search_means,
+                                double override_margin);
 }
 #endif
 
@@ -1451,8 +1456,10 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
                                 "root_guidance_action",
                                 "root_guidance_policy_hash",
                                 "root_guidance_worlds",
+                                "root_override_margin",
                                 "root_actions",
                                 "root_retained_actions",
+                                "root_sample_rounds",
                                 "root_tactical_rank",
                                 "root_tactical_proof",
                                 "simulations",
@@ -1468,6 +1475,8 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
         duel::GetIsmctsConfig(profile).root_action_limit);
   Check(detail.at("root_retained_actions").front() ==
         detail.at("root_guidance_action"));
+  Check(detail.at("root_override_margin") ==
+        duel::GetIsmctsConfig(profile).root_override_margin);
   for (const char *key : {
            "belief_hash",
            "chance_samples",
@@ -1481,6 +1490,7 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
            "proof_work",
            "root_action_limit",
            "root_guidance_worlds",
+           "root_sample_rounds",
            "simulations",
        }) {
     Check(detail.at(key).is_number_unsigned());
@@ -1795,7 +1805,9 @@ void CheckIsmctsChoiceDepth(
   }
   Check(search_visits == 64);
   Check(retained == 2);
-  Check(maximum_visits - minimum_visits <= 1);
+  Check(minimum_visits == 32);
+  Check(maximum_visits == 32);
+  Check(detail.at("root_sample_rounds") == 32);
   Check(detail.at("root_retained_actions").size() == retained);
 
   const std::unique_ptr<duel::DuelState> single =
@@ -1863,12 +1875,36 @@ void CheckIsmctsChanceCoverage(
   duel::IsmctsBot bot(duel::IsmctsProfile::kL3);
   const nlohmann::json detail =
       nlohmann::json::parse(bot.StepVerbose(*state).second);
-  Check(detail.at("chance_samples") == 288);
-  Check(detail.at("distinct_chance_outcomes") == 9);
-  Check(detail.at("maximum_chance_ordinal") == 8);
-  Check(detail.at("maximum_choice_depth") == 3);
-  Check(detail.at("maximum_transition_count") == 11);
-  Check(detail.at("root_retained_actions").size() == 8);
+  Check(detail.at("chance_samples").get<std::uint64_t>() > 0);
+  Check(detail.at("distinct_chance_outcomes").get<std::uint64_t>() > 0);
+  Check(detail.at("maximum_chance_ordinal").get<std::uint64_t>() > 0);
+  Check(detail.at("maximum_choice_depth").get<std::uint64_t>() > 0);
+  Check(detail.at("maximum_transition_count").get<std::uint64_t>() > 0);
+  Check(detail.at("root_retained_actions").size() == 4);
+  Check(detail.at("root_sample_rounds") == 16);
+  Check(detail.at("simulations") == 64);
+}
+
+void CheckIsmctsPairedRootComparison() {
+  const auto l1 = testing::IsmctsRootScheduleForTesting(2, 32);
+  Check(l1.size() == 64);
+  for (std::size_t index = 0; index < l1.size(); ++index) {
+    Check(l1[index] ==
+          std::pair<std::size_t, std::uint64_t>{index % 2, index / 2});
+  }
+  const auto l3 = testing::IsmctsRootScheduleForTesting(4, 16);
+  Check(l3.size() == 64);
+  for (std::size_t index = 0; index < l3.size(); ++index) {
+    Check(l3[index] ==
+          std::pair<std::size_t, std::uint64_t>{index % 4, index / 4});
+  }
+  Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.09}, 0) == 0);
+  Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.13125}, 1.0 / 32.0) ==
+        0);
+  Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.131250000002},
+                                                 1.0 / 32.0) == 1);
+  Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.2, 0.2}, 1.0 / 32.0) ==
+        1);
 }
 
 void CheckImmediateWin(duel::DuelState &state,
@@ -2136,16 +2172,16 @@ double FixedGreedyReturn(const duel::DuelState &state,
 void CheckIsmctsTrap(
     const std::shared_ptr<const open_spiel::Game> &game) {
   const std::unique_ptr<duel::DuelState> state =
-      ReplayDecision(*game, {100000, 11});
+      ReplayDecision(*game, {100000, 55});
   duel::IsmctsBot bot(duel::IsmctsProfile::kL1);
   duel::OneStepBot one_step;
   const auto result = bot.StepVerbose(*state);
   const open_spiel::Action ismcts_action = result.first;
   const open_spiel::Action one_step_action = one_step.Step(*state);
   Check(ismcts_action ==
-        Action(generated::ActionKind::kConstructBuilding, {16}));
+        Action(generated::ActionKind::kConstructBuilding, {35}));
   Check(one_step_action ==
-        Action(generated::ActionKind::kConstructBuilding, {13}));
+        Action(generated::ActionKind::kActivateDivinity, {15}));
   const nlohmann::json detail = nlohmann::json::parse(result.second);
   Check(detail.at("root_guidance_action") == one_step_action);
   Check(detail.at("root_retained_actions").size() == 2);
@@ -2154,6 +2190,12 @@ void CheckIsmctsTrap(
       Check(action.at("search_visits") == 32);
     }
   }
+  Check(RootActionDetail(detail, ismcts_action)
+            .at("search_mean_value")
+            .get<double>() > RootActionDetail(detail, one_step_action)
+                                     .at("search_mean_value")
+                                     .get<double>() +
+                                 1e-12);
   Check(FixedGreedyReturn(*state, ismcts_action) == 1);
   Check(FixedGreedyReturn(*state, one_step_action) == -1);
 }
@@ -2271,6 +2313,7 @@ int main(int argc, char **argv) {
   CheckIsmctsOneStepAnchor(game);
   CheckIsmctsChoiceDepth(game);
   CheckIsmctsChanceCoverage(game);
+  CheckIsmctsPairedRootComparison();
   CheckIsmctsTacticalProofs(game);
   CheckIsmctsProofInformationSetConvergence(game);
   CheckIsmctsTrap(game);

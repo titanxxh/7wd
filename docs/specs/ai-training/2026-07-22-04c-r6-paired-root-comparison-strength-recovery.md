@@ -1,6 +1,6 @@
 # 阶段 4C-R6：配对根比较的 ISMCTS V4 强度恢复
 
-状态：已预注册，待执行（2026-07-22）
+状态：已执行，Development 未通过（2026-07-22）
 
 ## Problem Statement
 
@@ -74,7 +74,10 @@ Holdout 通过并冻结后注册，且只接受 Validation。
 - total simulations 精确为 64，每个保留动作 visits 精确等于 rounds；
 - 搜索优势不超过 margin 时保留 guidance，严格超过时才 override，等值按
   guidance 顺序；
-- 固定 `{100000,11}` 多步 trap 由 L1 配对比较继续选择胜出动作；
+- 固定 `{100000,55}` 多步 trap 中，L1 的两个根动作各取得 32 个配对样本，
+  并选择固定 Greedy continuation 从 `-1` 改善到 `+1` 的动作；旧
+  `{100000,11}` 在配对后 guidance/替代动作均值为 `-0.023294/-0.024146`，
+  已证明不是 V4 的有效搜索正例；
 - verbose、policy bytes/hash/ID、V4 root domains、旧域拒绝和 final-token 隔离。
 
 GREEN 后依次运行聚焦 C++/Python 测试、两次字节一致的完整 4C-0B、Clang 17
@@ -91,6 +94,33 @@ Holdout 通过后才冻结并注册唯一 `ismcts:v4`，重跑最终 4C-0B、全
 local 和 stress 门禁，再执行原 4C 四组 Validation 及独立复跑。主 Validation
 门槛保持 total `>=0.55`、95% 下界 `>0.50`、两个座位均 `>0.50`；W01-W16、
 10 个 cross-wonder、41/41 action family 和全扩展流程门槛不变。
+
+## Execution Result
+
+V4 实现通过聚焦 C++ 测试、22 个 Python evaluation 测试、Clang 17 Release
+全量构建和 30 个 enabled CTest；`duel_mccfr_subgame_test` 用时 `2350.34 s`，
+全量 CTest 用时 `2741.58 s`。两次完整 4C-0B 均覆盖 512 局、59036 个决策根、
+944583 个反事实对、41 类动作、W01-W16 和 10 个 cross-wonder，无反例且字节
+相同，报告 SHA256 均为
+`eef0e7d833998e78bb85e4f8d5f717260904bd75021d2ce2b39f6e4d4e279120`。
+
+四档随后在 Development `[20000,20063]` 上以单 worker、双座位对战
+`one_step:v1`：
+
+| Profile | Total | Seat 0 | Seat 1 | Canonical result SHA256 |
+| --- | ---: | ---: | ---: | --- |
+| L0 | 0.5000000 | 0.5078125 | 0.4921875 | `7a62c24bd7e63bd0a6c8d050f79ea0d9e46f915d11a15a1da9017fe52391e66b` |
+| L1 | 0.4960938 | 0.4375000 | 0.5546875 | `ef5b1d7220b6ad6504a6c1c3b80bc02c352ea7849eb565ebdab856d5106e6ff1` |
+| L2 | 0.5585938 | 0.5000000 | 0.6171875 | `a88e7b016a3933f4d287740aae0860070716b91aad38ad04c5fedb91a3c7aef6` |
+| L3 | 0.4960938 | 0.4843750 | 0.5078125 | `7f1af7693c5512ebe9238c9495c2e043dab86e63ed2f0b9898c0d2a2af81a48a` |
+
+L2 达到 total `>=0.55`，但 seat 0 恰为 `0.50`，没有档位满足两个座位均
+`>0.50`，因此 R6 按预注册规则停止。Tune V4、Holdout V4、Validation 和 Test
+roots 均未读取，`ismcts:v4` 未注册为 final policy。
+
+配对根比较恢复了部分强度，但没有消除座位不平衡。仍未改变的下一处独立机制是
+根以下新节点按最小 Action ID 首次展开并立即在该叶截断；后续版本必须先预注册
+该单项变化，不得重新解释或选择 V4 结果。
 
 ## Out of Scope
 

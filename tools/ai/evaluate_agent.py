@@ -439,7 +439,7 @@ def _tune_summary(profile, contract, report):
         isinstance(roots, list)
         and len(roots) == 2
         and all(isinstance(root, int) and not isinstance(root, bool) for root in roots)
-        and roots == [20256, 20319],
+        and roots == [20384, 20447],
         "Tune root domain mismatch",
     )
     candidate = report.get("candidate")
@@ -470,7 +470,7 @@ def _tune_summary(profile, contract, report):
             "candidate_artifact_sha256": candidate["artifact_sha256"],
             "opponent_artifact_sha256": opponent["artifact_sha256"],
             "evaluation_set": "tune",
-            "root_start": 20256,
+            "root_start": 20384,
             "root_count": 64,
             "peak_rss_kb": peak_rss_kb,
             "games": report["games"],
