@@ -1,6 +1,6 @@
 # 阶段 4C-R7：观测封闭的内部首展开与完整验收
 
-状态：已预注册，待执行（2026-07-22）
+状态：执行中；Issue 02 已通过（2026-07-22）
 
 ## Problem Statement
 
@@ -71,6 +71,61 @@ world，再复用现有 Greedy/DuelHeuristic 选择。该动作排在未访问�
 - Use fixed roots, single worker, double-seat games, and exact report hashes for Development, Tune, Holdout, and Validation.
 - After freeze, rerun wonder, Pantheon, Agora, conspiracy, decree, five-terminal, illegal-action atomicity, generator, Python AI, 512/512 PHP/C++, local syntax, Node, server smoke, browser smoke, and stress gates.
 - Run the four 256-root double-seat Validation matchups twice. The OneStep matchup must have total `>=0.55`, 95% lower bound `>0.50`, and both seats `>0.50`; all four report hashes must match their independent reruns.
+
+## Execution Evidence — Issue 02
+
+完整信息封闭门禁执行两次：
+
+```sh
+taskset -c 0-23 /tmp/seven-wonders-duel-clang/duel_bot_test \
+  --search-closure artifacts/ismcts/observation-corpus
+```
+
+两份 canonical JSON 逐字节相同，SHA256 均为
+`d011986db8cc7f866fb6f55e08a636572e4f324f3c2e838c52cc5374cdca7ccf`。
+每份报告覆盖 512 局、59036 个决策根、944583 个反事实对、两个 viewer、两个
+seat、41 类动作、W01-W16、10 个 cross-wonder contract 和全部扩展流程；
+`counterexample=null`。L0-L3 各自也覆盖全部 41 类动作、16 个奇迹及五类私有
+反事实轴。
+
+Clang 17 Release 使用下列配置，cached build 成功；全量 CTest 30/30 个 enabled
+测试通过，用时 `2690.92 s`，其中 `duel_mccfr_subgame_test` 用时 `2302.18 s`。
+283 个上游 OpenSpiel 测试按配置保持 `Disabled`，不是依赖缺失。
+
+```sh
+taskset -c 0-23 env CC=clang-17 CXX=clang++-17 cmake -S . \
+  -B /tmp/seven-wonders-duel-clang -DCMAKE_BUILD_TYPE=Release \
+  -DSEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER=ON \
+  -DPython3_EXECUTABLE=$PWD/.venv/bin/python
+taskset -c 0-23 cmake --build /tmp/seven-wonders-duel-clang --parallel 24
+taskset -c 0-23 ctest --test-dir /tmp/seven-wonders-duel-clang \
+  --output-on-failure
+```
+
+四档随后以 runner SHA256
+`be649f37879cd0c963168f539a00b5e27395dc782ae3fe00c148fef8176b10f3`
+在 Development `[20000,20063]` 上单 worker、双座位对战 `one_step:v1`：
+
+```sh
+PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python \
+taskset -c 0-23 .venv/bin/python -m tools.ai.evaluate_agent \
+  --runner /tmp/seven-wonders-duel-clang/duel_evaluation_runner \
+  --candidate ismcts:lN --opponent one_step:v1 \
+  --evaluation-set development --root-start 20000 --root-count 64 \
+  --root-batch-size 1 --workers 1 --scratch-dir SCRATCH --output REPORT
+```
+
+| Profile | Policy contract SHA256 | Total | Seat 0 | Seat 1 | Terminal C/M/S/P/D | Wall time | Canonical result SHA256 |
+| --- | --- | ---: | ---: | ---: | --- | ---: | --- |
+| L0 | `15dc0992a5d5ba7b6c68f56b0e7f2c65d147d307826a07806d63b98990b02096` | 0.5000000 | 0.5078125 | 0.4921875 | 83/10/24/9/2 | 293.2 s | `8fccc4398926f6bbeee5c1f0615aa0c80ceccb15c227ead6b198fa49ab6a4521` |
+| L1 | `62de50c40158208e4d3979a849c8e0ddfb06a9aa9c46000f14018cb99c0b3d0c` | 0.4531250 | 0.4531250 | 0.4531250 | 86/9/21/12/0 | 590.0 s | `6c23c45a1c93ea5fe2ad558d51f0f2c842c5ea27b8343ced4be4a68fe1acf799` |
+| L2 | `55686db868b9f4543b1d1b50fb53d08d9e1da6b9d6170ef4717d9b5f848a7357` | **0.5781250** | **0.5468750** | **0.6093750** | 87/10/23/8/0 | 621.3 s | `ac021e9b41992179aefe03a6c2b55092c7b1b2a7e6736924f97d0030e4258ef9` |
+| L3 | `d997ac6175db1e0066c474c4df55f1c94012a00629a53e93e1d35ad236c59c32` | 0.5390625 | 0.5156250 | 0.5625000 | 84/14/24/6/0 | 520.7 s | `3380fb58c2834c6564cbf7732953c0bbd2a59a54be8f51020a27cc9bf0123d1d` |
+
+每档均完成 64 对、128 局，并覆盖 civilian、military、science、political 四种
+胜利终局。L2 是唯一满足 total `>=0.55` 且两个 seat 均 `>0.50` 的档位，因而
+是唯一进入性能资格检查的候选。执行 Issue 02 期间未读取 Tune V5、Holdout V5、
+Validation 或 Test roots。
 
 ## Out of Scope
 
