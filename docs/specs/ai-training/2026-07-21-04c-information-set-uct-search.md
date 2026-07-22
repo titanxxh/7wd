@@ -1,6 +1,10 @@
 # 阶段 4C：完整游戏观测封闭 UCT 搜索
 
-> 状态：PRD 与实施计划已冻结，待按本地 tickets 串行 TDD 实施；信息边界、搜索语义、预算冻结与阶段五交接合同均已确认。本阶段不读取 Test roots，也不修改阶段 4A PPO checkpoint。
+> 状态：V1 候选已执行到一次性 Holdout 并失败；未冻结 `ismcts:v1`，未读取 Validation/Test roots。后续强度恢复由独立 R4 规格承接，既有 V1 门槛和失败证据保持不变。
+
+> V1 结果：L0 是唯一 4C-P 合格档，Tune score 为 `0.42578125`；预选后在
+> roots `[20064,20127]` 的一次性 Holdout score 为 `0.40625`，seat 0/1
+> 分别为 `0.421875`/`0.390625`，因此按本规格停止。
 
 ## Problem Statement
 
