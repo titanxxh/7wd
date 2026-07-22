@@ -480,6 +480,7 @@ def calibration_input():
             {
                 "profile": name,
                 "policy_contract_sha256": contract,
+                "development_qualified": True,
                 "tactical_pass": True,
                 "search_closure_pass": True,
                 "search_closure_sha256": closure_hash,
@@ -488,7 +489,7 @@ def calibration_input():
             }
         )
     return {
-        "selection_input_version": 1,
+        "selection_input_version": 2,
         "search_closure": closure,
         "profiles": profiles,
     }
@@ -1073,7 +1074,7 @@ class AgentEvaluationTest(unittest.TestCase):
             [item["profile"] for item in result["profiles"]],
             ["l0", "l1", "l2", "l3"],
         )
-        self.assertEqual(result["selection_rule_version"], "ismcts-selection:v1")
+        self.assertEqual(result["selection_rule_version"], "ismcts-selection:v2")
         self.assertEqual(result["profiles"][0]["benchmark"]["record_count"], 5)
         self.assertEqual(result["profiles"][0]["eligibility_reasons"], [])
         self.assertEqual(
@@ -1081,12 +1082,36 @@ class AgentEvaluationTest(unittest.TestCase):
             expected_hash,
         )
 
+    def test_selection_skips_development_ineligible_profiles(self):
+        value = calibration_input()
+        for profile in value["profiles"]:
+            profile["development_qualified"] = profile["profile"] == "l2"
+            if not profile["development_qualified"]:
+                profile["benchmarks"] = []
+                profile["tune_report"] = None
+
+        result = build_search_profile_selection(value)
+
+        self.assertEqual(result["selected_profile"], "l2")
+        for profile in result["profiles"]:
+            if profile["profile"] == "l2":
+                self.assertTrue(profile["eligible"])
+                self.assertEqual(profile["benchmark"]["record_count"], 5)
+            else:
+                self.assertFalse(profile["eligible"])
+                self.assertEqual(profile["eligibility_reasons"], ["development"])
+                self.assertIsNone(profile["benchmark"])
+                self.assertIsNone(profile["tune"])
+
     def test_build_search_profile_selection_rejects_invalid_evidence(self):
         base = calibration_input()
         cases = {}
         version = copy.deepcopy(base)
-        version["selection_input_version"] = 1.0
+        version["selection_input_version"] = 2.0
         cases["selection input"] = version
+        development = copy.deepcopy(base)
+        development["profiles"][0]["development_qualified"] = 1
+        cases["Development qualification"] = development
         missing = copy.deepcopy(base)
         missing["profiles"].pop()
         cases["exactly four"] = missing

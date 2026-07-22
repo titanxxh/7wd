@@ -39,6 +39,7 @@ PROFILE_INPUT_FIELDS = frozenset(
     (
         "profile",
         "policy_contract_sha256",
+        "development_qualified",
         "tactical_pass",
         "search_closure_pass",
         "search_closure_sha256",
@@ -287,6 +288,8 @@ def _search_closure_evidence(value):
 
 
 def _eligibility_reasons(item):
+    if not item.get("development_qualified", True):
+        return ["development"]
     reasons = []
     if not item["tactical_pass"]:
         reasons.append("tactical_pass")
@@ -506,7 +509,7 @@ def build_search_profile_selection(value):
         and set(value) == SELECTION_INPUT_FIELDS
         and isinstance(input_version, int)
         and not isinstance(input_version, bool)
-        and input_version == 1,
+        and input_version == 2,
         "selection input fields mismatch",
     )
     closure_hash, closure_profiles = _search_closure_evidence(
@@ -544,6 +547,11 @@ def build_search_profile_selection(value):
             closure_profiles[profile]["policy_contract_sha256"] == contract,
             f"{profile.upper()} closure policy contract mismatch",
         )
+        development_qualified = item["development_qualified"]
+        _selection_require(
+            isinstance(development_qualified, bool),
+            f"{profile} Development qualification is invalid",
+        )
         _selection_require(item["tactical_pass"] is True, f"{profile} tactical failure")
         _selection_require(
             item["search_closure_pass"] is True,
@@ -556,14 +564,31 @@ def build_search_profile_selection(value):
             reported_closure_hash == closure_hash,
             f"{profile} closure hash does not match evidence",
         )
-        benchmark = _benchmark_aggregate(profile, contract, item["benchmarks"])
-        selector_profile = {
-            "profile": profile,
-            "tactical_pass": True,
-            "median_p95_ms": benchmark["median_p95_ms"],
-            "max_p95_ms": benchmark["max_p95_ms"],
-            "peak_rss_bytes": benchmark["peak_rss_bytes"],
-        }
+        if development_qualified:
+            benchmark = _benchmark_aggregate(profile, contract, item["benchmarks"])
+            selector_profile = {
+                "profile": profile,
+                "development_qualified": True,
+                "tactical_pass": True,
+                "median_p95_ms": benchmark["median_p95_ms"],
+                "max_p95_ms": benchmark["max_p95_ms"],
+                "peak_rss_bytes": benchmark["peak_rss_bytes"],
+            }
+        else:
+            _selection_require(
+                item["benchmarks"] == [],
+                f"{profile} Development-ineligible profile has benchmarks",
+            )
+            _selection_require(
+                item["tune_report"] is None,
+                f"{profile} Development-ineligible profile has a Tune report",
+            )
+            benchmark = None
+            selector_profile = {
+                "profile": profile,
+                "development_qualified": False,
+                "tactical_pass": True,
+            }
         reasons = _eligibility_reasons(selector_profile)
         eligible = not reasons
         tune = None
@@ -581,6 +606,7 @@ def build_search_profile_selection(value):
             {
                 "profile": profile,
                 "policy_contract_sha256": contract,
+                "development_qualified": development_qualified,
                 "search_closure_sha256": reported_closure_hash,
                 "tactical_pass": True,
                 "search_closure_pass": True,
@@ -605,7 +631,7 @@ def build_search_profile_selection(value):
     )
     selected_output = output_profiles[SEARCH_PROFILES.index(selected["profile"])]
     return {
-        "selection_rule_version": "ismcts-selection:v1",
+        "selection_rule_version": "ismcts-selection:v2",
         "selection_input_sha256": _canonical_sha256(value),
         "search_closure_sha256": closure_hash,
         "tune_runner_contract_sha256": runner_contract_hashes.pop(),

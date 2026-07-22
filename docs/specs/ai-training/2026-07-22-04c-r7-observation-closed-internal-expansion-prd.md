@@ -1,6 +1,6 @@
 # 阶段 4C-R7：观测封闭的内部首展开与完整验收
 
-状态：执行中；Issue 02 已通过（2026-07-22）
+状态：Issue 02 已通过；Issue 03 因性能停止（2026-07-22）
 
 ## Problem Statement
 
@@ -126,6 +126,41 @@ taskset -c 0-23 .venv/bin/python -m tools.ai.evaluate_agent \
 胜利终局。L2 是唯一满足 total `>=0.55` 且两个 seat 均 `>0.50` 的档位，因而
 是唯一进入性能资格检查的候选。执行 Issue 02 期间未读取 Tune V5、Holdout V5、
 Validation 或 Test roots。
+
+## Execution Evidence — Issue 03 Stop
+
+R7 首先以公开 selector seam 验证“只有 Development 合格档才能进入性能与
+Tune”。旧 `selection_input_version=1` 强制四档都携带五轮 benchmark，不能表达
+本次仅 L2 合格的事实，RED 为 `selection input fields mismatch`。最小修复将输入
+和选择规则升级为版本 2：每档显式记录 `development_qualified`；未合格档必须没有
+benchmark 或 Tune 数据。五个 selection/freeze 聚焦测试随后通过。
+
+机器空闲后，L2 以五个 fresh process 执行固定 125-state 门禁：
+
+```sh
+taskset -c 0-23 /tmp/seven-wonders-duel-clang/duel_benchmark \
+  --ismcts-profile l2
+```
+
+| Round | P50 | P95 | Max | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 60.657400 ms | 168.469821 ms | 309.832601 ms | 557977600 B |
+| 2 | 60.463578 ms | 180.858460 ms | 313.913546 ms | 70729728 B |
+| 3 | 60.075047 ms | 174.207575 ms | 303.734502 ms | 70967296 B |
+| 4 | 60.594288 ms | 168.825615 ms | 310.833829 ms | 71516160 B |
+| 5 | 60.242377 ms | 181.625895 ms | 306.360805 ms | 71356416 B |
+
+五轮 checksum 均为 `143e62d0fd58901a`，非法动作和非有限值均为零。聚合 median
+P95 为 `174.207575 ms`、max P95 为 `181.625895 ms`、峰值 RSS 为
+`557977600 B`；延迟违反 median `<=80 ms` 和每轮 `<=100 ms` 两项硬门槛。
+因此 L2 不具备性能资格，R7 按预注册规则停止，未读取 Tune V5、Holdout V5、
+Validation 或 Test roots，也未注册 final policy。
+
+同机 L0 诊断 P95 为 `68.491472 ms`。一次固定 L2 `perf` 采样显示
+`SelectGreedyAction` 约占 64% CPU，canonical belief sampling 约占 45%，state
+serialization 约占 33%，而 root proof 约占 22%。临时计数进一步显示每个决策
+展开节点中位数为 31、P95 为 45；诊断代码已删除。后续恢复必须预注册并限制
+昂贵 Greedy-head 的覆盖范围，不能放宽门槛或复用本次失败的 Tune/Holdout 域。
 
 ## Out of Scope
 
