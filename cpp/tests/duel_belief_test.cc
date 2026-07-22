@@ -85,10 +85,13 @@ void CheckCounterfactualBelief(
     Check(world.id == right_worlds[index].id);
     Check(world.weight == repeated_worlds[index].weight);
     Check(world.weight == right_worlds[index].weight);
-    Check(world.state->Serialize() ==
-          repeated_worlds[index].state->Serialize());
-    Check(world.state->Serialize() ==
-          right_worlds[index].state->Serialize());
+    const std::string serialized = world.state->Serialize();
+    const std::unique_ptr<open_spiel::State> restored =
+        game->DeserializeState(serialized);
+    Check(restored != nullptr);
+    Check(restored->Serialize() == serialized);
+    Check(serialized == repeated_worlds[index].state->Serialize());
+    Check(serialized == right_worlds[index].state->Serialize());
     Check(world.state->InformationStateString(pair.viewer) ==
           left->InformationStateString(pair.viewer));
     Check(world.state->InformationStateTensor(pair.viewer) ==
@@ -97,7 +100,7 @@ void CheckCounterfactualBelief(
     CheckNoOwnPrivateActionSkeleton(*world.state, pair.viewer);
     CheckNoOwnPrivateActionSkeleton(*world.state, 1 - pair.viewer);
     Check(world_ids.insert(world.id).second);
-    Check(serialized_worlds.insert(world.state->Serialize()).second);
+    Check(serialized_worlds.insert(serialized).second);
     weight_sum += world.weight;
   }
   Check(std::abs(weight_sum - 1.0L) <= 1e-12L);

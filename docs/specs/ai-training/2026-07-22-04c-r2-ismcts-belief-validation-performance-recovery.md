@@ -1,6 +1,6 @@
 # 阶段 4C-R2：ISMCTS Belief 验证性能恢复
 
-状态：已批准，待执行（2026-07-22）
+状态：已执行，未通过 4C-P（2026-07-22）
 
 ## Problem Statement
 
@@ -98,6 +98,25 @@ Tune、selector、一次 Holdout 和最终策略冻结仍全部属于 Issue 08�
 - 运行 Tune、Holdout、Validation 或 Test，除非既有阶段 4C 顺序门禁随后明确允许；
 - 修改 GreedyBot、OneStepBot、PPO、浏览器 UI、BGA PHP 规则或生成注册表；
 - 声称性能恢复本身提高 AI 强度。
+
+## 执行结果
+
+公开 belief 回归现已对每个既有条件反事实 sampled world 执行
+`Serialize()` → `DeserializeState()` → `Serialize()` 字节级 round-trip；bot 热路径
+只删除了同一项重复检查。Clang 17 聚焦构建通过，`duel_belief_test`、
+`duel_bot_test` 和 `duel_benchmark_samples_test` 共 3/3 通过。
+
+固定 125 状态 L0 seam 的 checksum 仍为 `fb025151546165c0`，policy contract
+SHA256 仍为 `3003b9906cec0a9e93641a11d833ac70e050045a75ff00128d16d1550732495f`，
+policy ID 仍为 `3459812968704510622`，125 次决策的非法动作与非有限值均为零。
+机器空闲时运行五个 fresh process，得到 median P95 `82.230856 ms`、max P95
+`82.567770 ms`、median P50 `28.292422 ms`、peak RSS `35655680` bytes。
+
+唯一不合格原因是 median P95 仍高于 `80 ms`。因此按预注册顺序停止 R2：未运行
+L1–L3、4C-0B、全量 CTest、Tune、selector、Holdout、Validation 或 Test roots，
+原 Issue 08 继续阻塞。ignored 原始结果保存在
+`artifacts/ismcts/calibration/benchmarks/`，后续以独立恢复 PRD 继续；整个阶段 4C
+尚未完成。
 
 ## Further Notes
 

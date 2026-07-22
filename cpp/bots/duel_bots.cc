@@ -1401,12 +1401,6 @@ std::vector<WeightedWorld> ValidatedBelief(const DuelState& state,
         (!first && world.id <= previous_id)) {
       throw std::runtime_error("ISMCTS belief contract is invalid");
     }
-    const std::string serialized = world.state->Serialize();
-    const std::unique_ptr<State> restored =
-        state.GetGame()->DeserializeState(serialized);
-    if (!restored || restored->Serialize() != serialized) {
-      throw std::runtime_error("ISMCTS belief world failed validation");
-    }
     total_weight += world.weight;
     previous_id = world.id;
     first = false;
