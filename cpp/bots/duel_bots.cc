@@ -999,6 +999,7 @@ enum class ProofResult {
 
 struct ProofWorld {
   std::unique_ptr<DuelState> state;
+  std::uint64_t root_ordinal;
   bool opponent_control_started = false;
 };
 
@@ -1006,6 +1007,7 @@ struct ProofContext {
   Player root_player;
   std::uint64_t transition_limit;
   std::uint64_t transitions = 0;
+  std::vector<std::size_t> root_history_sizes;
   std::map<std::string, ProofResult> memo;
 };
 
@@ -1069,8 +1071,8 @@ std::vector<ProofWorld> CloneProofWorlds(
   std::vector<ProofWorld> clones;
   clones.reserve(worlds.size());
   for (const ProofWorld& world : worlds) {
-    clones.push_back(
-        {CloneDuelState(*world.state), world.opponent_control_started});
+    clones.push_back({CloneDuelState(*world.state), world.root_ordinal,
+                      world.opponent_control_started});
   }
   return clones;
 }
@@ -1088,21 +1090,51 @@ bool ApplyCountedAction(DuelState& state, Action action,
   return true;
 }
 
+void AppendProofKeyInteger(std::string& key, std::uint64_t value) {
+  const auto bytes =
+      std::bit_cast<std::array<char, sizeof(value)>>(value);
+  key.append(bytes.data(), bytes.size());
+}
+
 std::string ProofMemoKey(bool prove_win, const ProofContext& context,
                          const std::vector<ProofWorld>& worlds) {
-  std::vector<std::string> serialized;
-  serialized.reserve(worlds.size());
+  std::vector<std::string> records;
+  records.reserve(worlds.size());
   for (const ProofWorld& world : worlds) {
-    const std::string bytes = world.state->Serialize();
-    serialized.push_back(
-        std::string(world.opponent_control_started ? "1:" : "0:") +
-        std::to_string(bytes.size()) + ":" + bytes);
+    if (world.root_ordinal >= context.root_history_sizes.size()) {
+      throw std::runtime_error("ISMCTS proof root ordinal is invalid");
+    }
+    const auto& history = world.state->FullHistory();
+    const std::size_t root_history_size =
+        context.root_history_sizes[world.root_ordinal];
+    if (history.size() < root_history_size) {
+      throw std::runtime_error("ISMCTS proof history shrank");
+    }
+    std::string record;
+    AppendProofKeyInteger(record, world.root_ordinal);
+    AppendProofKeyInteger(
+        record, world.opponent_control_started ? 1 : 0);
+    AppendProofKeyInteger(record, history.size() - root_history_size);
+    for (std::size_t index = root_history_size; index < history.size();
+         ++index) {
+      AppendProofKeyInteger(
+          record, static_cast<std::uint64_t>(history[index].player));
+      AppendProofKeyInteger(
+          record, static_cast<std::uint64_t>(history[index].action));
+    }
+    records.push_back(std::move(record));
   }
-  std::sort(serialized.begin(), serialized.end());
-  std::string key = prove_win ? "win:" : "loss:";
-  key += std::to_string(context.root_player);
-  for (const std::string& bytes : serialized) {
-    key += ":" + std::to_string(bytes.size()) + ":" + bytes;
+  std::sort(records.begin(), records.end());
+  std::string key;
+  AppendProofKeyInteger(key, prove_win ? 1 : 0);
+  AppendProofKeyInteger(
+      key, static_cast<std::uint64_t>(context.root_player));
+  AppendProofKeyInteger(key,
+                        static_cast<std::uint64_t>(records.size()));
+  for (const std::string& record : records) {
+    AppendProofKeyInteger(key,
+                          static_cast<std::uint64_t>(record.size()));
+    key += record;
   }
   return key;
 }
@@ -1219,7 +1251,7 @@ ProofResult ProveFrontier(std::vector<ProofWorld> worlds, bool prove_win,
         }
         if (probability == 0) continue;
         found_positive = true;
-        ProofWorld child{CloneDuelState(*world.state),
+        ProofWorld child{CloneDuelState(*world.state), world.root_ordinal,
                          world.opponent_control_started};
         if (!ApplyCountedAction(*child.state, action, context.transitions,
                                 context.transition_limit)) {
@@ -1318,7 +1350,10 @@ RootActionSearch ProveRootAction(
   std::vector<ProofWorld> frontier;
   frontier.reserve(worlds.size());
   for (const WeightedWorld& weighted : worlds) {
-    ProofWorld world{CloneDuelState(*weighted.state), false};
+    const std::uint64_t root_ordinal = frontier.size();
+    context.root_history_sizes.push_back(
+        weighted.state->FullHistory().size());
+    ProofWorld world{CloneDuelState(*weighted.state), root_ordinal, false};
     if (!ApplyCountedAction(*world.state, action, context.transitions,
                             context.transition_limit)) {
       result.proof_work = context.transitions;
@@ -1788,13 +1823,15 @@ std::pair<std::string, std::uint64_t> ProveIsmctsFrontierForTesting(
     bool prove_win, std::uint64_t transition_limit) {
   std::vector<ProofWorld> worlds;
   worlds.reserve(states.size());
+  ProofContext context{root_player, transition_limit};
   for (const DuelState* state : states) {
     if (!state) {
       throw std::invalid_argument("ISMCTS proof test state is null");
     }
-    worlds.push_back({CloneDuelState(*state), false});
+    const std::uint64_t root_ordinal = worlds.size();
+    context.root_history_sizes.push_back(state->FullHistory().size());
+    worlds.push_back({CloneDuelState(*state), root_ordinal, false});
   }
-  ProofContext context{root_player, transition_limit};
   const ProofResult result =
       ProveFrontier(std::move(worlds), prove_win, context);
   switch (result) {
