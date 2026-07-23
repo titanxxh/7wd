@@ -1,6 +1,6 @@
 # 阶段 4C-R10：二选一前沿 Greedy Head 强度恢复
 
-状态：已预注册，待执行（2026-07-23）
+状态：已执行，Development 未通过（2026-07-23）
 
 ## Problem Statement
 
@@ -84,6 +84,44 @@ protocol seam，不增加 private testing seam。
 - 最后对 OneStep、Greedy、冻结 50M PPO、Uniform 各运行 256-root 双座
   Validation 并独立复跑。OneStep 要求 total `>=0.55`、95% 下界 `>0.50`、
   双座 `>0.50`；四组 rerun canonical hash 必须一致。
+
+## Execution Evidence
+
+V8 由 `a1582df` 实现。公开 `StepVerbose` 固定状态实际创建 binary head，且
+total heads 大于 `2 * retained`、不超过 `4 * retained`；聚焦 C++、runner
+contract 和 18 项 Python evaluation 测试通过。四档 canonical bytes 的 SHA256
+与其前 64 位 policy ID 均由 runner 级测试直接重算验证。
+
+机器空闲时的 L2 125-state 初筛为 P50 `34.295140 ms`、P95
+`92.501192 ms`、max `180.737946 ms`、peak RSS `577724416 B`、checksum
+`138d2631e56c0312`，非法动作和非有限值均为零，满足 Development 前门槛。
+
+两次完整 4C-0B 用时 `781.92 s`、`784.40 s`，canonical JSON 逐字节相同，
+SHA256 均为
+`b6ba58a3e9883d02299cfe9acfc812f217ed82e4490708060541b99fcabff864`。
+每份覆盖 512 局、59036 个决策根、944583 个反事实对、两个 viewer/seat、
+41 类动作、W01-W16、10 个 cross-wonder contract、全部扩展流程且零反例。
+
+Clang 17 Release 重建成功；全量 CTest 的 31/31 个 enabled 测试通过，总计
+`2436.68 s`，其中 `duel_mccfr_subgame_test` 为 `2436.67 s`；283 个上游
+OpenSpiel 测试按配置保持 `Disabled`。runner SHA256 为
+`f599c37fb95184281dc93b9cbd5837f2140481352eb67f2d44b3bf79233fbe27`，配置后的
+`pyspiel` 导入成功。
+
+L0-L3 随后在 Development `[20000,20063]` 上以每档一个 worker、每 root
+双座对战 `one_step:v1`，每档完成 64 对、128 局：
+
+| Profile | Policy contract SHA256 | W/D/L | Total | Seat 0 | Seat 1 | Terminal C/M/S/P/D | Wall time | Canonical result SHA256 |
+| --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |
+| L0 | `5123ad94127c8b3e91a42e2d241a1b4cc088ed8c5f5beba7eeeb7c6018625743` | 63/2/63 | 0.5000000 | 0.5078125 | 0.4921875 | 83/10/24/9/2 | 337.03 s | `67a9cec14b96c25df3c0d1fc3a5e2d65478ad27b2eb01d6cddc917fca4502829` |
+| L1 | `96eac869d2d148cefc53f3689c8bdeb29a1cb1a8a2ae926d7ff5889bd65c9a57` | 70/0/58 | 0.5468750 | 0.6250000 | 0.4687500 | 77/16/25/10/0 | 451.82 s | `b6ef0a0181891df7807b81b5bcf0fe5f771ca282017a6264e9f2b29d352ba932` |
+| L2 | `1f67d218bcf4ca57a06982ce0227e39b349468f9165a72030b288a684735d873` | 69/0/59 | 0.5390625 | 0.5312500 | 0.5468750 | 91/10/23/4/0 | 429.78 s | `d444e155df00c15c859070e9d274a17e2371b1d8bf9d6d165f7b30258caec644` |
+| L3 | `2f014d30614424699022124a34eb72cfbf8e34c62e51ab4dbf3c794cca928436` | 65/1/62 | 0.5117188 | 0.4843750 | 0.5390625 | 84/11/28/4/1 | 424.88 s | `586c995d03c78619c42b8405594717157c9341747c6fe77c87433d5db56fab98` |
+
+没有档位同时满足 total `>=0.55` 且两个 seat 均 `>0.50`。R10 因而按
+预注册规则在正式五轮性能门禁前停止；Tune V8 `[20896,20959]`、Holdout V8
+`[20960,21023]`、Validation 和 Test roots 均未读取，`ismcts:v8` 未注册为
+final policy。后续恢复必须另行预注册新版本，不得重新选择或解释 V8 结果。
 
 ## Recovery Boundaries
 
