@@ -29,11 +29,16 @@ trait DeconstructWonderTrait {
         $this->checkAction("actionDeconstructWonder");
 
         $activePlayer = Player::getActive();
+        $opponent = $activePlayer->getOpponent();
+        $owner = $activePlayer->hasWonder($wonderId)
+            ? $activePlayer
+            : ($opponent->hasWonder($wonderId) ? $opponent : null);
+        $ageCards = $this->buildingDeck->getCardsInLocation('wonder' . $wonderId);
+        if (!$owner || count($ageCards) !== 1) {
+            throw new \BgaUserException( clienttranslate("The Wonder you selected is not available.") );
+        }
 
         $wonder = Wonder::get($wonderId);
-        $owner = $activePlayer->hasWonder($wonderId) ? $activePlayer : $activePlayer->getOpponent();
-        // Move the age card to the discard (which is equal to "deconstructing" the wonder in the database).
-        $ageCards = $this->buildingDeck->getCardsInLocation('wonder' . $wonderId);
         $ageCard = array_shift($ageCards);
         $building = Building::get($ageCard['id']);
         $this->buildingDeck->insertCardOnExtremePosition($building->id, 'discard', true);

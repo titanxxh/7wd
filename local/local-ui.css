@@ -1,0 +1,564 @@
+:root {
+  --local-slate: #151b1c;
+  --local-slate-raised: #202728;
+  --local-brass: #c29a55;
+  --local-brass-light: #e6c989;
+  --local-ink: #efe8d8;
+  --local-muted: #a8afa9;
+  --local-danger: #e38b78;
+}
+
+html {
+  background: #f4f4f4 url("./back-main.webp") repeat;
+}
+
+body#ebd-body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--local-ink);
+  background: transparent;
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.local-ai-setup,
+.local-payment-choice {
+  width: min(28rem, calc(100vw - 2rem));
+  padding: 1.5rem;
+  border: 1px solid var(--local-brass);
+  color: var(--local-ink);
+  background: var(--local-slate-raised);
+  box-shadow: 0 1.5rem 5rem rgb(0 0 0 / 0.55);
+}
+
+.local-ai-setup::backdrop,
+.local-payment-choice::backdrop {
+  background: rgb(10 13 14 / 0.78);
+  backdrop-filter: blur(3px);
+}
+
+.local-ai-setup h2,
+.local-payment-choice h2 {
+  margin: 0.35rem 0 1rem;
+  color: var(--local-brass-light);
+  font-size: 1.45rem;
+}
+
+.local-ai-kicker {
+  color: var(--local-muted);
+  font: 600 0.68rem/1 ui-monospace, "Cascadia Mono", monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.local-ai-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.9rem;
+  border: 1px solid rgb(194 154 85 / 0.45);
+  background: var(--local-slate);
+  cursor: pointer;
+}
+
+.local-ai-option + .local-ai-option {
+  margin-top: 0.55rem;
+}
+
+.local-ai-option input:disabled + span {
+  opacity: 0.55;
+}
+
+.local-ai-option input:disabled {
+  cursor: not-allowed;
+}
+
+.local-ai-option span {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.local-ai-option small,
+.local-ai-setup-error {
+  color: var(--local-muted);
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+}
+
+.local-ai-option [data-policy-reason]:not(:empty) {
+  color: var(--local-danger);
+}
+
+.local-ai-setup-error {
+  min-height: 1.2rem;
+  color: var(--local-danger);
+  font-size: 0.78rem;
+}
+
+.local-ai-setup > button {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--local-brass-light);
+  color: var(--local-slate);
+  background: var(--local-brass-light);
+  font: 700 0.8rem/1 ui-monospace, "Cascadia Mono", monospace;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.local-ai-setup > button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.local-ai-setup > button + button {
+  margin-top: 0.55rem;
+}
+
+.local-payment-choice p,
+.local-payment-status {
+  color: var(--local-muted);
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+}
+
+.local-payment-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin-top: 1rem;
+}
+
+.local-payment-options button {
+  padding: 0.8rem;
+  border: 1px solid var(--local-brass);
+  color: var(--local-ink);
+  background: var(--local-slate);
+  font: 700 0.78rem/1.2 ui-monospace, "Cascadia Mono", monospace;
+  cursor: pointer;
+}
+
+.local-payment-options button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.local-runtime-bar {
+  position: sticky;
+  z-index: 1000;
+  top: 0;
+  display: grid;
+  grid-template-columns: auto minmax(12rem, 1fr) auto auto;
+  align-items: center;
+  gap: 0.85rem;
+  min-height: 3.4rem;
+  padding: 0.45rem clamp(0.75rem, 2vw, 1.5rem);
+  border-bottom: 1px solid rgb(194 154 85 / 0.65);
+  background: rgb(21 27 28 / 0.96);
+  box-shadow: 0 0.4rem 1.6rem rgb(0 0 0 / 0.28);
+}
+
+.local-runtime-mark {
+  display: grid;
+  width: 2.35rem;
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid var(--local-brass);
+  color: var(--local-brass-light);
+  font: 700 0.74rem/1 ui-monospace, "Cascadia Mono", monospace;
+  letter-spacing: 0.12em;
+  transform: rotate(45deg);
+}
+
+.local-runtime-mark::first-line {
+  transform: rotate(-45deg);
+}
+
+.local-runtime-title {
+  display: grid;
+  line-height: 1.05;
+}
+
+.local-runtime-title span,
+.local-runtime-readout dt,
+.local-player-board span {
+  color: var(--local-muted);
+  font: 600 0.65rem/1.2 ui-monospace, "Cascadia Mono", monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.local-runtime-title strong {
+  margin-top: 0.2rem;
+  color: var(--local-ink);
+  font-size: 1rem;
+  letter-spacing: 0.025em;
+}
+
+.local-runtime-readout {
+  display: flex;
+  gap: 1.2rem;
+  margin: 0;
+}
+
+.local-runtime-readout div {
+  min-width: 5.5rem;
+}
+
+.local-runtime-readout dd {
+  margin: 0.15rem 0 0;
+  color: var(--local-brass-light);
+  font: 650 0.8rem/1.2 ui-monospace, "Cascadia Mono", monospace;
+}
+
+.local-runtime-actions,
+.local-replay-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.local-runtime-actions {
+  justify-content: flex-end;
+}
+
+.local-replay-controls[hidden] {
+  display: none;
+}
+
+.local-replay-controls output {
+  min-width: 4.5rem;
+  color: var(--local-brass-light);
+  font: 650 0.72rem/1 ui-monospace, "Cascadia Mono", monospace;
+  text-align: center;
+}
+
+.local-runtime-bar button,
+#generalactions button,
+#generalactions .bgabutton {
+  min-height: 2.25rem;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--local-brass);
+  border-radius: 0.15rem;
+  color: var(--local-ink);
+  background: var(--local-slate-raised);
+  font: 700 0.72rem/1 ui-monospace, "Cascadia Mono", monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.local-runtime-bar button:hover,
+#generalactions button:hover,
+#generalactions .bgabutton:hover {
+  color: var(--local-slate);
+  background: var(--local-brass-light);
+}
+
+.local-runtime-bar button:focus-visible,
+#generalactions button:focus-visible,
+#generalactions .bgabutton:focus-visible {
+  outline: 3px solid var(--local-brass-light);
+  outline-offset: 3px;
+}
+
+.local-page-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 2.6rem;
+  padding: 0.55rem clamp(0.75rem, 2vw, 1.5rem);
+  border-bottom: 1px solid rgb(255 255 255 / 0.08);
+  background: var(--local-slate-raised);
+}
+
+.local-page-title > div:first-child {
+  display: grid;
+  gap: 0.15rem;
+}
+
+#gameaction_status {
+  color: var(--local-muted);
+  font-size: 0.8rem;
+}
+
+#generalactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.local-table-frame {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 19rem);
+  align-items: start;
+  min-width: 0;
+}
+
+.local-player-boards {
+  grid-column: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  border-bottom: 1px solid rgb(194 154 85 / 0.4);
+  background: rgb(194 154 85 / 0.25);
+}
+
+.local-player-board {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.45rem clamp(0.75rem, 2vw, 1.5rem);
+  background: #1a2122;
+}
+
+.local-player-board img {
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid rgb(194 154 85 / 0.6);
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.local-player-board div {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.local-player-board strong {
+  color: var(--local-ink);
+  font-size: 0.88rem;
+}
+
+.local-score {
+  display: grid;
+  min-width: 2rem;
+  min-height: 2rem;
+  place-items: center;
+  border: 1px solid var(--local-brass);
+  color: var(--local-brass-light) !important;
+  font-size: 1rem !important;
+}
+
+#game_play_area {
+  grid-column: 1;
+  position: relative;
+  min-height: 50vh;
+  padding-top: 1px;
+  color: initial;
+}
+
+.local-game-log {
+  position: sticky;
+  z-index: 300;
+  top: 4.3rem;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: start;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  width: 100%;
+  height: calc(100vh - 4.3rem);
+  min-height: 18rem;
+  box-sizing: border-box;
+  border-left: 1px solid rgb(194 154 85 / 0.4);
+  color: var(--local-ink);
+  background: var(--local-slate);
+}
+
+.local-game-log-header {
+  padding: 1rem 1rem 0.75rem;
+  border-bottom: 1px solid rgb(194 154 85 / 0.25);
+}
+
+.local-game-log-header span {
+  color: var(--local-muted);
+  font: 600 0.65rem/1.2 ui-monospace, "Cascadia Mono", monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.local-game-log-header h2 {
+  margin: 0.25rem 0 0;
+  color: var(--local-brass-light);
+  font-size: 1.15rem;
+}
+
+.local-game-log-empty {
+  margin: 1rem;
+  color: var(--local-muted);
+  font-size: 0.82rem;
+  font-style: italic;
+  line-height: 1.5;
+}
+
+.local-game-log-empty[hidden] {
+  display: none;
+}
+
+.local-game-log-entries {
+  min-height: 0;
+  margin: 0;
+  padding: 0 1rem 1rem 2.6rem;
+  overflow-y: auto;
+  color: var(--local-ink);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  scrollbar-gutter: stable;
+}
+
+.local-game-log-entries li {
+  padding: 0.75rem 0 0.75rem 0.15rem;
+  overflow-wrap: anywhere;
+}
+
+.local-game-log-entries li + li {
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.local-game-log-entries li::marker {
+  color: var(--local-brass);
+  font: 600 0.68rem/1 ui-monospace, "Cascadia Mono", monospace;
+}
+
+.local-loading {
+  margin: 4rem auto;
+  color: var(--local-brass-light);
+  text-align: center;
+  font-style: italic;
+}
+
+.local-runtime-error {
+  position: fixed;
+  z-index: 2000;
+  right: 1rem;
+  bottom: 1rem;
+  max-width: min(44rem, calc(100vw - 2rem));
+  max-height: 45vh;
+  overflow: auto;
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--local-danger);
+  color: #fff3ee;
+  background: #351d1a;
+  box-shadow: 0 0.8rem 2rem rgb(0 0 0 / 0.45);
+  white-space: pre-wrap;
+}
+
+@media (max-width: 1400px) {
+  .local-table-frame {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .local-game-log {
+    position: static;
+    grid-column: 1;
+    grid-row: auto;
+    height: auto;
+    min-height: 0;
+    border-top: 1px solid rgb(194 154 85 / 0.4);
+    border-left: 0;
+  }
+
+  .local-game-log-entries {
+    max-height: 15rem;
+  }
+}
+
+.local-ai-paused {
+  position: fixed;
+  z-index: 1900;
+  inset: 0;
+  display: grid;
+  padding: 1rem;
+  place-items: center;
+  background: rgb(10 13 14 / 0.58);
+  backdrop-filter: blur(2px);
+}
+
+.local-ai-paused[hidden] {
+  display: none;
+}
+
+.local-ai-paused-card {
+  width: min(30rem, calc(100vw - 2rem));
+  padding: 1.5rem;
+  border: 1px solid var(--local-danger);
+  color: var(--local-ink);
+  background: var(--local-slate-raised);
+  box-shadow: 0 1.5rem 5rem rgb(0 0 0 / 0.55);
+}
+
+.local-ai-paused h2 {
+  margin: 0.35rem 0 0.75rem;
+  color: var(--local-danger);
+  font-size: 1.45rem;
+}
+
+.local-ai-paused p {
+  color: var(--local-muted);
+  font: 0.8rem/1.5 ui-monospace, "Cascadia Mono", monospace;
+}
+
+.local-ai-paused-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+.local-ai-paused-actions button {
+  min-height: 2.5rem;
+  padding: 0.6rem;
+  border: 1px solid var(--local-brass);
+  color: var(--local-ink);
+  background: var(--local-slate);
+  font: 700 0.72rem/1.2 ui-monospace, "Cascadia Mono", monospace;
+  cursor: pointer;
+}
+
+.local-ai-paused-actions button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.local-ai-paused-actions button:focus-visible {
+  outline: 3px solid var(--local-brass-light);
+  outline-offset: 3px;
+}
+
+@media (max-width: 720px) {
+  .local-runtime-bar {
+    grid-template-columns: auto 1fr auto;
+  }
+
+  .local-runtime-readout {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: space-between;
+    padding-bottom: 0.3rem;
+  }
+
+  .local-runtime-actions {
+    flex-wrap: wrap;
+  }
+
+  .local-page-title,
+  .local-player-boards {
+    align-items: stretch;
+    flex-direction: column;
+    grid-template-columns: 1fr;
+  }
+
+  .local-ai-paused-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

@@ -36,9 +36,15 @@ trait LockProgressTokenTrait {
         $this->checkAction("actionLockProgressToken");
 
         $player = Player::getActive();
+        $opponent = $player->getOpponent();
 
-        $progressToken = ProgressToken::get($progressTokenId);
         $card = $this->progressTokenDeck->getCard($progressTokenId);
+        if (!$card || ($card['location'] !== 'selection'
+            && $card['location'] !== 'board'
+            && (string) $card['location'] !== (string) $opponent->id)) {
+            throw new \BgaUserException(clienttranslate("The Progress Token you selected is not available."));
+        }
+        $progressToken = ProgressToken::get($progressTokenId);
         $this->progressTokenDeck->moveCard($progressTokenId, 'conspiracy5');
 
         if ($card['location'] == "selection") {
@@ -86,7 +92,6 @@ trait LockProgressTokenTrait {
             );
         }
         else {
-            $opponent = $player->getOpponent();
             $this->notifyAllPlayers(
                 'lockProgressToken',
                 clienttranslate('${player_name} locks away Progress Token “${progressTokenName}” from ${opponent_name}, it can\'t be used during this game (Conspiracy “${conspiracyName}”)'),

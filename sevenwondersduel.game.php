@@ -189,6 +189,8 @@ class SevenWondersDuel extends Table
 
     const STATE_PLAYER_SWITCH_ID = 49;
     const STATE_PLAYER_SWITCH_NAME = "playerSwitch";
+    const INTERNAL_STATE_RESUME_MILITARY_NAME = "resumeMilitaryMovement";
+    const INTERNAL_STATE_PLACE_INFLUENCE_FORCED_NAME = "placeInfluenceForced";
 
     // End Agora
 
@@ -281,6 +283,7 @@ class SevenWondersDuel extends Table
     const VALUE_SENATE_ACTIONS_LEFT = "senate_actions_left";
     const VALUE_MAY_TRIGGER_CONSPIRACY = "may_trigger_conspiracy";
     const VALUE_DISCARD_AVAILABLE_CARD_ROUND = "discard_available_card_round";
+    const VALUE_OPTIONAL_PLACE_INFLUENCE = "optional_place_influence";
 
     const GLOBAL_VARCHAR_AVAILABLE_CARDS = 23;
     const GLOBAL_VARCHAR_STATE_STACK = 36;
@@ -426,6 +429,7 @@ class SevenWondersDuel extends Table
                 self::VALUE_EXTRA_TURN_THROUGH_DECREE => 37,
                 self::VALUE_MAY_TRIGGER_CONSPIRACY => 38,
                 self::VALUE_DISCARD_AVAILABLE_CARD_ROUND => 39,
+                self::VALUE_OPTIONAL_PLACE_INFLUENCE => 40,
                 // Game variants
                 self::OPTION_PANTHEON => 105,
                 self::OPTION_PANTHEON_WONDERS => 106,
@@ -581,6 +585,7 @@ class SevenWondersDuel extends Table
         self::setGameStateInitialValue( self::VALUE_EXTRA_TURN_THROUGH_DECREE, 0);
         self::setGameStateInitialValue( self::VALUE_MAY_TRIGGER_CONSPIRACY, 1);
         self::setGameStateInitialValue( self::VALUE_DISCARD_AVAILABLE_CARD_ROUND, 1);
+        self::setGameStateInitialValue(self::VALUE_OPTIONAL_PLACE_INFLUENCE, 0);
 
         // Init game statistics
         // (note: statistics used in this file must be defined in your stats.inc.php file)

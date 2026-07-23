@@ -45,6 +45,14 @@ trait SwapBuildingTrait {
 
         $buildingOpponent = Building::get($opponentBuildingId);
         $buildingPlayer = Building::get($meBuildingId);
+        $cardOpponent = $this->buildingDeck->getCard($buildingOpponent->id);
+        $cardPlayer = $this->buildingDeck->getCard($buildingPlayer->id);
+
+        if (!$cardOpponent || !$cardPlayer
+            || (string) $cardOpponent['location'] !== (string) $opponent->id
+            || (string) $cardPlayer['location'] !== (string) $player->id) {
+            throw new \BgaUserException(clienttranslate("The building you selected is not available."));
+        }
 
         if (!in_array($buildingOpponent->type, [Building::TYPE_GREEN, Building::TYPE_BLUE])
             || !in_array($buildingPlayer->type, [Building::TYPE_GREEN, Building::TYPE_BLUE])) {
@@ -56,8 +64,6 @@ trait SwapBuildingTrait {
         }
 
         // Swap buildings in decks
-        $cardOpponent = $this->buildingDeck->getCard($buildingOpponent->id);
-        $cardPlayer = $this->buildingDeck->getCard($buildingPlayer->id);
         $this->buildingDeck->moveCard($buildingOpponent->id, $player->id, $cardPlayer['location_arg']);
         $this->buildingDeck->moveCard($buildingPlayer->id, $opponent->id, $cardOpponent['location_arg']);
 

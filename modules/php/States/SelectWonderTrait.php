@@ -65,11 +65,6 @@ trait SelectWonderTrait {
         $playerWonderCount = count($player->getWonders()->array) + 1;
         $this->wonderDeck->moveCard($wonderId, $player->id, $playerWonderCount);
 
-        // Renew the selection pool after the last wonder from the first pool was selected.
-        if (count($cards) == 0 && $wonderSelectionRound == 1) {
-            $this->setGameStateValue(self::VALUE_CURRENT_WONDER_SELECTION_ROUND, 2);
-        }
-
         $wonder = Wonder::get($wonderId);
         $this->notifyAllPlayers(
             'wonderSelected',
@@ -103,6 +98,7 @@ trait SelectWonderTrait {
         }
         // Knossos: Place Influence
         elseif ($wonderId == 14) {
+            $this->setGameStateValue(self::VALUE_OPTIONAL_PLACE_INFLUENCE, 1);
             $this->setStateStack([self::STATE_PLACE_INFLUENCE_NAME, self::STATE_WONDER_SELECTED_NAME]);
             $this->stateStackNextState();
         }

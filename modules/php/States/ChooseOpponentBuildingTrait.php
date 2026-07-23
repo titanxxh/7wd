@@ -14,19 +14,23 @@ use SWD\Wonders;
 
 trait ChooseOpponentBuildingTrait {
 
+    private function getOpponentBuildingType() {
+        if ((int)$this->getGameStateValue(self::VALUE_DISCARD_OPPONENT_BUILDING_WONDER) > 0) {
+            return $this->getGameStateValue(self::VALUE_DISCARD_OPPONENT_BUILDING_WONDER) == 9 ? Building::TYPE_BROWN : Building::TYPE_GREY;
+        }
+        if ((int)$this->getGameStateValue(self::VALUE_DISCARD_OPPONENT_BUILDING_CONSPIRACY) > 0) {
+            return $this->getGameStateValue(self::VALUE_DISCARD_OPPONENT_BUILDING_CONSPIRACY) == 3 ? Building::TYPE_BLUE : Building::TYPE_YELLOW;
+        }
+        return 0;
+    }
+
     /**
      * Which data to pass with the state change to onEnteringState() in JavaScript.
      * Warning: this "arg" method can be called before the "enterState" method so don't expect data modifications by the "enterState" method to be available in the "arg" method!
      * @return array
      */
     public function argChooseOpponentBuilding() {
-        $buildingType = 0;
-        if ((int)$this->getGameStateValue(self::VALUE_DISCARD_OPPONENT_BUILDING_WONDER) > 0) {
-            $buildingType = $this->getGameStateValue(self::VALUE_DISCARD_OPPONENT_BUILDING_WONDER) == 9 ? Building::TYPE_BROWN : Building::TYPE_GREY;
-        }
-        elseif ((int)$this->getGameStateValue(self::VALUE_DISCARD_OPPONENT_BUILDING_CONSPIRACY) > 0) {
-            $buildingType = $this->getGameStateValue(self::VALUE_DISCARD_OPPONENT_BUILDING_CONSPIRACY) == 3 ? Building::TYPE_BLUE : Building::TYPE_YELLOW;
-        }
+        $buildingType = $this->getOpponentBuildingType();
         $data = [
             'i18n' => ['buildingTypeTranslatable'],
             'buildingType' => $buildingType,
@@ -56,11 +60,13 @@ trait ChooseOpponentBuildingTrait {
         if (!$opponent->hasBuilding($buildingId)) {
             throw new \BgaUserException( clienttranslate("The building you selected is not available.") );
         }
-        // TODO check if selected building is actually of the type that is allowed to discard?
+        $building = Building::get($buildingId);
+        if ($building->type !== $this->getOpponentBuildingType()) {
+            throw new \BgaUserException( clienttranslate("The building you selected is not available.") );
+        }
 
         SevenWondersDuel::get()->buildingDeck->insertCardOnExtremePosition($buildingId, 'discard', true);
 
-        $building = Building::get($buildingId);
         if ($this->getGameStateValue(self::VALUE_DISCARD_OPPONENT_BUILDING_WONDER) > 0) {
             $this->notifyAllPlayers(
                 'opponentDiscardBuilding',

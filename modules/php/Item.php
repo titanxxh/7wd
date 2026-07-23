@@ -168,7 +168,7 @@ class Item extends Base
             foreach($payment->militaryTokens as &$token) {
                 if (SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::OPTION_AGORA)) {
                     if ($token['value'] == 2) {
-                        $payment->militarySenateActions[] = SevenWondersDuel::STATE_PLACE_INFLUENCE_NAME;
+                        $payment->militarySenateActions[] = SevenWondersDuel::INTERNAL_STATE_PLACE_INFLUENCE_FORCED_NAME;
                         $delayedNotifications[] = new DelayedNotification(
                             'message',
                             clienttranslate('A small military token is removed, ${player_name} must place an Influence cube'),
@@ -238,6 +238,9 @@ class Item extends Base
 
             if ($player !== Player::getActive() && SevenWondersDuel::get()->getGameStateValue(SevenWondersDuel::OPTION_AGORA) && count($payment->militaryTokens) > 0) {
                 $payment->militarySenateActions[] = SevenWondersDuel::STATE_PLAYER_SWITCH_NAME;
+            }
+            if ($payment->militaryRemainingSteps > 0) {
+                $payment->militarySenateActions[] = MilitaryTrack::getResumeState($player, $payment->militaryRemainingSteps);
             }
         }
 

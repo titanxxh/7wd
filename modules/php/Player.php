@@ -626,6 +626,10 @@ class Player extends Base{
                 // Needed during launch of Agora expansion when running games don't have the Agora database tables yet.
                 return false;
             }
+            $card = SevenWondersDuel::get()->decreeDeck->getCard($id);
+            if ((int)$card['type_arg'] == 0) {
+                return false;
+            }
             $chamber = Decree::get($id)->getChamber();
             $player = Senate::getControllingPlayer($chamber);
             return $this == $player;

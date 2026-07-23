@@ -450,7 +450,7 @@ trait NextPlayerTurnTrait {
             foreach(Players::get() as $tmpPlayer) {
                 if ($tmpPlayer->getScientificSymbolCount() >= 6) {
                     $tmpPlayer->setWinner();
-                    self::setGameStateInitialValue( self::VALUE_END_GAME_CONDITION, self::END_GAME_CONDITION_SCIENTIFIC);
+                    $this->setGameStateValue(self::VALUE_END_GAME_CONDITION, self::END_GAME_CONDITION_SCIENTIFIC);
                     $this->setStat(1, self::STAT_SCIENTIFIC_SUPREMACY);
                     $this->setStat(1, self::STAT_SCIENTIFIC_SUPREMACY, $tmpPlayer->id);
 
@@ -469,7 +469,7 @@ trait NextPlayerTurnTrait {
         }
         elseif ($militarySupremacyPlayer) {
             $militarySupremacyPlayer->setWinner();
-            self::setGameStateInitialValue( self::VALUE_END_GAME_CONDITION, self::END_GAME_CONDITION_MILITARY);
+            $this->setGameStateValue(self::VALUE_END_GAME_CONDITION, self::END_GAME_CONDITION_MILITARY);
             $this->setStat(1, self::STAT_MILITARY_SUPREMACY);
             $this->setStat(1, self::STAT_MILITARY_SUPREMACY, $militarySupremacyPlayer->id);
 
@@ -485,7 +485,7 @@ trait NextPlayerTurnTrait {
         }
         elseif ($politicalSupremacyPlayer) {
             $politicalSupremacyPlayer->setWinner();
-            self::setGameStateInitialValue( self::VALUE_END_GAME_CONDITION, self::END_GAME_CONDITION_POLITICAL);
+            $this->setGameStateValue(self::VALUE_END_GAME_CONDITION, self::END_GAME_CONDITION_POLITICAL);
             $this->setStat(1, self::STAT_POLITICAL_SUPREMACY);
             $this->setStat(1, self::STAT_POLITICAL_SUPREMACY, $politicalSupremacyPlayer->id);
 

@@ -43,6 +43,10 @@ trait ConspireTrait {
     public function actionChooseConspiracy($conspiracyId) {
         $this->checkAction("actionChooseConspiracy");
 
+        $card = $this->conspiracyDeck->getCard($conspiracyId);
+        if (!$card || $card['location'] !== 'conspire') {
+            throw new \BgaUserException( clienttranslate("The Conspiracy you selected is not available.") );
+        }
         $conspiracy = Conspiracy::get($conspiracyId);
         $conspiracy->choose(Player::getActive());
 

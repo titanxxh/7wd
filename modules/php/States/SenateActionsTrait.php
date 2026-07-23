@@ -4,6 +4,7 @@ namespace SWD\States;
 
 use SWD\Divinities;
 use SWD\Draftpool;
+use SWD\MilitaryTrack;
 use SWD\Player;
 use SWD\Players;
 use SWD\ProgressToken;
@@ -40,6 +41,12 @@ trait SenateActionsTrait {
 
     public function actionPlaceInfluence($chamber) {
         $this->checkAction("actionPlaceInfluence");
+        if ($this->gamestate->state()['name'] == self::STATE_SENATE_ACTIONS_NAME
+            && (int)ceil($chamber / 2) != $this->getGameStateValue(self::VALUE_SENATE_ACTIONS_SECTION)
+        ) {
+            throw new \BgaUserException(clienttranslate('The selected Senate chamber is outside this Politician section.'));
+        }
+        $this->setGameStateValue(self::VALUE_OPTIONAL_PLACE_INFLUENCE, 0);
 
         $payment = Senate::placeInfluence($chamber);
 
@@ -57,7 +64,16 @@ trait SenateActionsTrait {
     public function actionSkipMoveInfluence() {
         $this->checkAction("actionSkipMoveInfluence");
 
-        if ($this->gamestate->state()['name'] == self::STATE_SENATE_ACTIONS_NAME) {
+        $stateName = $this->gamestate->state()['name'];
+        if ($stateName == self::STATE_PLACE_INFLUENCE_NAME
+            && !$this->getGameStateValue(self::VALUE_OPTIONAL_PLACE_INFLUENCE)
+        ) {
+            throw new \BgaUserException(clienttranslate('This Influence placement cannot be skipped.'));
+        }
+        if ($stateName == self::STATE_PLACE_INFLUENCE_NAME) {
+            $this->setGameStateValue(self::VALUE_OPTIONAL_PLACE_INFLUENCE, 0);
+        }
+        if ($stateName == self::STATE_SENATE_ACTIONS_NAME) {
             $this->notifyAllPlayers(
                 'message',
                 clienttranslate('${player_name} skips the remaining ${actionLeft} Senate Action(s)'),
@@ -66,18 +82,20 @@ trait SenateActionsTrait {
                     'player_name' => Player::getActive()->name,
                 ]
             );
+            $this->setGameStateValue(self::VALUE_SENATE_ACTIONS_LEFT, 0);
         }
         else {
             $this->notifyAllPlayers(
                 'message',
-                clienttranslate('${player_name} chose not to move an Influence cube'),
+                $stateName == self::STATE_PLACE_INFLUENCE_NAME
+                    ? clienttranslate('${player_name} chose not to place an Influence cube')
+                    : clienttranslate('${player_name} chose not to move an Influence cube'),
                 [
                     'player_name' => Player::getActive()->name,
                 ]
             );
         }
 
-        $this->setGameStateValue(self::VALUE_SENATE_ACTIONS_LEFT, 0);
         $this->senateActionNextState();
     }
 
@@ -123,6 +141,22 @@ trait SenateActionsTrait {
 
             while (count($stack) > 0) {
                 $nextState = array_shift($stack);
+                if (is_string($nextState) && strpos($nextState, self::INTERNAL_STATE_RESUME_MILITARY_NAME . ':') === 0) {
+                    $this->setGlobalVarcharValue(self::GLOBAL_VARCHAR_STATE_STACK, json_encode($stack));
+                    $stack = array_merge($this->resumeMilitaryMovement($nextState), $stack);
+                    $this->setGlobalVarcharValue(self::GLOBAL_VARCHAR_STATE_STACK, json_encode($stack));
+                    if ($this->checkImmediateVictory()) {
+                        $this->gamestate->nextState(self::STATE_GAME_END_DEBUG_NAME);
+                        return;
+                    }
+                    continue;
+                }
+                if ($nextState == self::INTERNAL_STATE_PLACE_INFLUENCE_FORCED_NAME) {
+                    $this->setGameStateValue(self::VALUE_OPTIONAL_PLACE_INFLUENCE, 0);
+                    $this->setGlobalVarcharValue(self::GLOBAL_VARCHAR_STATE_STACK, json_encode($stack));
+                    $this->gamestate->nextState(self::STATE_PLACE_INFLUENCE_NAME);
+                    return;
+                }
                 $shouldSkipMethod = "shouldSkip" . ucfirst($nextState);
                 if (method_exists($this, $shouldSkipMethod) &&
                     $this->{$shouldSkipMethod}()
@@ -138,6 +172,9 @@ trait SenateActionsTrait {
                         return;
                     }
                     else {
+                        if ($nextState == self::STATE_PLACE_INFLUENCE_NAME) {
+                            $this->setGameStateValue(self::VALUE_OPTIONAL_PLACE_INFLUENCE, 1);
+                        }
                         // Save the state stack first.
                         $this->setGlobalVarcharValue(self::GLOBAL_VARCHAR_STATE_STACK, json_encode($stack));
                         // Skip method does not exist or result is false, we can go into this state.
@@ -171,5 +208,75 @@ trait SenateActionsTrait {
 
     public function setStateStack($stack) {
         $this->setGlobalVarcharValue(self::GLOBAL_VARCHAR_STATE_STACK, json_encode($stack));
+    }
+
+    private function resumeMilitaryMovement($state) {
+        $parts = explode(':', $state);
+        if (count($parts) != 3 || (int)$parts[2] < 1) {
+            throw new \BgaSystemException('Invalid military movement continuation.');
+        }
+
+        $player = Player::get((int)$parts[1]);
+        $payment = MilitaryTrack::resumePawn($player, (int)$parts[2]);
+        $this->notifyAllPlayers(
+            'militaryMovement',
+            clienttranslate('${player_name} resumes the Conflict pawn movement'),
+            [
+                'player_name' => $player->name,
+                'playerId' => $player->id,
+                'payment' => $payment,
+            ]
+        );
+
+        $states = [];
+        if ($player !== Player::getActive() && count($payment->militaryTokens) > 0) {
+            $states[] = self::STATE_PLAYER_SWITCH_NAME;
+        }
+        foreach ($payment->militaryTokens as $token) {
+            if ($token['value'] == 2) {
+                $states[] = self::INTERNAL_STATE_PLACE_INFLUENCE_FORCED_NAME;
+                $this->notifyAllPlayers(
+                    'message',
+                    clienttranslate('A small military token is removed, ${player_name} must place an Influence cube'),
+                    ['player_name' => $player->name]
+                );
+            }
+            if ($token['value'] == 5) {
+                $states[] = self::STATE_REMOVE_INFLUENCE_NAME;
+                $states[] = self::STATE_MOVE_INFLUENCE_NAME;
+                $this->notifyAllPlayers(
+                    'message',
+                    clienttranslate('A large military token is removed, ${player_name} must remove an Influence cube and may move an Influence cube'),
+                    ['player_name' => $player->name]
+                );
+            }
+        }
+        if (count($payment->militaryPoliorceticsPositions) > 0) {
+            $this->notifyAllPlayers(
+                'message',
+                clienttranslate('${opponentName} discarded ${coins} coin(s) for ${player_name}\'s Conflict pawn movement (Progress Token “${progressTokenName}”)'),
+                [
+                    'i18n' => ['progressTokenName'],
+                    'player_name' => $player->name,
+                    'opponentName' => $player->getOpponent()->name,
+                    'progressTokenName' => \SWD\ProgressToken::get(14)->name,
+                    'coins' => count($payment->militaryPoliorceticsPositions),
+                ]
+            );
+        }
+        if ($payment->militaryRemoveMinerva) {
+            $this->notifyAllPlayers(
+                'message',
+                clienttranslate('The Conflict pawn movement ended because the Minerva pawn blocked it, the Minerva pawn was then discarded.'),
+                []
+            );
+        }
+        if ($player !== Player::getActive() && count($payment->militaryTokens) > 0) {
+            $states[] = self::STATE_PLAYER_SWITCH_NAME;
+        }
+        if ($payment->militaryRemainingSteps > 0) {
+            $states[] = MilitaryTrack::getResumeState($player, $payment->militaryRemainingSteps);
+        }
+        return $states;
     }
 }

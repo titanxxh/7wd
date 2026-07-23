@@ -15,13 +15,9 @@ trait ChooseEnkiProgressTokenTrait {
      */
     public function argChooseEnkiProgressToken() {
         $data = [
-            '_private' => [ // Using "_private" keyword, all data inside this array will be made private
-                Player::getActive()->id => [ // Using "active" keyword inside "_private", you select active player(s)
-                    'divinityIds' => array_keys($this->divinityDeck->getCardsInLocation('selection')) // will be send only to active player(s)
-                ],
-            ]
+            'divinityIds' => array_keys($this->divinityDeck->getCardsInLocation('selection')),
+            'enkiProgressTokenIds' => array_keys($this->progressTokenDeck->getCardsInLocation('enki')),
         ];
-        $data['_private'][Player::getActive()->id]['enkiProgressTokenIds'] = array_keys($this->progressTokenDeck->getCardsInLocation('enki'));
         $data['divinitiesSituation'] = Divinities::getSituation();
         $this->addConspiraciesSituation($data); // When refreshing the page in this state, the private information should be passed.
         return $data;
@@ -34,6 +30,10 @@ trait ChooseEnkiProgressTokenTrait {
     public function actionChooseEnkiProgressToken($progressTokenId) {
         $this->checkAction("actionChooseEnkiProgressToken");
 
+        $card = $this->progressTokenDeck->getCard($progressTokenId);
+        if (!$card || $card['location'] !== 'enki') {
+            throw new \BgaUserException( clienttranslate("The Progress Token you selected is not available.") );
+        }
         $progressToken = ProgressToken::get($progressTokenId);
         $payment = $progressToken->construct(Player::getActive());
 

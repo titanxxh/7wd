@@ -46,6 +46,9 @@ class Senate extends Base
     }
 
     public static function placeInfluence($chamber) {
+        if ($chamber < 1 || $chamber > 6) {
+            throw new \BgaUserException( clienttranslate("The selected Senate chamber is not available") );
+        }
         $player = Player::getActive();
 
         $oldController = self::getControllingPlayer($chamber);
@@ -73,7 +76,12 @@ class Senate extends Base
         );
 
         $newController = self::getControllingPlayer($chamber, $senateAction);
-        return self::handlePossibleControlChange($oldController, $newController, $chamber, $senateAction);
+        $revealed = self::revealDecrees($chamber, $senateAction);
+        $payment = self::handlePossibleControlChange($oldController, $newController, $chamber, $senateAction, $revealed);
+        if (in_array(9, $revealed) && $oldController == $newController && $newController) {
+            $payment = self::handleDecreeControlChange(9, $newController, $chamber, $senateAction);
+        }
+        return $payment;
     }
 
     public static function removeInfluence($chamber) {
@@ -114,7 +122,7 @@ class Senate extends Base
         $player = Player::getActive();
 
         $difference = abs($chamberFrom - $chamberTo);
-        if ($difference != 1) {
+        if ($difference != 1 || min($chamberFrom, $chamberTo) < 1 || max($chamberFrom, $chamberTo) > 6) {
             throw new \BgaUserException( clienttranslate("The two selected chambers are not next to each other") );
         }
 
@@ -159,15 +167,25 @@ class Senate extends Base
     public static function moveDecree($chamberFrom, $chamberTo) {
         $player = Player::getActive();
 
-        $cards = SevenWondersDuel::get()->decreeDeck->getCardsInLocation('board', "{$chamberFrom}1");
+        $deck = SevenWondersDuel::get()->decreeDeck;
+        $cards = $deck->getCardsInLocation('board', "{$chamberFrom}1");
+        if (!$cards || $deck->getCardsInLocation('board', "{$chamberFrom}2")
+            || !$deck->getCardsInLocation('board', "{$chamberTo}1")
+            || $deck->getCardsInLocation('board', "{$chamberTo}2")) {
+            throw new \BgaUserException( clienttranslate("Something went wrong with the Decree/Chamber selection.") );
+        }
         $card = array_shift($cards);
         $decreeId = $card['id'];
 
-        SevenWondersDuel::get()->decreeDeck->moveCard($decreeId, 'board', "{$chamberTo}2");
+        $deck->moveCard($decreeId, 'board', "{$chamberTo}2");
 
         $senateAction = new SenateAction(SenateAction::ACTION_MOVE_DECREE);
         $controllerFrom = self::getControllingPlayer($chamberFrom, $senateAction);
         $controllerTo = self::getControllingPlayer($chamberTo, $senateAction);
+        // A face-down Decree had no active effect to lose at the source.
+        if ((int)$card['type_arg'] === 0) {
+            $controllerFrom = null;
+        }
 
         // This notification updates the decrees position through decreesSituation
         SevenWondersDuel::get()->notifyAllPlayers(
@@ -233,21 +251,7 @@ class Senate extends Base
     }
 
     public static function handleDecreeControlChange($decreeId, ?Player $newController, $chamber, SenateAction &$senateAction) {
-        $card = SevenWondersDuel::get()->decreeDeck->getCard($decreeId);
-        if ($card['type_arg'] == 0) {
-            self::DbQuery( "UPDATE decree SET card_type_arg = 1 WHERE card_id = {$decreeId}" );
-
-            $senateAction->addDecreeReveal($chamber, $card['location_arg'], $decreeId);
-
-            SevenWondersDuel::get()->notifyAllPlayers(
-                'decreeReveal',
-                clienttranslate('A Decree is revealed in Senate chamber ${chamber}'),
-                [
-                    'chamber' => $chamber,
-                    'senateAction' => $senateAction,
-                ]
-            );
-        }
+        self::revealDecree($decreeId, $chamber, $senateAction);
 
         // Decree 9 is the only one with a direct action (conflict pawn movement)
         $payment = null;
@@ -259,7 +263,35 @@ class Senate extends Base
         return $payment;
     }
 
-    public static function handlePossibleControlChange(?Player $oldController, ?Player $newController, $chamber, SenateAction &$senateAction) {
+    private static function revealDecree($decreeId, $chamber, SenateAction &$senateAction) {
+        $card = SevenWondersDuel::get()->decreeDeck->getCard($decreeId);
+        if ((int)$card['type_arg'] !== 0) {
+            return false;
+        }
+        self::DbQuery("UPDATE decree SET card_type_arg = 1 WHERE card_id = {$decreeId}");
+        $senateAction->addDecreeReveal($chamber, $card['location_arg'], $decreeId);
+        SevenWondersDuel::get()->notifyAllPlayers(
+            'decreeReveal',
+            clienttranslate('A Decree is revealed in Senate chamber ${chamber}'),
+            [
+                'chamber' => $chamber,
+                'senateAction' => $senateAction,
+            ]
+        );
+        return true;
+    }
+
+    private static function revealDecrees($chamber, SenateAction &$senateAction) {
+        $revealed = [];
+        foreach (Decrees::getChamberDecrees($chamber) as $decreeId => $_card) {
+            if (self::revealDecree($decreeId, $chamber, $senateAction)) {
+                $revealed[] = (int)$decreeId;
+            }
+        }
+        return $revealed;
+    }
+
+    public static function handlePossibleControlChange(?Player $oldController, ?Player $newController, $chamber, SenateAction &$senateAction, Array $revealedDecrees = []) {
         if ($oldController == $newController) {
             // Nothing changed, skip chamber
             return;
@@ -293,9 +325,12 @@ class Senate extends Base
 
             $payment = null;
             $decrees = Decrees::getChamberDecrees($chamber);
-            foreach ($decrees as $id => $card) {
+            foreach ($decrees as $id => $_card) {
+                $card = SevenWondersDuel::get()->decreeDeck->getCard($id);
                 // Decree is the only one with a direct action (conflict pawn movement)
-                if ($id == 9) {
+                if ($id == 9
+                    && !in_array((int)$id, $revealedDecrees, true)
+                    && (int)$card['type_arg'] !== 0) {
                     $decree = Decree::get(9);
                     $decree->setMilitary(1);
                     $payment = $decree->controlChanged($oldController == Player::opponent());
