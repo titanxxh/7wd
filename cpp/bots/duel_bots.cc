@@ -989,16 +989,16 @@ std::string OneStepCanonicalBytes() {
 
 constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
     {"ismcts:l0", 0, 8, 256, 1, 0, 0},
-    {"ismcts:l1", 128, 8, 256, 2, 64, 0},
-    {"ismcts:l2", 256, 8, 256, 2, 128, 0},
-    {"ismcts:l3", 256, 12, 256, 2, 128, 0},
+    {"ismcts:l1", 64, 8, 256, 2, 32, 0},
+    {"ismcts:l2", 128, 8, 256, 2, 64, 0},
+    {"ismcts:l3", 256, 8, 256, 2, 128, 0},
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "a23ebd4492c3366147dd9a2806c5e3f2c64e8052ad27dfc8e2c56b7a3ccd8b57",
-    "f26a64272948ee698cefa6d979752524b2523b1f6e4671e91e1fcee05d8003de",
-    "c24c4c07ac059ba130ad4d9b52a106e2f26c5a4eff4d1127ab8d065eee8adcbc",
-    "48a1a0d98375da49a29a9cbe547d6a53b7b852232f9f8e8d3fd7eb9d137a89dc",
+    "afd270197edb77fa5fc4907ae34e1bc3e35ffe336c348f2ee55bc623fb230094",
+    "2df34928c5b82887c9d15383f5cccf99ef3838fcf0e53d8be38a6be558bc1199",
+    "c5de896fd820cfedf16bf1a0806ac16ca78fcb332e5d5fe4babd91cd42e2eba7",
+    "56ec10cee0a58f633cafec47918c09fae3e68d69ebd7fb9460aa19a6d0e1701c",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {
@@ -1536,7 +1536,7 @@ void ApplySimulationAction(DuelState& state, Action action,
 }
 
 void AdvanceToChoiceBoundary(
-    DuelState& state, std::uint64_t policy_id,
+    DuelState& state, std::uint64_t schedule_id,
     std::uint64_t knowledge_hash, std::uint64_t simulation_index,
     std::uint64_t& chance_ordinal, std::uint64_t& transition_count,
     SearchMetrics& metrics) {
@@ -1561,7 +1561,7 @@ void AdvanceToChoiceBoundary(
         probabilities.push_back(probability);
       }
       const std::uint64_t word = protocol::IsmctsChanceWord(
-          policy_id, knowledge_hash, simulation_index,
+          schedule_id, knowledge_hash, simulation_index,
           static_cast<std::uint64_t>(descriptor->scope),
           descriptor->invocation_index, chance_ordinal,
           descriptor->sorted_material_ids);
@@ -1684,7 +1684,6 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
                          std::set<std::pair<Action, Player>> &guided_roots,
                          std::set<std::pair<Action, Player>> &binary_roots,
                          std::set<std::pair<Action, Player>> &ternary_roots) {
-  const std::uint64_t policy_id = IsmctsPolicyId(profile);
   std::vector<double> probabilities;
   probabilities.reserve(worlds.size());
   for (const WeightedWorld& world : worlds) {
@@ -1692,7 +1691,8 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
   }
   const std::size_t world_index = protocol::SampleIndex(
       probabilities, protocol::UnitInterval(protocol::IsmctsBeliefWord(
-                         policy_id, knowledge_hash, sample_round)));
+                         protocol::kIsmctsScheduleId, knowledge_hash,
+                         sample_round)));
   std::unique_ptr<DuelState> state =
       CloneDuelState(*worlds[world_index].state);
   std::uint64_t choice_depth = 0;
@@ -1768,8 +1768,9 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
     ApplySimulationAction(*state, node.actions[action_index].action,
                           transition_count);
     ++choice_depth;
-    AdvanceToChoiceBoundary(*state, policy_id, knowledge_hash, sample_round,
-                            chance_ordinal, transition_count, metrics);
+    AdvanceToChoiceBoundary(
+        *state, protocol::kIsmctsScheduleId, knowledge_hash, sample_round,
+        chance_ordinal, transition_count, metrics);
     metrics.maximum_choice_depth =
         std::max(metrics.maximum_choice_depth, choice_depth);
     metrics.maximum_transition_count =
@@ -2058,6 +2059,7 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
       {"root_sample_rounds", root_sample_rounds},
       {"root_tactical_rank", TacticalRankName(root_tactical_rank)},
       {"root_tactical_proof", RootTacticalProofName(selected->proof)},
+      {"simulation_schedule_id", protocol::kIsmctsScheduleId},
       {"simulations", simulations},
       {"ternary_greedy_head_nodes", metrics.ternary_greedy_head_nodes},
   };
@@ -2195,10 +2197,12 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v11\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v12\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
+         "simulation-schedule=policy-independent-v1\n"
+         "simulation-schedule-id=5343484544554c31\n"
          "root-proof=bounded-information-frontier-v1\n"
          "proof-control-period=until-opponent-control-v1\n"
          "proof-transitions-per-root-action=" +
@@ -2231,8 +2235,8 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "root-expansion=preallocated-top-k-v1\n"
          "root-selection=conservative-search-mean-guidance-order-v1\n"
          "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
-         "simulation-stream=splitmix64-ismcts-belief-v2\n"
-         "chance-stream=splitmix64-ismcts-chance-v2\nstate=" +
+         "simulation-stream=splitmix64-ismcts-belief-v3\n"
+         "chance-stream=splitmix64-ismcts-chance-v3\nstate=" +
          std::string(kStateSchemaSha256) +
          "\naction=" + std::string(kGameActionRegistrySha256) +
          "\nmaterial=" + std::string(generated::kMaterialSha256) +

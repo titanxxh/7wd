@@ -28,10 +28,12 @@ std::string ExpectedIsmctsCanonicalBytes(
     std::uint64_t proof_transitions_per_root_action,
     std::uint64_t root_action_limit, std::uint64_t root_sample_rounds,
     std::string_view root_override_margin) {
-  return std::string("ismcts:v11\nprofile=") + std::string(profile) +
+  return std::string("ismcts:v12\nprofile=") + std::string(profile) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
+         "simulation-schedule=policy-independent-v1\n"
+         "simulation-schedule-id=5343484544554c31\n"
          "root-proof=bounded-information-frontier-v1\n"
          "proof-control-period=until-opponent-control-v1\n"
          "proof-transitions-per-root-action=" +
@@ -62,8 +64,8 @@ std::string ExpectedIsmctsCanonicalBytes(
          "root-expansion=preallocated-top-k-v1\n"
          "root-selection=conservative-search-mean-guidance-order-v1\n"
          "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
-         "simulation-stream=splitmix64-ismcts-belief-v2\n"
-         "chance-stream=splitmix64-ismcts-chance-v2\n"
+         "simulation-stream=splitmix64-ismcts-belief-v3\n"
+         "chance-stream=splitmix64-ismcts-chance-v3\n"
          "state="
          "9682e9b504750786d15fa744f4b53d0914034bc915485941c7264d01d9fc67ef\n"
          "action="
@@ -132,22 +134,24 @@ int main() {
   Check(EvaluationRootDomain(EvaluationSet::kDevelopment) ==
         duel::evaluation::RootDomain{20000, 20064});
   Check(EvaluationRootDomain(EvaluationSet::kTune) ==
-        duel::evaluation::RootDomain{21536, 21600});
+        duel::evaluation::RootDomain{21664, 21728});
   Check(EvaluationRootDomain(EvaluationSet::kHoldout) ==
-        duel::evaluation::RootDomain{21600, 21664});
+        duel::evaluation::RootDomain{21728, 21792});
   Check(EvaluationRootDomain(EvaluationSet::kValidation) ==
         duel::evaluation::RootDomain{30000, 30256});
   Check(IsRootRangeInDomain(EvaluationSet::kDevelopment, 20000, 64));
-  Check(IsRootRangeInDomain(EvaluationSet::kTune, 21536, 64));
-  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 21600, 64));
+  Check(IsRootRangeInDomain(EvaluationSet::kTune, 21664, 64));
+  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 21728, 64));
   Check(IsRootRangeInDomain(EvaluationSet::kValidation, 30000, 256));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 20000, 0));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 20063, 2));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 20064, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21535, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21599, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 21599, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 21663, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21663, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21727, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 21727, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 21791, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21536, 64));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 21600, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21408, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 21472, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21280, 64));
@@ -176,11 +180,12 @@ int main() {
   Check(BeliefWord(knowledge_hash, 7) == 0x9730E05796A1FACCULL);
   Check(PlanningChanceWord(knowledge_hash, 42, 3, 1, 9) ==
         0x02295E4C5496C23BULL);
-  Check(IsmctsBeliefWord(0x123456789ABCDEF0ULL, knowledge_hash, 7) ==
-        0x4FA7CC1828DB683EULL);
-  Check(IsmctsChanceWord(0x123456789ABCDEF0ULL, knowledge_hash, 7,
-                         26, 9, 2, {1, 2, 3}) ==
-        0xEFFFE8629AD4C713ULL);
+  Check(IsmctsBeliefWord(duel::evaluation::kIsmctsScheduleId,
+                         knowledge_hash, 7) ==
+        0x5B6D0CCD9DCF4D8FULL);
+  Check(IsmctsChanceWord(duel::evaluation::kIsmctsScheduleId,
+                         knowledge_hash, 7, 26, 9, 2, {1, 2, 3}) ==
+        0x005581D7C5802048ULL);
   Check(duel::evaluation::kChanceSplitId ==
         0x4348414E43450001ULL);
   Check(duel::evaluation::kPolicySplitId ==
@@ -191,6 +196,8 @@ int main() {
         0x504C414E43480001ULL);
   Check(duel::evaluation::kIsmctsSplitId ==
         0x49534D4354530001ULL);
+  Check(duel::evaluation::kIsmctsScheduleId ==
+        0x5343484544554C31ULL);
   Check(duel::evaluation::kIsmctsBeliefLane ==
         0x42454C4945460001ULL);
   Check(duel::evaluation::kIsmctsChanceLane ==
@@ -227,22 +234,22 @@ int main() {
   Check(GetIsmctsConfig(IsmctsProfile::kL0) ==
         IsmctsConfig{"ismcts:l0", 0, 8, 256, 1, 0, 0});
   Check(GetIsmctsConfig(IsmctsProfile::kL1) ==
-        IsmctsConfig{"ismcts:l1", 128, 8, 256, 2, 64, 0});
+        IsmctsConfig{"ismcts:l1", 64, 8, 256, 2, 32, 0});
   Check(GetIsmctsConfig(IsmctsProfile::kL2) ==
-        IsmctsConfig{"ismcts:l2", 256, 8, 256, 2, 128, 0});
+        IsmctsConfig{"ismcts:l2", 128, 8, 256, 2, 64, 0});
   Check(GetIsmctsConfig(IsmctsProfile::kL3) ==
-        IsmctsConfig{"ismcts:l3", 256, 12, 256, 2, 128, 0});
+        IsmctsConfig{"ismcts:l3", 256, 8, 256, 2, 128, 0});
   const std::array<IsmctsProfile, 4> profiles{
       IsmctsProfile::kL0, IsmctsProfile::kL1,
       IsmctsProfile::kL2, IsmctsProfile::kL3};
   const std::array<std::string_view, 4> hashes{
-      "a23ebd4492c3366147dd9a2806c5e3f2c64e8052ad27dfc8e2c56b7a3ccd8b57",
-      "f26a64272948ee698cefa6d979752524b2523b1f6e4671e91e1fcee05d8003de",
-      "c24c4c07ac059ba130ad4d9b52a106e2f26c5a4eff4d1127ab8d065eee8adcbc",
-      "48a1a0d98375da49a29a9cbe547d6a53b7b852232f9f8e8d3fd7eb9d137a89dc"};
+      "afd270197edb77fa5fc4907ae34e1bc3e35ffe336c348f2ee55bc623fb230094",
+      "2df34928c5b82887c9d15383f5cccf99ef3838fcf0e53d8be38a6be558bc1199",
+      "c5de896fd820cfedf16bf1a0806ac16ca78fcb332e5d5fe4babd91cd42e2eba7",
+      "56ec10cee0a58f633cafec47918c09fae3e68d69ebd7fb9460aa19a6d0e1701c"};
   const std::array<std::uint64_t, 4> ids{
-      0xA23EBD4492C33661ULL, 0xF26A64272948EE69ULL, 0xC24C4C07AC059BA1ULL,
-      0x48A1A0D98375DA49ULL};
+      0xAFD270197EDB77FAULL, 0x2DF34928C5B82887ULL,
+      0xC5DE896FD820CFEDULL, 0x56EC10CEE0A58F63ULL};
   const std::array<std::string_view, 4> margins{"0", "0", "0", "0"};
   for (std::size_t index = 0; index < profiles.size(); ++index) {
     const IsmctsConfig& config = GetIsmctsConfig(profiles[index]);

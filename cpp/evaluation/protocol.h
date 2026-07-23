@@ -21,6 +21,8 @@ inline constexpr std::uint64_t kPlanningChanceSplitId =
     0x504C414E43480001ULL;
 inline constexpr std::uint64_t kIsmctsSplitId =
     0x49534D4354530001ULL;
+inline constexpr std::uint64_t kIsmctsScheduleId =
+    0x5343484544554C31ULL;
 inline constexpr std::uint64_t kIsmctsBeliefLane =
     0x42454C4945460001ULL;
 inline constexpr std::uint64_t kIsmctsChanceLane =
@@ -138,9 +140,9 @@ inline constexpr RootDomain EvaluationRootDomain(EvaluationSet set) {
   case EvaluationSet::kDevelopment:
     return {20000, 20064};
   case EvaluationSet::kTune:
-    return {21536, 21600};
+    return {21664, 21728};
   case EvaluationSet::kHoldout:
-    return {21600, 21664};
+    return {21728, 21792};
   case EvaluationSet::kValidation:
     return {30000, 30256};
   }
@@ -174,16 +176,16 @@ inline constexpr std::uint64_t PlanningChanceWord(
 }
 
 inline constexpr std::uint64_t IsmctsBeliefWord(
-    std::uint64_t policy_id, std::uint64_t knowledge_hash,
+    std::uint64_t schedule_id, std::uint64_t knowledge_hash,
     std::uint64_t simulation_index) {
-  std::uint64_t word = SplitMix64(policy_id ^ kIsmctsSplitId);
+  std::uint64_t word = SplitMix64(schedule_id ^ kIsmctsSplitId);
   word = SplitMix64(word ^ knowledge_hash);
   word = SplitMix64(word ^ simulation_index);
   return SplitMix64(word ^ kIsmctsBeliefLane);
 }
 
 inline std::uint64_t IsmctsChanceWord(
-    std::uint64_t policy_id, std::uint64_t knowledge_hash,
+    std::uint64_t schedule_id, std::uint64_t knowledge_hash,
     std::uint64_t simulation_index, std::uint64_t semantic_scope_id,
     std::uint64_t invocation_index, std::uint64_t chance_ordinal,
     const std::vector<std::uint16_t>& sorted_candidate_ids) {
@@ -191,7 +193,7 @@ inline std::uint64_t IsmctsChanceWord(
                       sorted_candidate_ids.end())) {
     throw std::invalid_argument("ISMCTS chance candidate IDs must be sorted");
   }
-  std::uint64_t word = SplitMix64(policy_id ^ kIsmctsSplitId);
+  std::uint64_t word = SplitMix64(schedule_id ^ kIsmctsSplitId);
   word = SplitMix64(word ^ knowledge_hash);
   word = SplitMix64(word ^ simulation_index);
   word = SplitMix64(word ^ kIsmctsChanceLane);
