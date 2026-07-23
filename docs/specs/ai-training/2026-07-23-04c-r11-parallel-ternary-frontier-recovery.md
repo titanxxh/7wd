@@ -1,6 +1,6 @@
 # 阶段 4C-R11：并行三选一前沿强度恢复
 
-状态：已预注册，待执行（2026-07-23）
+状态：已停止，性能门禁未通过（2026-07-23）
 
 ## Problem Statement
 
@@ -88,6 +88,34 @@ protocol seam，不增加 private testing seam。
 - 最后对 OneStep、Greedy、冻结 50M PPO、Uniform 各运行 256-root 双座
   Validation 并独立复跑。OneStep 要求 total `>=0.55`、95% 下界 `>0.50`、
   双座 `>0.50`；四组 rerun canonical hash 必须一致。
+
+## Execution Evidence
+
+V9 由 `b8b3790` 实现。聚焦 C++、runner contract 和 18 项 Python evaluation
+测试通过。机器空闲时的 L2 125-state 初筛为 P50 `33.342910 ms`、P95
+`82.825514 ms`、max `145.408410 ms`、peak RSS `608739328 B`、checksum
+`6a85516236215e64`，非法动作和非有限值均为零，满足 Development 前门槛。
+
+L0-L3 随后在 Development `[20000,20063]` 上以每档一个 worker、每 root 双座
+对战 `one_step:v1`，每档完成 64 对、128 局：
+
+| Profile | Policy contract SHA256 | W/D/L | Total | Seat 0 | Seat 1 | Terminal C/M/S/P/D | Wall time | Canonical result SHA256 |
+| --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |
+| L0 | `8e697cba8b3b03d24f851aec6c3548e347eee1bd4d14fb47450c192fe3036691` | 63/2/63 | 0.5000000 | 0.5078125 | 0.4921875 | 83/10/24/9/2 | 339.92 s | `9a2cf25f9afdbdb7e249ec373b5a0648088e02f24ee213715c2b1f1fb3567aa5` |
+| L1 | `56d1a42734c6438d64a418fc74905d4cfb5c0cec7f451b34214a3c31207a9182` | 73/1/54 | **0.5742188** | **0.5781250** | **0.5703125** | 79/16/27/5/1 | 449.62 s | `a3aeedfe3d83609fe9f532079b902966da07795a6ea7714ecca48834d98b2481` |
+| L2 | `e23bed7c5e5ebe512aeea456410892dd432ac4c5a6877d7ae95ab46f7456ccd7` | 69/0/59 | 0.5390625 | 0.5312500 | 0.5468750 | 84/13/25/6/0 | 434.49 s | `062ec04cc97d46477322170243f6f16f88c2b87fa081b7c484d45d44a81a3841` |
+| L3 | `bdd415de40e14dee35141cddbd0b801a4af8440a127feac548dc144b51804c16` | 64/1/63 | 0.5039062 | 0.4843750 | 0.5234375 | 82/12/29/4/1 | 428.42 s | `4aa0ed3520da2dd782d095cacd957ef2ba0330810db81c25b3e04a98230f07d5` |
+
+L1 是唯一满足 total `>=0.55` 且两个 seat 均 `>0.50` 的档位。其五个 fresh
+125-state process 的 P95 分别为 `80.335758`、`85.110803`、`83.601049`、
+`87.962143`、`86.716562 ms`；median P95 为 `85.110803 ms`，max P95 为
+`87.962143 ms`，peak RSS 为 `70483968 B`。五轮 checksum 均为
+`0a420b81fa26401f`，非法动作和非有限值均为零。
+
+L1 满足单轮 P95、RSS、checksum 和输出合法性门槛，但 median P95 超过
+`80 ms`。R11 因此按预注册规则停止；未运行两次 4C-0B、全量 CTest、Tune V9、
+Holdout V9、Validation 或 Test，也未注册 final policy。runner SHA256 为
+`6c80f2d8ddc188f09284404f80b89508ac2bf79ccf4465b8fb744fdcd4b5d724`。
 
 ## Recovery Boundaries
 
