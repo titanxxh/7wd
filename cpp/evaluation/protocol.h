@@ -140,9 +140,9 @@ inline constexpr RootDomain EvaluationRootDomain(EvaluationSet set) {
   case EvaluationSet::kDevelopment:
     return {20000, 20064};
   case EvaluationSet::kTune:
-    return {21792, 21856};
+    return {21920, 21984};
   case EvaluationSet::kHoldout:
-    return {21856, 21920};
+    return {21984, 22048};
   case EvaluationSet::kValidation:
     return {30000, 30256};
   }

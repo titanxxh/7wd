@@ -27,8 +27,9 @@ std::string ExpectedIsmctsCanonicalBytes(
     std::uint64_t maximum_choice_depth,
     std::uint64_t proof_transitions_per_root_action,
     std::uint64_t root_action_limit, std::uint64_t root_sample_rounds,
+    std::uint64_t root_prior_visits,
     std::string_view root_override_margin) {
-  return std::string("ismcts:v13\nprofile=") + std::string(profile) +
+  return std::string("ismcts:v14\nprofile=") + std::string(profile) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -50,8 +51,8 @@ std::string ExpectedIsmctsCanonicalBytes(
          "root-sample-rounds=" +
          std::to_string(root_sample_rounds) +
          "\nroot-override-margin=" + std::string(root_override_margin) +
-         "\n"
-         "root-prior=none" +
+         "\nroot-prior=one-step-pseudocount-v1"
+         "\nroot-prior-visits=" + std::to_string(root_prior_visits) +
          "\nsimulations=" + std::to_string(simulations) +
          "\nmaximum-choice-depth=" + std::to_string(maximum_choice_depth) +
          "\nuct=sqrt(2)\nbranching-node=multi-action-choice-v1\n"
@@ -62,7 +63,7 @@ std::string ExpectedIsmctsCanonicalBytes(
          "expansion=all-new-information-set-greedy-head-v1\n"
          "greedy-head-evaluation=parallel-indexed-caller-worker-v1\n"
          "root-expansion=preallocated-top-k-v1\n"
-         "root-selection=conservative-search-mean-guidance-order-v1\n"
+         "root-selection=posterior-mean-guidance-order-v1\n"
          "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
          "simulation-stream=splitmix64-ismcts-belief-v3\n"
          "chance-stream=splitmix64-ismcts-chance-v3\n"
@@ -134,22 +135,24 @@ int main() {
   Check(EvaluationRootDomain(EvaluationSet::kDevelopment) ==
         duel::evaluation::RootDomain{20000, 20064});
   Check(EvaluationRootDomain(EvaluationSet::kTune) ==
-        duel::evaluation::RootDomain{21792, 21856});
+        duel::evaluation::RootDomain{21920, 21984});
   Check(EvaluationRootDomain(EvaluationSet::kHoldout) ==
-        duel::evaluation::RootDomain{21856, 21920});
+        duel::evaluation::RootDomain{21984, 22048});
   Check(EvaluationRootDomain(EvaluationSet::kValidation) ==
         duel::evaluation::RootDomain{30000, 30256});
   Check(IsRootRangeInDomain(EvaluationSet::kDevelopment, 20000, 64));
-  Check(IsRootRangeInDomain(EvaluationSet::kTune, 21792, 64));
-  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 21856, 64));
+  Check(IsRootRangeInDomain(EvaluationSet::kTune, 21920, 64));
+  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 21984, 64));
   Check(IsRootRangeInDomain(EvaluationSet::kValidation, 30000, 256));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 20000, 0));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 20063, 2));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 20064, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21791, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21855, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 21855, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 21919, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21919, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21983, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 21983, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 22047, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21792, 64));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 21856, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21664, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 21728, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 21536, 64));
@@ -234,26 +237,24 @@ int main() {
   using open_spiel::seven_wonders_duel::IsmctsPolicyId;
   using open_spiel::seven_wonders_duel::IsmctsProfile;
   Check(GetIsmctsConfig(IsmctsProfile::kL0) ==
-        IsmctsConfig{"ismcts:l0", 0, 8, 256, 1, 0, 0});
+        IsmctsConfig{"ismcts:l0", 0, 8, 256, 1, 0, 0, 0});
   Check(GetIsmctsConfig(IsmctsProfile::kL1) ==
-        IsmctsConfig{"ismcts:l1", 64, 8, 256, 2, 32, 0});
+        IsmctsConfig{"ismcts:l1", 64, 8, 256, 2, 32, 96, 0});
   Check(GetIsmctsConfig(IsmctsProfile::kL2) ==
-        IsmctsConfig{"ismcts:l2", 64, 8, 256, 2, 32, 1.0 / 32.0});
+        IsmctsConfig{"ismcts:l2", 64, 8, 256, 2, 32, 32, 0});
   Check(GetIsmctsConfig(IsmctsProfile::kL3) ==
-        IsmctsConfig{"ismcts:l3", 64, 8, 256, 4, 16, 1.0 / 16.0});
+        IsmctsConfig{"ismcts:l3", 64, 8, 256, 2, 32, 0, 0});
   const std::array<IsmctsProfile, 4> profiles{
       IsmctsProfile::kL0, IsmctsProfile::kL1,
       IsmctsProfile::kL2, IsmctsProfile::kL3};
   const std::array<std::string_view, 4> hashes{
-      "f18ed0779debbada6a74cd8549a8f174b0fa9706f3a529d441643d11365b3d53",
-      "99587a5102482be96e7fabcd14ba97bb31d6fc83b6890e27db61cc8fa5dcac0a",
-      "71231d22185c731c46487a2dd647149e535b2942e1c268e126be46b1fca94b2b",
-      "187e1b939fa6dd90166b23bbfbb11bc692a0b1c6dbef5b39cd2db1715b89b027"};
+      "ed12212c38f4d90ac3ea44fbc830733405f097a2e8c5585d2893c65f8c3645fb",
+      "8f3af77cc88ceefa537a5a8743356651139ef854876344c6954c150d34aae9b0",
+      "895a7e031c2e61f872fea32215c6159d6ea23296a1441a9352a6331db6f1607f",
+      "5eab7369d53f5e276b4624a681a096e32161b32fa04300644e8fde4eb422ea4f"};
   const std::array<std::uint64_t, 4> ids{
-      0xF18ED0779DEBBADAULL, 0x99587A5102482BE9ULL,
-      0x71231D22185C731CULL, 0x187E1B939FA6DD90ULL};
-  const std::array<std::string_view, 4> margins{
-      "0", "0", "0.03125", "0.0625"};
+      0xED12212C38F4D90AULL, 0x8F3AF77CC88CEEFAULL,
+      0x895A7E031C2E61F8ULL, 0x5EAB7369D53F5E27ULL};
   for (std::size_t index = 0; index < profiles.size(); ++index) {
     const IsmctsConfig& config = GetIsmctsConfig(profiles[index]);
     Check(IsmctsPolicyCanonicalBytes(profiles[index]) ==
@@ -261,7 +262,7 @@ int main() {
               config.token, config.simulations, config.maximum_choice_depth,
               config.proof_transitions_per_root_action,
               config.root_action_limit, config.root_sample_rounds,
-              margins[index]));
+              config.root_prior_visits, "0"));
     Check(IsmctsPolicyContractSha256(profiles[index]) == hashes[index]);
     Check(IsmctsPolicyId(profiles[index]) == ids[index]);
     for (std::size_t other = 0; other < index; ++other) {

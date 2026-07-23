@@ -988,26 +988,22 @@ std::string OneStepCanonicalBytes() {
 }
 
 constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
-    {"ismcts:l0", 0, 8, 256, 1, 0, 0},
-    {"ismcts:l1", 64, 8, 256, 2, 32, 0},
-    {"ismcts:l2", 64, 8, 256, 2, 32, 1.0 / 32.0},
-    {"ismcts:l3", 64, 8, 256, 4, 16, 1.0 / 16.0},
+    {"ismcts:l0", 0, 8, 256, 1, 0, 0, 0},
+    {"ismcts:l1", 64, 8, 256, 2, 32, 96, 0},
+    {"ismcts:l2", 64, 8, 256, 2, 32, 32, 0},
+    {"ismcts:l3", 64, 8, 256, 2, 32, 0, 0},
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "f18ed0779debbada6a74cd8549a8f174b0fa9706f3a529d441643d11365b3d53",
-    "99587a5102482be96e7fabcd14ba97bb31d6fc83b6890e27db61cc8fa5dcac0a",
-    "71231d22185c731c46487a2dd647149e535b2942e1c268e126be46b1fca94b2b",
-    "187e1b939fa6dd90166b23bbfbb11bc692a0b1c6dbef5b39cd2db1715b89b027",
+    "ed12212c38f4d90ac3ea44fbc830733405f097a2e8c5585d2893c65f8c3645fb",
+    "8f3af77cc88ceefa537a5a8743356651139ef854876344c6954c150d34aae9b0",
+    "895a7e031c2e61f872fea32215c6159d6ea23296a1441a9352a6331db6f1607f",
+    "5eab7369d53f5e276b4624a681a096e32161b32fa04300644e8fde4eb422ea4f",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {
   if (value == 0)
     return "0";
-  if (value == 1.0 / 32.0)
-    return "0.03125";
-  if (value == 1.0 / 16.0)
-    return "0.0625";
   throw std::logic_error("invalid ISMCTS root override margin");
 }
 
@@ -2005,18 +2001,29 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
                ? 0.0
                : action.value_sum / static_cast<double>(action.search_visits);
   };
-  std::vector<double> search_means;
-  search_means.reserve(retained.size());
+  const auto root_posterior_value = [&](const RootActionSearch &action) {
+    if (action.search_visits == 0) {
+      return action.one_step_value;
+    }
+    const double prior = static_cast<double>(config.root_prior_visits);
+    const double visits = static_cast<double>(action.search_visits);
+    const double value =
+        (prior * action.one_step_value +
+         visits * search_mean_value(action)) /
+        (prior + visits);
+    if (!std::isfinite(value)) {
+      throw std::runtime_error("ISMCTS root posterior is non-finite");
+    }
+    return value;
+  };
+  std::vector<double> root_posteriors;
+  root_posteriors.reserve(retained.size());
   for (Action action : retained) {
     RootActionSearch &candidate = *find_root(action);
-    const double candidate_mean = search_mean_value(candidate);
-    if (!std::isfinite(candidate_mean)) {
-      throw std::runtime_error("ISMCTS root mean is non-finite");
-    }
-    search_means.push_back(candidate_mean);
+    root_posteriors.push_back(root_posterior_value(candidate));
   }
   RootActionSearch *selected = &*find_root(retained[SelectIsmctsRootIndex(
-      search_means, config.root_override_margin)]);
+      root_posteriors, config.root_override_margin)]);
 
   Json root_actions = Json::array();
   for (const RootActionSearch& action : root) {
@@ -2029,6 +2036,7 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
         {"proof", RootTacticalProofName(action.proof)},
         {"proof_work", action.proof_work},
         {"retained", action.retained},
+        {"root_posterior_value", root_posterior_value(action)},
         {"search_mean_value", search_mean_value(action)},
         {"search_visits", action.search_visits},
     });
@@ -2054,6 +2062,7 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
       {"root_guidance_policy_hash", OneStepPolicyHash()},
       {"root_guidance_worlds", guidance_worlds.size()},
       {"root_override_margin", config.root_override_margin},
+      {"root_prior_visits", config.root_prior_visits},
       {"root_actions", std::move(root_actions)},
       {"root_retained_actions", retained},
       {"root_sample_rounds", root_sample_rounds},
@@ -2197,7 +2206,7 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v13\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v14\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -2220,8 +2229,8 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "root-sample-rounds=" +
          std::to_string(config.root_sample_rounds) + "\nroot-override-margin=" +
          RootOverrideMarginCanonical(config.root_override_margin) +
-         "\n"
-         "root-prior=none" +
+         "\nroot-prior=one-step-pseudocount-v1"
+         "\nroot-prior-visits=" + std::to_string(config.root_prior_visits) +
          "\nsimulations=" + std::to_string(config.simulations) +
          "\nmaximum-choice-depth=" +
          std::to_string(config.maximum_choice_depth) +
@@ -2233,7 +2242,7 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "expansion=all-new-information-set-greedy-head-v1\n"
          "greedy-head-evaluation=parallel-indexed-caller-worker-v1\n"
          "root-expansion=preallocated-top-k-v1\n"
-         "root-selection=conservative-search-mean-guidance-order-v1\n"
+         "root-selection=posterior-mean-guidance-order-v1\n"
          "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
          "simulation-stream=splitmix64-ismcts-belief-v3\n"
          "chance-stream=splitmix64-ismcts-chance-v3\nstate=" +

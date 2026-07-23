@@ -436,9 +436,23 @@ def calibration_input():
             candidate_token=token,
             opponent_token="one_step:v1",
             evaluation_set="tune",
-            root_start=21792,
+            root_start=21920,
             root_count=64,
         )
+        raw["games"] = [
+            game(
+                root_seed,
+                seat,
+                1.0 if root_seed < 21956 else 0.0,
+                ("military", "science", "political", "civilian")[
+                    (root_seed + seat) % 4
+                ],
+                candidate,
+                opponent,
+            )
+            for root_seed in range(21920, 21984)
+            for seat in (0, 1)
+        ]
         raw["candidate_artifact_sha256"] = None
         raw["opponent_artifact_sha256"] = None
         tune = {
@@ -472,7 +486,7 @@ def calibration_input():
                 **PROTOCOL,
                 "peak_rss_kb": 1234,
             },
-            "evaluation_roots": [21792, 21855],
+            "evaluation_roots": [21920, 21983],
             "summary": summarize_runner_output(raw),
             "games": raw["games"],
         }
@@ -489,7 +503,7 @@ def calibration_input():
             }
         )
     return {
-        "selection_input_version": 2,
+        "selection_input_version": 3,
         "search_closure": closure,
         "profiles": profiles,
     }
@@ -520,7 +534,7 @@ def tune_summary(report):
     raw.update(
         {
             "evaluation_set": "tune",
-            "root_start": 21792,
+            "root_start": 21920,
             "root_count": 64,
             "peak_rss_kb": report["runner"]["peak_rss_kb"],
             "games": report["games"],
@@ -616,7 +630,7 @@ class AgentEvaluationTest(unittest.TestCase):
                     {
                         "evaluation_set": "tune",
                         "candidate": "ismcts:v5",
-                        "root_start": 21792,
+                        "root_start": 21920,
                     },
                     "Validation",
                 ),
@@ -1053,7 +1067,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "uniform",
                 output,
                 evaluation_set="tune",
-                root_start=21792,
+                root_start=21920,
                 root_count=1,
                 root_batch_size=1,
                 workers=1,
@@ -1061,7 +1075,7 @@ class AgentEvaluationTest(unittest.TestCase):
             )
             self.assertEqual(json.loads(output.read_text()), report)
         self.assertEqual(report["evaluation_set"], "Tune")
-        self.assertEqual(report["evaluation_roots"], [21792, 21792])
+        self.assertEqual(report["evaluation_roots"], [21920, 21920])
         self.assertEqual(report["candidate"]["kind"], "builtin_deterministic")
 
     def test_select_search_profile_filters_and_uses_exact_equivalence_band(self):
@@ -1069,46 +1083,79 @@ class AgentEvaluationTest(unittest.TestCase):
         profiles = [
             {
                 "profile": "l0",
+                "policy_id": 2,
                 "tactical_pass": True,
                 "median_p95_ms": 400.0,
                 "max_p95_ms": 490.0,
                 "peak_rss_bytes": limit - 1,
                 "tune_paired_mean_score": 0.60,
+                "tune_seat_0_mean_score": 0.60,
+                "tune_seat_1_mean_score": 0.60,
             },
             {
                 "profile": "l1",
+                "policy_id": 1,
                 "tactical_pass": True,
                 "median_p95_ms": 500.0,
                 "max_p95_ms": 500.0,
                 "peak_rss_bytes": limit - 1,
                 "tune_paired_mean_score": 0.61,
+                "tune_seat_0_mean_score": 0.61,
+                "tune_seat_1_mean_score": 0.61,
             },
             {
                 "profile": "l2",
+                "policy_id": 3,
                 "tactical_pass": True,
                 "median_p95_ms": 500.01,
                 "max_p95_ms": 500.0,
                 "peak_rss_bytes": limit - 1,
                 "tune_paired_mean_score": 0.90,
+                "tune_seat_0_mean_score": 0.90,
+                "tune_seat_1_mean_score": 0.90,
             },
             {
                 "profile": "l3",
+                "policy_id": 4,
                 "tactical_pass": True,
                 "median_p95_ms": 300.0,
                 "max_p95_ms": 490.0,
                 "peak_rss_bytes": limit,
                 "tune_paired_mean_score": 0.90,
+                "tune_seat_0_mean_score": 0.90,
+                "tune_seat_1_mean_score": 0.90,
             },
         ]
         self.assertEqual(select_search_profile(profiles)["profile"], "l0")
         profiles[0]["median_p95_ms"] = 500.0
         profiles[1]["median_p95_ms"] = 500.0
-        self.assertEqual(select_search_profile(profiles)["profile"], "l0")
+        self.assertEqual(select_search_profile(profiles)["profile"], "l1")
         profiles[0]["tactical_pass"] = False
         self.assertEqual(select_search_profile(profiles)["profile"], "l1")
         profiles[1]["max_p95_ms"] = 500.01
         with self.assertRaisesRegex(EvaluationError, "no eligible"):
             select_search_profile(profiles)
+
+    def test_select_search_profile_requires_tune_confirmation(self):
+        profile = {
+            "profile": "l0",
+            "policy_id": 1,
+            "tactical_pass": True,
+            "median_p95_ms": 100.0,
+            "max_p95_ms": 100.0,
+            "peak_rss_bytes": 1000000,
+            "tune_paired_mean_score": 0.549,
+            "tune_seat_0_mean_score": 0.60,
+            "tune_seat_1_mean_score": 0.60,
+        }
+        with self.assertRaisesRegex(EvaluationError, "no eligible"):
+            select_search_profile([profile])
+        profile["tune_paired_mean_score"] = 0.55
+        profile["tune_seat_0_mean_score"] = 0.50
+        with self.assertRaisesRegex(EvaluationError, "no eligible"):
+            select_search_profile([profile])
+        profile["tune_seat_0_mean_score"] = 0.500001
+        self.assertEqual(select_search_profile([profile])["profile"], "l0")
 
     def test_build_search_profile_selection_validates_and_sorts_input(self):
         value = calibration_input()
@@ -1122,13 +1169,43 @@ class AgentEvaluationTest(unittest.TestCase):
             [item["profile"] for item in result["profiles"]],
             ["l0", "l1", "l2", "l3"],
         )
-        self.assertEqual(result["selection_rule_version"], "ismcts-selection:v2")
+        self.assertEqual(result["selection_rule_version"], "ismcts-selection:v3")
         self.assertEqual(result["profiles"][0]["benchmark"]["record_count"], 5)
         self.assertEqual(result["profiles"][0]["eligibility_reasons"], [])
         self.assertEqual(
             result["profiles"][0]["tune"]["canonical_result_sha256"],
             expected_hash,
         )
+        self.assertEqual(result["profiles"][0]["tune"]["seat_0_mean_score"], 0.5625)
+        self.assertEqual(result["profiles"][0]["tune"]["seat_1_mean_score"], 0.5625)
+
+    def test_selection_retains_but_rejects_weak_tune_evidence(self):
+        value = calibration_input()
+        report = value["profiles"][0]["tune_report"]
+        for record in report["games"]:
+            score = 1.0 if record["root_seed"] < 21952 else 0.0
+            seat = record["candidate_seat"]
+            record["candidate_score"] = score
+            record["returns"] = (
+                [score * 2 - 1, 1 - score * 2]
+                if seat == 0
+                else [1 - score * 2, score * 2 - 1]
+            )
+            record["winner"] = seat if score == 1.0 else 1 - seat
+        report["summary"] = tune_summary(report)
+
+        result = build_search_profile_selection(value)
+
+        self.assertEqual(result["selected_profile"], "l1")
+        self.assertEqual(
+            result["profiles"][0]["eligibility_reasons"],
+            [
+                "tune_paired_mean_score",
+                "tune_seat_0_mean_score",
+                "tune_seat_1_mean_score",
+            ],
+        )
+        self.assertIsNotNone(result["profiles"][0]["tune"])
 
     def test_selection_skips_development_ineligible_profiles(self):
         value = calibration_input()
@@ -1155,7 +1232,7 @@ class AgentEvaluationTest(unittest.TestCase):
         base = calibration_input()
         cases = {}
         version = copy.deepcopy(base)
-        version["selection_input_version"] = 2.0
+        version["selection_input_version"] = 3.0
         cases["selection input"] = version
         development = copy.deepcopy(base)
         development["profiles"][0]["development_qualified"] = 1

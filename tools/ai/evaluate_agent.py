@@ -300,11 +300,36 @@ def _eligibility_reasons(item):
         reasons.append("max_p95_ms")
     if item["peak_rss_bytes"] >= RSS_LIMIT_BYTES:
         reasons.append("peak_rss_bytes")
+    if (
+        "tune_paired_mean_score" in item
+        and item["tune_paired_mean_score"] < 0.55
+    ):
+        reasons.append("tune_paired_mean_score")
+    if (
+        "tune_seat_0_mean_score" in item
+        and item["tune_seat_0_mean_score"] <= 0.50
+    ):
+        reasons.append("tune_seat_0_mean_score")
+    if (
+        "tune_seat_1_mean_score" in item
+        and item["tune_seat_1_mean_score"] <= 0.50
+    ):
+        reasons.append("tune_seat_1_mean_score")
     return reasons
 
 
 def select_search_profile(profiles):
-    eligible = [item for item in profiles if not _eligibility_reasons(item)]
+    tune_fields = (
+        "tune_paired_mean_score",
+        "tune_seat_0_mean_score",
+        "tune_seat_1_mean_score",
+    )
+    eligible = [
+        item
+        for item in profiles
+        if all(field in item for field in tune_fields)
+        and not _eligibility_reasons(item)
+    ]
     if not eligible:
         raise EvaluationError("no eligible ISMCTS profile")
     best_score = max(item["tune_paired_mean_score"] for item in eligible)
@@ -321,7 +346,7 @@ def select_search_profile(profiles):
     ]
     return min(
         equivalent,
-        key=lambda item: (item["median_p95_ms"], item["profile"]),
+        key=lambda item: (item["median_p95_ms"], item["policy_id"]),
     )
 
 
@@ -496,6 +521,8 @@ def _tune_summary(profile, contract, report):
     return (
         {
             "paired_mean_score": verified["paired_mean_score"],
+            "seat_0_mean_score": verified["by_seat"]["0"]["mean_score"],
+            "seat_1_mean_score": verified["by_seat"]["1"]["mean_score"],
             "canonical_result_sha256": verified["canonical_result_sha256"],
             "report_sha256": _canonical_sha256(report),
             "runner_contract_sha256": runner_contract_sha256,
@@ -511,7 +538,7 @@ def build_search_profile_selection(value):
         and set(value) == SELECTION_INPUT_FIELDS
         and isinstance(input_version, int)
         and not isinstance(input_version, bool)
-        and input_version == 2,
+        and input_version == 3,
         "selection input fields mismatch",
     )
     closure_hash, closure_profiles = _search_closure_evidence(
@@ -570,6 +597,7 @@ def build_search_profile_selection(value):
             benchmark = _benchmark_aggregate(profile, contract, item["benchmarks"])
             selector_profile = {
                 "profile": profile,
+                "policy_id": closure_profiles[profile]["policy_id"],
                 "development_qualified": True,
                 "tactical_pass": True,
                 "median_p95_ms": benchmark["median_p95_ms"],
@@ -588,22 +616,31 @@ def build_search_profile_selection(value):
             benchmark = None
             selector_profile = {
                 "profile": profile,
+                "policy_id": closure_profiles[profile]["policy_id"],
                 "development_qualified": False,
                 "tactical_pass": True,
             }
         reasons = _eligibility_reasons(selector_profile)
-        eligible = not reasons
         tune = None
-        if eligible:
+        if not reasons:
             tune, runner_contract_sha256 = _tune_summary(
                 profile, contract, item["tune_report"]
             )
             runner_contract_hashes.add(runner_contract_sha256)
+            selector_profile.update(
+                {
+                    "tune_paired_mean_score": tune["paired_mean_score"],
+                    "tune_seat_0_mean_score": tune["seat_0_mean_score"],
+                    "tune_seat_1_mean_score": tune["seat_1_mean_score"],
+                }
+            )
+            reasons = _eligibility_reasons(selector_profile)
         else:
             _selection_require(
                 item["tune_report"] is None,
                 f"{profile} ineligible profile must not have a Tune report",
             )
+        eligible = not reasons
         output_profiles.append(
             {
                 "profile": profile,
@@ -618,9 +655,6 @@ def build_search_profile_selection(value):
                 "tune": tune,
             }
         )
-        selector_profile["tune_paired_mean_score"] = (
-            tune["paired_mean_score"] if tune is not None else None
-        )
         selector_profiles.append(selector_profile)
     _selection_require(
         len(policy_contracts) == 4,
@@ -633,7 +667,7 @@ def build_search_profile_selection(value):
     )
     selected_output = output_profiles[SEARCH_PROFILES.index(selected["profile"])]
     return {
-        "selection_rule_version": "ismcts-selection:v2",
+        "selection_rule_version": "ismcts-selection:v3",
         "selection_input_sha256": _canonical_sha256(value),
         "search_closure_sha256": closure_hash,
         "tune_runner_contract_sha256": runner_contract_hashes.pop(),

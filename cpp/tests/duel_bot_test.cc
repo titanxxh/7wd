@@ -1460,6 +1460,7 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
                                 "root_guidance_policy_hash",
                                 "root_guidance_worlds",
                                 "root_override_margin",
+                                "root_prior_visits",
                                 "root_actions",
                                 "root_retained_actions",
                                 "root_sample_rounds",
@@ -1483,6 +1484,8 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
         detail.at("root_guidance_action"));
   Check(detail.at("root_override_margin") ==
         duel::GetIsmctsConfig(profile).root_override_margin);
+  Check(detail.at("root_prior_visits") ==
+        duel::GetIsmctsConfig(profile).root_prior_visits);
   for (const char *key : {
            "belief_hash",
            "binary_greedy_head_nodes",
@@ -1498,6 +1501,7 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
            "proof_work",
            "root_action_limit",
            "root_guidance_worlds",
+           "root_prior_visits",
            "root_sample_rounds",
            "simulation_schedule_id",
            "simulations",
@@ -1534,8 +1538,10 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
           std::set<std::string>{"action", "one_step_total",
                                 "one_step_tactical_rank", "one_step_value",
                                 "proof", "proof_work", "retained",
-                                "search_mean_value", "search_visits"});
+                                "root_posterior_value", "search_mean_value",
+                                "search_visits"});
     Check(action.at("action").is_number_integer());
+    Check(action.at("root_posterior_value").is_number_float());
     Check(action.at("search_mean_value").is_number_float());
     Check(action.at("proof_work").is_number_unsigned());
     Check(action.at("retained").is_boolean());
@@ -1544,6 +1550,20 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
     Check(std::abs(action.at("one_step_value").get<double>() -
                    std::tanh(action.at("one_step_total").get<double>() /
                              8192.0)) < 1e-12);
+    const std::uint64_t prior =
+        detail.at("root_prior_visits").get<std::uint64_t>();
+    const std::uint64_t visits =
+        action.at("search_visits").get<std::uint64_t>();
+    const double expected_posterior =
+        visits == 0
+            ? action.at("one_step_value").get<double>()
+            : (static_cast<double>(prior) *
+                   action.at("one_step_value").get<double>() +
+               static_cast<double>(visits) *
+                   action.at("search_mean_value").get<double>()) /
+                  static_cast<double>(prior + visits);
+    Check(std::abs(action.at("root_posterior_value").get<double>() -
+                   expected_posterior) < 1e-12);
     const std::string status = action.at("proof").get<std::string>();
     Check(status == "proven_immediate_win" ||
           status == "proven_immediate_loss" || status == "unresolved");
@@ -1551,6 +1571,26 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
       Check(status == root_proof);
     proof.push_back({legal[index], status});
   }
+  bool first_retained = true;
+  double best_posterior = 0;
+  open_spiel::Action expected_action = open_spiel::kInvalidAction;
+  for (const nlohmann::json &retained : detail.at("root_retained_actions")) {
+    const open_spiel::Action retained_action =
+        retained.get<open_spiel::Action>();
+    const auto found = std::find_if(
+        detail.at("root_actions").begin(), detail.at("root_actions").end(),
+        [&](const nlohmann::json &action) {
+          return action.at("action") == retained_action;
+        });
+    Check(found != detail.at("root_actions").end());
+    const double posterior = found->at("root_posterior_value").get<double>();
+    if (first_retained || posterior > best_posterior + 1e-12) {
+      first_retained = false;
+      best_posterior = posterior;
+      expected_action = retained_action;
+    }
+  }
+  Check(first.first == expected_action);
   return {
       {"action", first.first},
       {"proof", std::move(proof)},
@@ -1908,6 +1948,20 @@ void CheckIsmctsObservationClosedGreedyExpansion(
   const open_spiel::Action greedy_head = greedy.Step(*child);
   Check(greedy_head == 3819);
   Check(greedy_head != legal.front());
+  const std::unique_ptr<duel::DuelState> prior_state =
+      ReplayDecision(*game, {100000, 2});
+  duel::IsmctsBot high_prior(duel::IsmctsProfile::kL1);
+  duel::IsmctsBot no_prior(duel::IsmctsProfile::kL3);
+  const auto high_prior_result = high_prior.StepVerbose(*prior_state);
+  const auto no_prior_result = no_prior.StepVerbose(*prior_state);
+  const nlohmann::json high_prior_detail =
+      nlohmann::json::parse(high_prior_result.second);
+  const nlohmann::json no_prior_detail =
+      nlohmann::json::parse(no_prior_result.second);
+  Check(high_prior_detail.at("root_guidance_action") == 3821);
+  Check(no_prior_detail.at("root_guidance_action") == 3821);
+  Check(high_prior_result.first == 3821);
+  Check(no_prior_result.first == 3819);
   duel::IsmctsBot bot(duel::IsmctsProfile::kL2);
   const auto result = bot.StepVerbose(*state);
   Check(result.first == 13);
@@ -1939,8 +1993,8 @@ void CheckIsmctsChanceCoverage(
   Check(detail.at("maximum_choice_depth").get<std::uint64_t>() > 0);
   Check(detail.at("maximum_choice_depth").get<std::uint64_t>() <= 8);
   Check(detail.at("maximum_transition_count").get<std::uint64_t>() > 0);
-  Check(detail.at("root_retained_actions").size() == 4);
-  Check(detail.at("root_sample_rounds") == 16);
+  Check(detail.at("root_retained_actions").size() == 2);
+  Check(detail.at("root_sample_rounds") == 32);
   Check(detail.at("simulations") == 64);
 }
 
@@ -1953,12 +2007,8 @@ void CheckIsmctsPairedRootComparison() {
   }
   const auto l2 = testing::IsmctsRootScheduleForTesting(2, 32);
   Check(l2 == l1);
-  const auto l3 = testing::IsmctsRootScheduleForTesting(4, 16);
-  Check(l3.size() == 64);
-  for (std::size_t index = 0; index < l3.size(); ++index) {
-    Check(l3[index] ==
-          std::pair<std::size_t, std::uint64_t>{index % 4, index / 4});
-  }
+  const auto l3 = testing::IsmctsRootScheduleForTesting(2, 32);
+  Check(l3 == l1);
   Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.09}, 0) == 0);
   Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.13125}, 1.0 / 32.0) ==
         0);
