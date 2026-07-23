@@ -1,6 +1,6 @@
 # 阶段 4C-R22：低探索 UCT 恢复
 
-状态：已预注册，待执行（2026-07-23）
+状态：聚焦 trap 门禁失败，已停止（2026-07-23）
 
 ## Problem Statement
 
@@ -98,6 +98,25 @@ seat 均 `>0.50`；最高 Tune paired score 获选，`0.01` 内依次选择 medi
 
 所有重 CPU 命令固定 `taskset -c 0-23`，构建最多 24 路。性能证据只在其他重 CPU
 任务空闲时采集；所有场景固定 seed，base + Pantheon + Agora 始终启用。
+
+## Execution Evidence
+
+TDD RED 先证明 V17 公开 config 不包含 UCT 字段。最小 V18 实现随后在既有多步
+trap 上失败，因此没有提交生产代码：
+
+| Profile | UCT | Margin | Selected | Required | Search means `(building 35, divinity 15)` |
+| --- | ---: | ---: | --- | --- | --- |
+| L1 | 0 | `1/64` | divinity 15 | building 35 | `(-0.06469948191151742, -0.053153043198713563)` |
+| L2 | `1/8` | `1/64` | divinity 15 | building 35 | `(-0.05729122545894034, -0.06513425465479245)` |
+
+L1 的低探索续步直接把失败动作估得更高；L2 虽把正确动作估高
+`0.00784302919585211`，仍不足以越过 `1/64`。任一失败已足以停止，故没有继续
+运行 L3、preliminary 或 Development，也没有读取 Tune、Holdout、Validation
+或 Test roots。失败日志 SHA256 为
+`f568c7bb2f2ae3f29902b9fb64eee69f853ff46181adb16e6e8851ecba00490d` 和
+`a6164c4f72c295306fd43b71c358f6af1dcdfd366af347e536d2c6166bb0fc92`。
+未通过实现已撤销；恢复后的 V17 `duel_bot_test` 与
+`duel_evaluation_protocol_test` 均通过。
 
 ## Recovery Boundaries
 
