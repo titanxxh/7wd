@@ -16,10 +16,19 @@
       <strong>Seven Wonders Duel</strong>
     </div>
     <dl class="local-runtime-readout">
-      <div><dt>Human</dt><dd id="local-active-player">Not seated</dd></div>
+      <div><dt id="local-active-player-label">Human</dt><dd id="local-active-player">Not seated</dd></div>
       <div><dt>State</dt><dd id="local-game-state">Bootstrap</dd></div>
     </dl>
-    <button id="local-new-game" type="button">New game</button>
+    <div class="local-runtime-actions">
+      <div id="local-replay-controls" class="local-replay-controls" hidden>
+        <button id="local-replay-previous" type="button" aria-label="Previous replay move">Previous</button>
+        <output id="local-replay-position">0 / 0</output>
+        <button id="local-replay-next" type="button" aria-label="Next replay move">Next</button>
+      </div>
+      <button id="local-open-replay" type="button">Open replay</button>
+      <button id="local-new-game" type="button">New game</button>
+      <input id="local-replay-file" type="file" accept=".json,application/json" hidden>
+    </div>
   </header>
 
   <section id="page-title" class="local-page-title" aria-live="polite">
@@ -112,6 +121,7 @@
     </label>
     <p id="local-ai-setup-error" class="local-ai-setup-error" role="alert" aria-live="assertive"></p>
     <button id="local-ai-start" type="button">Draw seat &amp; start</button>
+    <button id="local-ai-open-replay" type="button">Open BGA replay</button>
   </dialog>
   <script src="/local/bga-shim.js"></script>
   <script type="module" src="/local/boot.js"></script>

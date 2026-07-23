@@ -109,6 +109,10 @@ body#ebd-body {
   opacity: 0.6;
 }
 
+.local-ai-setup > button + button {
+  margin-top: 0.55rem;
+}
+
 .local-payment-choice p,
 .local-payment-status {
   color: var(--local-muted);
@@ -202,6 +206,28 @@ body#ebd-body {
   margin: 0.15rem 0 0;
   color: var(--local-brass-light);
   font: 650 0.8rem/1.2 ui-monospace, "Cascadia Mono", monospace;
+}
+
+.local-runtime-actions,
+.local-replay-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.local-runtime-actions {
+  justify-content: flex-end;
+}
+
+.local-replay-controls[hidden] {
+  display: none;
+}
+
+.local-replay-controls output {
+  min-width: 4.5rem;
+  color: var(--local-brass-light);
+  font: 650 0.72rem/1 ui-monospace, "Cascadia Mono", monospace;
+  text-align: center;
 }
 
 .local-runtime-bar button,
@@ -510,6 +536,10 @@ body#ebd-body {
     grid-row: 2;
     justify-content: space-between;
     padding-bottom: 0.3rem;
+  }
+
+  .local-runtime-actions {
+    flex-wrap: wrap;
   }
 
   .local-page-title,

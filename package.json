@@ -1,7 +1,7 @@
 {
   "scripts": {
     "local": "node local/dev-server.mjs",
-    "check:local": "node --check local/ai-session.mjs && node --check local/ai-recovery.mjs && node --check local/ai-worker.mjs && node --check local/ai-first-turn-smoke.mjs && node --check local/dev-server.mjs && node --check local/runtime-client.mjs && node --check local/browser-session.mjs && node --check local/notification-flow.mjs && node --check local/local-smoke.mjs && node --check local/browser-smoke.mjs && node --check local/bga-shim.js && node --check local/boot.js",
+    "check:local": "node --check local/ai-session.mjs && node --check local/ai-recovery.mjs && node --check local/ai-worker.mjs && node --check local/ai-first-turn-smoke.mjs && node --check local/bga-replay.mjs && node --check local/dev-server.mjs && node --check local/runtime-client.mjs && node --check local/browser-session.mjs && node --check local/notification-flow.mjs && node --check local/local-smoke.mjs && node --check local/browser-smoke.mjs && node --check local/bga-shim.js && node --check local/boot.js",
     "test:local": "node --test local/*.test.mjs",
     "smoke:local": "node local/local-smoke.mjs",
     "smoke:browser": "node local/browser-smoke.mjs",

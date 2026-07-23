@@ -1,4 +1,10 @@
 import { createBrowserSession } from './browser-session.mjs';
+import {
+  createReplayFrames,
+  parseBgaReplay,
+  stateFromNotification,
+} from './bga-replay.mjs';
+import { dispatchNotifications } from './notification-flow.mjs';
 import { recoverAiSession } from './ai-recovery.mjs';
 import {
   aiSessionStorageKey,
@@ -10,6 +16,13 @@ import {
 
 const errorPanel = document.getElementById('local-runtime-error');
 const newGameButton = document.getElementById('local-new-game');
+const openReplayButton = document.getElementById('local-open-replay');
+const setupOpenReplayButton = document.getElementById('local-ai-open-replay');
+const replayFileInput = document.getElementById('local-replay-file');
+const replayControls = document.getElementById('local-replay-controls');
+const replayPreviousButton = document.getElementById('local-replay-previous');
+const replayNextButton = document.getElementById('local-replay-next');
+const replayPosition = document.getElementById('local-replay-position');
 const setupDialog = document.getElementById('local-ai-setup');
 const setupError = document.getElementById('local-ai-setup-error');
 const startButton = document.getElementById('local-ai-start');
@@ -25,6 +38,7 @@ let playArea = document.getElementById('game_play_area');
 let productionWindowListeners = [];
 let replacementBaseline = null;
 let pausedSession = null;
+let activeReplay = null;
 
 const policyNames = {
   uniform: 'Uniform',
@@ -208,13 +222,16 @@ function installViewHtml(html) {
   playArea.replaceChildren(template.content.cloneNode(true));
 }
 
-function updateShell(response, session) {
+function updateShell(response, session, readOnly = false) {
   const humanId = session.humanSeat + 1;
-  document.getElementById('local-active-player').textContent = `Player ${humanId}`;
+  document.getElementById('local-active-player-label').textContent = readOnly ? 'View' : 'Human';
+  document.getElementById('local-active-player').textContent = readOnly
+    ? response.gamedatas.players[humanId].name
+    : `Player ${humanId}`;
   document.getElementById('local-game-state').textContent = response.gamedatas.gamestate.name;
   for (const [playerId, player] of Object.entries(response.gamedatas.players)) {
     const human = Number(playerId) === humanId;
-    const name = human ? 'You' : policyName(session.ai);
+    const name = readOnly ? player.name : (human ? 'You' : policyName(session.ai));
     const score = player.score ?? player.player_score ?? 0;
     const nameNode = document.getElementById(`player_name_${playerId}`);
     const scoreNode = document.getElementById(`player_score_${playerId}`);
@@ -248,7 +265,7 @@ function setupGame(game, gamedatas) {
   }
 }
 
-async function build(response, aiSession, { beforePublish = null } = {}) {
+async function build(response, aiSession, { beforePublish = null, readOnly = false } = {}) {
   if (!response.ok) throw new Error(response.error || 'Local runtime failed');
   const animatorNames = ['CoinAnimator', 'CubeAnimator', 'MilitaryTrackAnimator'];
   const productionGameClass = window.bgagame?.sevenwondersduel;
@@ -260,8 +277,10 @@ async function build(response, aiSession, { beforePublish = null } = {}) {
     session: window.localSevenWondersDuelSession,
     listeners: productionWindowListeners,
     activePlayerId: window.localBga.activePlayerId,
+    archiveMode: window.g_archive_mode,
     activeClass: document.body.classList.contains('current_player_is_active'),
     ready: document.documentElement.dataset.localRuntimeReady,
+    activePlayerLabel: document.getElementById('local-active-player-label').textContent,
     activePlayerText: document.getElementById('local-active-player').textContent,
     gameStateText: document.getElementById('local-game-state').textContent,
     rootStyle: document.documentElement.getAttribute('style'),
@@ -293,6 +312,7 @@ async function build(response, aiSession, { beforePublish = null } = {}) {
   productionWindowListeners = [];
   let game;
   try {
+    window.g_archive_mode = readOnly;
     window.localBga.activePlayerId = response.snapshot.activePlayerId;
     installViewHtml(response.viewHtml);
 
@@ -304,6 +324,7 @@ async function build(response, aiSession, { beforePublish = null } = {}) {
     const Game = await window.localBga.loadAmdModule('/sevenwondersduel.js');
     game = new Game();
     game.player_id = aiSession.humanSeat + 1;
+    game.instantaneousMode = readOnly;
     const getAvailableDimensions = game.getAvailableDimensions.bind(game);
     game.getAvailableDimensions = () => {
       const dimensions = getAvailableDimensions();
@@ -323,10 +344,11 @@ async function build(response, aiSession, { beforePublish = null } = {}) {
     const state = response.gamedatas.gamestate;
     game.onEnteringState(state.name, { args: state.args || {} });
     game.removeActionButtons();
-    game.onUpdateActionButtons(state.name, state.args || {});
+    if (!readOnly) game.onUpdateActionButtons(state.name, state.args || {});
     game.updatePageTitle();
 
-    const sameSession = previous.session?.getSession().sessionId === aiSession.sessionId;
+    const sameSession = !readOnly
+      && previous.session?.getSession().sessionId === aiSession.sessionId;
     const sessionPlayArea = playArea;
     const sessionPageTitleText = document.getElementById('pagemaintitletext');
     const sessionGeneralActions = document.getElementById('generalactions');
@@ -334,45 +356,51 @@ async function build(response, aiSession, { beforePublish = null } = {}) {
     let thinking = false;
     let paused = false;
     const updateInteractionLock = () => {
-      const locked = thinking || paused;
+      const locked = readOnly || thinking || paused;
       sessionPlayArea.inert = locked;
       sessionGeneralActions.inert = locked;
       sessionPlayerBoards.inert = locked;
       sessionPlayArea.setAttribute('aria-busy', String(thinking));
     };
-    const session = createBrowserSession({
-      game,
-      session: aiSession,
-      lifecycle: sameSession ? previous.session.getLifecycle() : undefined,
-      callRuntime,
-      rebuild: build,
-      choosePayment,
-      finishPayment,
-      setThinking(value) {
-        thinking = value;
-        updateInteractionLock();
-        if (value) {
-          sessionPageTitleText.textContent =
-            `${policyName(aiSession.ai)} is thinking · decision ${session.getSession().nextAiDecisionIndex}`;
-        }
-      },
-      onAiPaused(failure) {
-        paused = failure !== null;
-        updateInteractionLock();
-        showAiPause(failure, session);
-        if (failure) sessionPageTitleText.textContent = 'AI turn paused';
-      },
-      onError: showError,
-      onLog: appendGameLog,
-      onNotificationError(error) {
-        console.warn(error);
-      },
-    });
-    session.install();
-    const aiThinking = response.gamedatas.gamestate.name !== 'gameEnd'
+    let session = null;
+    if (readOnly) {
+      game.ajaxcall = () => {};
+    } else {
+      session = createBrowserSession({
+        game,
+        session: aiSession,
+        lifecycle: sameSession ? previous.session.getLifecycle() : undefined,
+        callRuntime,
+        rebuild: build,
+        choosePayment,
+        finishPayment,
+        setThinking(value) {
+          thinking = value;
+          updateInteractionLock();
+          if (value) {
+            sessionPageTitleText.textContent =
+              `${policyName(aiSession.ai)} is thinking · decision ${session.getSession().nextAiDecisionIndex}`;
+          }
+        },
+        onAiPaused(failure) {
+          paused = failure !== null;
+          updateInteractionLock();
+          showAiPause(failure, session);
+          if (failure) sessionPageTitleText.textContent = 'AI turn paused';
+        },
+        onError: showError,
+        onLog: appendGameLog,
+        onNotificationError(error) {
+          console.warn(error);
+        },
+      });
+      session.install();
+    }
+    const aiThinking = !readOnly
+      && response.gamedatas.gamestate.name !== 'gameEnd'
       && response.snapshot.activePlayerId !== aiSession.humanSeat + 1;
     thinking = aiThinking;
-    paused = session.getPaused() !== null;
+    paused = session !== null && session.getPaused() !== null;
     updateInteractionLock();
     if (paused) {
       sessionPageTitleText.textContent = 'AI turn paused';
@@ -380,7 +408,7 @@ async function build(response, aiSession, { beforePublish = null } = {}) {
       sessionPageTitleText.textContent =
         `${policyName(aiSession.ai)} is thinking · decision ${session.getSession().nextAiDecisionIndex}`;
     }
-    updateShell(response, aiSession);
+    updateShell(response, aiSession, readOnly);
     clearError();
     beforePublish?.();
     if (!sameSession) previous.session?.dispose();
@@ -389,7 +417,7 @@ async function build(response, aiSession, { beforePublish = null } = {}) {
     document.documentElement.dataset.localRuntimeReady = 'true';
     window.localSevenWondersDuel = game;
     window.localSevenWondersDuelSession = session;
-    if (!session.getPaused()) showAiPause(null, session);
+    if (!session?.getPaused()) showAiPause(null, session);
     return game;
   } catch (error) {
     disposeGame(game, productionWindowListeners);
@@ -400,8 +428,10 @@ async function build(response, aiSession, { beforePublish = null } = {}) {
     playArea = previous.playArea;
     productionWindowListeners = previous.listeners;
     window.localBga.activePlayerId = previous.activePlayerId;
+    window.g_archive_mode = previous.archiveMode;
     document.body.classList.toggle('current_player_is_active', previous.activeClass);
     document.documentElement.dataset.localRuntimeReady = previous.ready;
+    document.getElementById('local-active-player-label').textContent = previous.activePlayerLabel;
     document.getElementById('local-active-player').textContent = previous.activePlayerText;
     document.getElementById('local-game-state').textContent = previous.gameStateText;
     if (previous.rootStyle === null) {
@@ -430,6 +460,141 @@ async function build(response, aiSession, { beforePublish = null } = {}) {
     window.localSevenWondersDuelSession = previous.session;
     throw error;
   }
+}
+
+function updateReplayControls() {
+  if (!activeReplay) {
+    replayControls.hidden = true;
+    document.documentElement.dataset.localReplayReady = 'false';
+    delete window.localSevenWondersDuelReplay;
+    return;
+  }
+  replayControls.hidden = false;
+  replayPreviousButton.disabled = activeReplay.busy || activeReplay.cursor === 0;
+  replayNextButton.disabled =
+    activeReplay.busy || activeReplay.cursor === activeReplay.frames.length;
+  replayPosition.textContent = `${activeReplay.cursor} / ${activeReplay.frames.length}`;
+  const moveId = activeReplay.cursor === 0
+    ? activeReplay.capture.replay.initial_move_id
+    : activeReplay.frames[activeReplay.cursor - 1].move_id;
+  window.localSevenWondersDuelReplay = {
+    tableId: activeReplay.capture.source.table_id,
+    cursor: activeReplay.cursor,
+    moveId,
+    total: activeReplay.frames.length,
+  };
+  document.documentElement.dataset.localReplayReady = 'true';
+}
+
+function applyReplayState(game, notification) {
+  const state = stateFromNotification(game.gamedatas, notification);
+  if (!state) return;
+  game.onLeavingState?.(game.gamedatas.gamestate.name);
+  game.gamedatas.gamestate = state;
+  window.localBga.activePlayerId = state.active_player;
+  document.body.classList.toggle('current_player_is_active', game.isCurrentPlayerActive());
+  const handlerName = `onEnter${state.name.charAt(0).toUpperCase()}${state.name.slice(1)}`;
+  const hidePrivateHandler = state.type === 'activeplayer' && !game.isCurrentPlayerActive();
+  if (hidePrivateHandler) game[handlerName] = undefined;
+  try {
+    game.onEnteringState(state.name, { args: state.args });
+  } finally {
+    if (hidePrivateHandler) delete game[handlerName];
+  }
+  for (const [playerId, situation] of Object.entries(state.args.playersSituation ?? {})) {
+    if (game.gamedatas.players[playerId] && situation?.score !== undefined) {
+      document.getElementById(`player_score_${playerId}`).textContent = situation.score;
+    }
+  }
+  game.removeActionButtons();
+  game.updatePageTitle();
+}
+
+async function applyReplayFrame(game, frame) {
+  await dispatchNotifications(game, frame.notifications, appendGameLog);
+  for (const state of frame.states) applyReplayState(game, state);
+}
+
+function replayResponse(capture) {
+  const gamedatas = structuredClone(
+    capture.replay.initial_states[capture.replay.viewer_id],
+  );
+  return {
+    ok: true,
+    snapshot: { activePlayerId: Number(gamedatas.gamestate.active_player) },
+    gamedatas,
+    viewHtml: capture.replay.view_html,
+    notifications: [],
+  };
+}
+
+async function showReplayCursor(cursor) {
+  if (!activeReplay || activeReplay.busy
+      || cursor < 0 || cursor > activeReplay.frames.length) return;
+  activeReplay.busy = true;
+  openReplayButton.disabled = true;
+  setupOpenReplayButton.disabled = true;
+  newGameButton.disabled = true;
+  updateReplayControls();
+  try {
+    if (!activeReplay.game || cursor !== activeReplay.cursor + 1) {
+      const response = replayResponse(activeReplay.capture);
+      const displaySession = {
+        humanSeat: activeReplay.capture.replay.viewer_id - 1,
+        sessionId: `bga-replay-${activeReplay.capture.source.table_id}`,
+      };
+      activeReplay.game = await build(response, displaySession, { readOnly: true });
+      activeReplay.cursor = 0;
+      clearGameLog();
+    }
+    while (activeReplay.cursor < cursor) {
+      await applyReplayFrame(
+        activeReplay.game,
+        activeReplay.frames[activeReplay.cursor],
+      );
+      activeReplay.cursor += 1;
+    }
+    const moveId = activeReplay.cursor === 0
+      ? activeReplay.capture.replay.initial_move_id
+      : activeReplay.frames[activeReplay.cursor - 1].move_id;
+    document.getElementById('local-game-state').textContent =
+      activeReplay.game.gamedatas.gamestate.name;
+    document.getElementById('pagemaintitletext').textContent =
+      `BGA table ${activeReplay.capture.source.table_id} · move ${moveId}`;
+    clearError();
+  } finally {
+    if (activeReplay) activeReplay.busy = false;
+    openReplayButton.disabled = false;
+    setupOpenReplayButton.disabled = false;
+    newGameButton.disabled = false;
+    updateReplayControls();
+  }
+}
+
+async function openReplayFile(file) {
+  if (file.size > 64 * 1024 * 1024) throw new Error('Replay file is larger than 64 MiB');
+  const capture = parseBgaReplay(await file.text());
+  const previousReplay = activeReplay;
+  activeReplay = {
+    capture,
+    frames: createReplayFrames(capture),
+    cursor: 0,
+    game: null,
+    busy: false,
+  };
+  try {
+    await showReplayCursor(0);
+    if (setupDialog.open) setupDialog.close();
+  } catch (error) {
+    activeReplay = previousReplay;
+    updateReplayControls();
+    throw error;
+  }
+}
+
+function clearReplayMode() {
+  activeReplay = null;
+  updateReplayControls();
 }
 
 async function startNewMatch() {
@@ -480,6 +645,7 @@ async function startNewMatch() {
         localStorage.setItem(aiSessionStorageKey, JSON.stringify(aiSession));
       },
     });
+    clearReplayMode();
     clearGameLog();
     replacementBaseline = null;
     setupDialog.close();
@@ -515,6 +681,7 @@ async function resumeStoredMatch() {
     });
     if (setupDialog.open) setupDialog.close();
     const game = await build(recovered.view, recovered.session);
+    clearReplayMode();
     if (recovered.shouldPlayAi) {
       window.localSevenWondersDuelAiTurn = window.localSevenWondersDuelSession.playAiTurn();
       await window.localSevenWondersDuelAiTurn;
@@ -534,7 +701,30 @@ newGameButton.addEventListener('click', () => {
   replacementBaseline = stored;
   openSetup();
 });
+for (const button of [openReplayButton, setupOpenReplayButton]) {
+  button.addEventListener('click', () => replayFileInput.click());
+}
+replayFileInput.addEventListener('change', () => {
+  const [file] = replayFileInput.files;
+  replayFileInput.value = '';
+  if (!file) return;
+  window.localSevenWondersDuelReady = openReplayFile(file).catch(error => {
+    showError(error);
+    return null;
+  });
+});
+replayPreviousButton.addEventListener('click', () => {
+  if (activeReplay) {
+    window.localSevenWondersDuelReady = showReplayCursor(activeReplay.cursor - 1);
+  }
+});
+replayNextButton.addEventListener('click', () => {
+  if (activeReplay) {
+    window.localSevenWondersDuelReady = showReplayCursor(activeReplay.cursor + 1);
+  }
+});
 startButton.addEventListener('click', () => {
   window.localSevenWondersDuelReady = startNewMatch();
 });
+updateReplayControls();
 window.localSevenWondersDuelReady = resumeStoredMatch();
