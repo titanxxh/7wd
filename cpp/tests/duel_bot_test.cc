@@ -1811,9 +1811,9 @@ void CheckIsmctsChoiceDepth(
             detail.at("ternary_greedy_head_nodes").get<std::uint64_t>());
   Check(detail.at("expanded_nodes").get<std::uint64_t>() >
         detail.at("greedy_head_nodes").get<std::uint64_t>() + 1);
-  Check(detail.at("simulations") == 64);
+  Check(detail.at("simulations") == 128);
   std::uint64_t search_visits = 0;
-  std::uint64_t minimum_visits = 64;
+  std::uint64_t minimum_visits = 128;
   std::uint64_t maximum_visits = 0;
   std::size_t retained = 0;
   for (const nlohmann::json &action : detail.at("root_actions")) {
@@ -1828,11 +1828,11 @@ void CheckIsmctsChoiceDepth(
       Check(visits == 0);
     }
   }
-  Check(search_visits == 64);
+  Check(search_visits == 128);
   Check(retained == 2);
-  Check(minimum_visits == 32);
-  Check(maximum_visits == 32);
-  Check(detail.at("root_sample_rounds") == 32);
+  Check(minimum_visits == 64);
+  Check(maximum_visits == 64);
+  Check(detail.at("root_sample_rounds") == 64);
   Check(detail.at("root_retained_actions").size() == retained);
 
   const std::unique_ptr<duel::DuelState> single =
@@ -1914,12 +1914,12 @@ void CheckIsmctsObservationClosedGreedyExpansion(
   Check(std::abs(RootActionDetail(detail, 0)
                      .at("search_mean_value")
                      .get<double>() +
-                 0.010985529187282118) <
+                 0.011072498291879144) <
         1e-12);
   Check(std::abs(RootActionDetail(detail, 13)
                      .at("search_mean_value")
                      .get<double>() -
-                 0.024200453225655262) <
+                 0.024218140245633415) <
         1e-12);
 }
 
@@ -1934,24 +1934,25 @@ void CheckIsmctsChanceCoverage(
   Check(detail.at("distinct_chance_outcomes").get<std::uint64_t>() > 0);
   Check(detail.at("maximum_chance_ordinal").get<std::uint64_t>() > 0);
   Check(detail.at("maximum_choice_depth").get<std::uint64_t>() > 0);
+  Check(detail.at("maximum_choice_depth").get<std::uint64_t>() <= 12);
   Check(detail.at("maximum_transition_count").get<std::uint64_t>() > 0);
-  Check(detail.at("root_retained_actions").size() == 4);
-  Check(detail.at("root_sample_rounds") == 16);
-  Check(detail.at("simulations") == 64);
+  Check(detail.at("root_retained_actions").size() == 2);
+  Check(detail.at("root_sample_rounds") == 128);
+  Check(detail.at("simulations") == 256);
 }
 
 void CheckIsmctsPairedRootComparison() {
-  const auto l1 = testing::IsmctsRootScheduleForTesting(2, 32);
-  Check(l1.size() == 64);
+  const auto l1 = testing::IsmctsRootScheduleForTesting(2, 64);
+  Check(l1.size() == 128);
   for (std::size_t index = 0; index < l1.size(); ++index) {
     Check(l1[index] ==
           std::pair<std::size_t, std::uint64_t>{index % 2, index / 2});
   }
-  const auto l3 = testing::IsmctsRootScheduleForTesting(4, 16);
-  Check(l3.size() == 64);
+  const auto l3 = testing::IsmctsRootScheduleForTesting(2, 128);
+  Check(l3.size() == 256);
   for (std::size_t index = 0; index < l3.size(); ++index) {
     Check(l3[index] ==
-          std::pair<std::size_t, std::uint64_t>{index % 4, index / 4});
+          std::pair<std::size_t, std::uint64_t>{index % 2, index / 2});
   }
   Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.09}, 0) == 0);
   Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.13125}, 1.0 / 32.0) ==
@@ -2297,7 +2298,7 @@ void CheckIsmctsTrap(
   Check(detail.at("root_retained_actions").size() == 2);
   for (const nlohmann::json &action : detail.at("root_actions")) {
     if (action.at("retained").get<bool>()) {
-      Check(action.at("search_visits") == 32);
+      Check(action.at("search_visits") == 64);
     }
   }
   Check(RootActionDetail(detail, ismcts_action)

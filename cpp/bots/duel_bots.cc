@@ -989,25 +989,21 @@ std::string OneStepCanonicalBytes() {
 
 constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
     {"ismcts:l0", 0, 8, 256, 1, 0, 0},
-    {"ismcts:l1", 64, 8, 256, 2, 32, 0},
-    {"ismcts:l2", 64, 8, 256, 2, 32, 1.0 / 32.0},
-    {"ismcts:l3", 64, 8, 256, 4, 16, 1.0 / 16.0},
+    {"ismcts:l1", 128, 8, 256, 2, 64, 0},
+    {"ismcts:l2", 256, 8, 256, 2, 128, 0},
+    {"ismcts:l3", 256, 12, 256, 2, 128, 0},
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "8e697cba8b3b03d24f851aec6c3548e347eee1bd4d14fb47450c192fe3036691",
-    "56d1a42734c6438d64a418fc74905d4cfb5c0cec7f451b34214a3c31207a9182",
-    "e23bed7c5e5ebe512aeea456410892dd432ac4c5a6877d7ae95ab46f7456ccd7",
-    "bdd415de40e14dee35141cddbd0b801a4af8440a127feac548dc144b51804c16",
+    "a23ebd4492c3366147dd9a2806c5e3f2c64e8052ad27dfc8e2c56b7a3ccd8b57",
+    "f26a64272948ee698cefa6d979752524b2523b1f6e4671e91e1fcee05d8003de",
+    "c24c4c07ac059ba130ad4d9b52a106e2f26c5a4eff4d1127ab8d065eee8adcbc",
+    "48a1a0d98375da49a29a9cbe547d6a53b7b852232f9f8e8d3fd7eb9d137a89dc",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {
   if (value == 0)
     return "0";
-  if (value == 1.0 / 32.0)
-    return "0.03125";
-  if (value == 1.0 / 16.0)
-    return "0.0625";
   throw std::logic_error("invalid ISMCTS root override margin");
 }
 
@@ -2199,7 +2195,7 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v9\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v11\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
