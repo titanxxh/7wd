@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import statistics
 import sys
 import unittest
@@ -10,7 +11,8 @@ import torch
 
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(Path("/tmp/seven-wonders-duel-clang/open_spiel-build/python")))
+BUILD_DIR = Path(os.environ.get("DUEL_AI_BUILD_DIR", "/tmp/seven-wonders-duel-clang"))
+sys.path.insert(0, str(BUILD_DIR / "open_spiel-build/python"))
 
 import pyspiel
 

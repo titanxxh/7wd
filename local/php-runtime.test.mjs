@@ -120,6 +120,113 @@ test('batch action validation uses production validators without mutating the sn
   assert.equal(result.chanceCursor, start.chanceCursor);
 });
 
+test('PHP enumerates the complete canonical legal set when candidates are omitted', async () => {
+  const start = await callRuntime({
+    type: 'bootstrap',
+    seed: 10000,
+    chance: { mode: 'record' },
+    rulesOnly: true,
+  });
+  const result = await callRuntime({
+    type: 'validate_actions',
+    snapshot: start.snapshot,
+    viewerId: start.snapshot.activePlayerId,
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(
+    result.legal.sort(),
+    start.gamedatas.gamestate.args.wonderSelection
+      .map(wonder => `select_wonder(wonderId=${wonder.id})`)
+      .sort(),
+  );
+  assert.deepEqual(result.snapshot, start.snapshot);
+});
+
+test('PHP action responses identify the committed canonical action', async () => {
+  const start = await callRuntime({
+    type: 'bootstrap',
+    seed: 7,
+    chance: { mode: 'record' },
+    rulesOnly: true,
+  });
+  const wonderId = start.gamedatas.gamestate.args.wonderSelection[0].id;
+  const result = await callRuntime({
+    type: 'action',
+    snapshot: start.snapshot,
+    viewerId: start.snapshot.activePlayerId,
+    action: 'actionSelectWonder',
+    data: { wonderId },
+    rulesOnly: true,
+  });
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.canonicalAction, `select_wonder(wonderId=${wonderId})`);
+  assert.notDeepEqual(result.snapshot, start.snapshot);
+});
+
+test('PHP commits a legal canonical action and rejects an invalid ID atomically', async () => {
+  const start = await callRuntime({
+    type: 'bootstrap',
+    seed: 7,
+    chance: { mode: 'record' },
+    rulesOnly: true,
+  });
+  const wonderId = start.gamedatas.gamestate.args.wonderSelection[0].id;
+  const request = {
+    type: 'canonical_action',
+    snapshot: start.snapshot,
+    viewerId: start.snapshot.activePlayerId,
+    actionId: wonderId - 1,
+    canonicalAction: `select_wonder(wonderId=${wonderId})`,
+    rulesOnly: true,
+  };
+
+  const accepted = await callRuntime(request);
+  const mismatched = await callRuntime({ ...request, actionId: wonderId % 16 });
+  const rejected = await callRuntime({ ...request, actionId: 4512 });
+
+  assert.equal(accepted.ok, true, accepted.error);
+  assert.equal(accepted.canonicalAction, request.canonicalAction);
+  assert.notDeepEqual(accepted.snapshot, start.snapshot);
+  assert.equal(mismatched.ok, false);
+  assert.equal(mismatched.errorCategory, 'invalid_request');
+  assert.deepEqual(mismatched.snapshot, start.snapshot);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.errorCategory, 'invalid_request');
+  assert.deepEqual(rejected.snapshot, start.snapshot);
+});
+
+test('PHP replay reconstructs the committed snapshot from seed and canonical history', async () => {
+  const start = await callRuntime({
+    type: 'bootstrap',
+    seed: 7,
+    chance: { mode: 'record' },
+    rulesOnly: true,
+  });
+  const wonderId = start.gamedatas.gamestate.args.wonderSelection[0].id;
+  const canonicalAction = `select_wonder(wonderId=${wonderId})`;
+  const committed = await callRuntime({
+    type: 'canonical_action',
+    snapshot: start.snapshot,
+    viewerId: start.snapshot.activePlayerId,
+    actionId: wonderId - 1,
+    canonicalAction,
+    rulesOnly: true,
+  });
+  const replayed = await callRuntime({
+    type: 'replay',
+    rootSeed: 7,
+    canonicalHistory: [canonicalAction],
+    viewerId: 1,
+    rulesOnly: true,
+  });
+
+  assert.equal(replayed.ok, true, replayed.error);
+  assert.equal(replayed.gamedatas.me_id, 1);
+  assert.deepEqual(replayed.snapshot, committed.snapshot);
+});
+
 test('action validation does not consume future replay chance events', async () => {
   const recorded = await callRuntime({
     type: 'bootstrap',
@@ -1204,6 +1311,25 @@ test('payment seam preserves Economy-visible Decree choices', async () => {
   ]);
   assert.deepEqual(options.snapshot, snapshot);
 
+  const unaffordableSnapshot = structuredClone(snapshot);
+  unaffordableSnapshot.players[playerId].player_coins = 2;
+  const unaffordableRequest = { ...request, snapshot: unaffordableSnapshot };
+  const unaffordableOptions = await callRuntime({
+    type: 'payment_options',
+    ...unaffordableRequest,
+  });
+  assert.equal(unaffordableOptions.ok, true, unaffordableOptions.error);
+  assert.deepEqual(unaffordableOptions.options, []);
+  const unaffordableAction = await callRuntime({ type: 'action', ...unaffordableRequest });
+  assert.equal(unaffordableAction.ok, false);
+  assert.deepEqual(unaffordableAction.snapshot, unaffordableSnapshot);
+  assert.deepEqual(unaffordableAction.notifications, []);
+
+  const missingPayment = await callRuntime({ type: 'action', ...request });
+  assert.equal(missingPayment.ok, false);
+  assert.deepEqual(missingPayment.snapshot, snapshot);
+  assert.deepEqual(missingPayment.notifications, []);
+
   const paidTrade = await callRuntime({
     type: 'action',
     paymentSymbol: 'coin',
@@ -1219,12 +1345,100 @@ test('payment seam preserves Economy-visible Decree choices', async () => {
     ...request,
   });
   assert.equal(avoidedTrade.ok, true, avoidedTrade.error);
+  assert.deepEqual(avoidedTrade.canonicalActions, [
+    'construct_building(buildingId=39)',
+    'choose_payment_symbol(clay)',
+  ]);
   assert.equal(avoidedTrade.snapshot.players[playerId].player_coins, 7);
   assert.equal(
     avoidedTrade.snapshot.players[opponentId].player_coins,
     10,
     JSON.stringify(avoidedTrade.notifications),
   );
+
+  const aiRequest = {
+    type: 'canonical_action',
+    snapshot,
+    viewerId: playerId,
+    actionId: 56,
+    canonicalAction: 'construct_building(buildingId=39)',
+    paymentActionId: 4507,
+    paymentCanonicalAction: 'choose_payment_symbol(clay)',
+  };
+  const aiPayment = await callRuntime(aiRequest);
+  assert.equal(aiPayment.ok, true, aiPayment.error);
+  assert.deepEqual(aiPayment.canonicalActions, [
+    aiRequest.canonicalAction,
+    aiRequest.paymentCanonicalAction,
+  ]);
+
+  for (const invalid of [
+    { paymentActionId: 4506, paymentCanonicalAction: 'choose_payment_symbol(clay)' },
+    { paymentActionId: 4507, paymentCanonicalAction: 'choose_payment_symbol(papyrus)' },
+    { paymentActionId: 4507, paymentCanonicalAction: null },
+  ]) {
+    const rejected = await callRuntime({ ...aiRequest, ...invalid });
+    assert.equal(rejected.ok, false);
+    assert.deepEqual(rejected.snapshot, snapshot);
+    assert.deepEqual(rejected.notifications, []);
+  }
+});
+
+test('Decrees 6 through 8 expose no payment symbols when PHP collapses equivalent plans', async () => {
+  const turn = await completeWonderDraft();
+  for (const fixture of [
+    { decreeId: 6, buildingId: 29 },
+    { decreeId: 7, buildingId: 34 },
+  ]) {
+    const available = withAvailableBuilding(turn, fixture.buildingId);
+    const snapshot = structuredClone(available.snapshot);
+    const playerId = snapshot.activePlayerId;
+    const opponentId = playerId === 1 ? 2 : 1;
+    snapshot.players[playerId].player_coins = 100;
+    const economy = snapshot.decks.progress_token.find(card => card.id === 3);
+    economy.location = opponentId;
+    economy.location_arg = 1;
+    const decree = snapshot.decks.decree.find(card => card.id === fixture.decreeId);
+    decree.location = 'board';
+    decree.location_arg = 11;
+    decree.type_arg = 1;
+    const cube = snapshot.decks.influence_cube.find(card => card.type === playerId);
+    cube.location = 'chamber1';
+    cube.location_arg = 1;
+    const options = await callRuntime({
+      type: 'payment_options',
+      snapshot,
+      action: 'actionConstructBuilding',
+      data: { buildingId: fixture.buildingId },
+      viewerId: playerId,
+    });
+    assert.equal(options.ok, true, options.error);
+    assert.deepEqual(options.options, []);
+  }
+
+  const snapshot = structuredClone(turn.snapshot);
+  const playerId = snapshot.activePlayerId;
+  const opponentId = playerId === 1 ? 2 : 1;
+  const economy = snapshot.decks.progress_token.find(card => card.id === 3);
+  economy.location = opponentId;
+  economy.location_arg = 1;
+  const decree = snapshot.decks.decree.find(card => card.id === 8);
+  decree.location = 'board';
+  decree.location_arg = 11;
+  decree.type_arg = 1;
+  const cube = snapshot.decks.influence_cube.find(card => card.type === playerId);
+  cube.location = 'chamber1';
+  cube.location_arg = 1;
+  const wonderId = turn.gamedatas.gamestate.args.wondersSituation[playerId][0].wonder;
+  const options = await callRuntime({
+    type: 'payment_options',
+    snapshot,
+    action: 'actionConstructWonder',
+    data: { buildingId: availableBuilding(turn).building, wonderId },
+    viewerId: playerId,
+  });
+  assert.equal(options.ok, true, options.error);
+  assert.deepEqual(options.options, []);
 });
 
 test('constructing an unaffordable wonder returns the unchanged snapshot', async () => {
@@ -1355,6 +1569,53 @@ test('Property Fraud rejects Senator cards from the last row', async () => {
   assert.equal(result.ok, false);
   assert.deepEqual(result.snapshot, snapshot);
   assert.deepEqual(result.notifications, []);
+});
+
+test('Property Fraud free construction never requests or records a Decree payment', async () => {
+  const boot = await callRuntime({ type: 'bootstrap', seed: 10021 });
+  const snapshot = structuredClone(boot.snapshot);
+  const playerId = snapshot.activePlayerId;
+  const opponentId = playerId === 1 ? 2 : 1;
+  const building = snapshot.decks.building.find(card => card.id === 39);
+  const replaced = snapshot.decks.building.find(card => card.location === 'age1' && card.location_arg === 0);
+  replaced.location = 'box';
+  building.location = 'age1';
+  building.location_arg = 0;
+  snapshot.stateId = 40;
+  snapshot.globals.current_age = 1;
+  snapshot.globalVarchars[36] = JSON.stringify(['nextPlayerTurn']);
+  snapshot.players[playerId].player_coins = 10;
+  snapshot.players[opponentId].player_coins = 10;
+  const clay = snapshot.decks.building.find(card => card.id === 3);
+  clay.location = opponentId;
+  clay.location_arg = 1;
+  const economy = snapshot.decks.progress_token.find(card => card.id === 3);
+  economy.location = opponentId;
+  economy.location_arg = 1;
+  const decree = snapshot.decks.decree.find(card => card.id === 5);
+  decree.location = 'board';
+  decree.location_arg = 11;
+  decree.type_arg = 1;
+  const cube = snapshot.decks.influence_cube.find(card => card.type === playerId);
+  cube.location = 'chamber1';
+  cube.location_arg = 1;
+  const request = {
+    snapshot,
+    action: 'actionConstructBuilding',
+    data: { buildingId: building.id },
+    viewerId: playerId,
+  };
+
+  const options = await callRuntime({ type: 'payment_options', ...request });
+  assert.equal(options.ok, true, options.error);
+  assert.deepEqual(options.options, []);
+  assert.deepEqual(options.snapshot, snapshot);
+
+  const result = await callRuntime({ type: 'action', ...request });
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(result.canonicalActions, ['construct_building(buildingId=39)']);
+  assert.equal(result.snapshot.players[playerId].player_coins, 10);
+  assert.equal(result.snapshot.players[opponentId].player_coins, 10);
 });
 
 test('Coercion rejects matching-color cards outside the two players cities', async () => {

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from copy import deepcopy
@@ -18,7 +19,7 @@ from tools.ai.ppo.contract import (
 
 
 ROOT = Path(__file__).resolve().parents[3]
-BUILD_DIR = Path("/tmp/seven-wonders-duel-clang")
+BUILD_DIR = Path(os.environ.get("DUEL_AI_BUILD_DIR", "/tmp/seven-wonders-duel-clang"))
 
 
 def valid_runtime():

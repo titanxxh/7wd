@@ -56,11 +56,20 @@ final class LocalSevenWondersDuel extends SevenWondersDuel
         } else {
             throw new InvalidArgumentException('Payment options require a construction action');
         }
+        if ($action === 'actionConstructBuilding'
+            && $this->gamestate->state()['name'] === self::STATE_CONSTRUCT_LAST_ROW_BUILDING_NAME
+        ) {
+            return [];
+        }
         $candidates = [];
         foreach ([COINS, CLAY, WOOD, STONE, GLASS, PAPYRUS] as $symbol) {
             try {
                 \SWD\PaymentPlan::forceDecreeIgnoredResource($symbol, $item, $player->id);
                 $payment = $player->getPaymentPlan($item);
+                $totalCost = $payment->totalCost();
+                if ($totalCost > $player->getCoins(true)) {
+                    continue;
+                }
                 $tradeCost = 0;
                 foreach ($payment->steps as $step) {
                     if (!in_array($step->resource, [COINS, LINKED_BUILDING], true)) {
@@ -69,7 +78,7 @@ final class LocalSevenWondersDuel extends SevenWondersDuel
                 }
                 $candidates[] = [
                     'symbol' => $symbol,
-                    'totalCost' => $payment->totalCost(),
+                    'totalCost' => $totalCost,
                     'tradeCost' => $tradeCost,
                 ];
             } catch (BgaUserException) {
@@ -104,6 +113,9 @@ final class BgaRuntime
         if ($type === 'action') {
             return self::action($request);
         }
+        if ($type === 'canonical_action') {
+            return self::canonicalAction($request);
+        }
         if ($type === 'view') {
             return self::view($request);
         }
@@ -112,6 +124,9 @@ final class BgaRuntime
         }
         if ($type === 'payment_options') {
             return self::paymentOptions($request);
+        }
+        if ($type === 'replay') {
+            return self::replay($request);
         }
         if ($type !== 'bootstrap') {
             throw new InvalidArgumentException('Unknown runtime request type');
@@ -149,6 +164,76 @@ final class BgaRuntime
         ] + self::chanceData($chanceCursor);
     }
 
+    private static function replay(array $request): array
+    {
+        try {
+            $rootSeed = $request['rootSeed'] ?? null;
+            $history = $request['canonicalHistory'] ?? null;
+            $viewerId = $request['viewerId'] ?? null;
+            if (!is_int($rootSeed) || $rootSeed < 1 || $rootSeed > 2147483646
+                || !is_array($history) || !array_is_list($history) || count($history) > 512
+                || array_filter($history, fn ($action) => !is_string($action) || $action === '') !== []
+                || !is_int($viewerId) || !in_array($viewerId, [1, 2], true)
+            ) {
+                throw new InvalidArgumentException('Invalid replay request');
+            }
+
+            $result = self::handle([
+                'type' => 'bootstrap',
+                'seed' => $rootSeed,
+                'chance' => ['mode' => 'record'],
+                'rulesOnly' => true,
+            ]);
+            for ($index = 0; $index < count($history); $index++) {
+                $canonicalAction = $history[$index];
+                if (str_starts_with($canonicalAction, 'choose_payment_symbol(')) {
+                    throw new InvalidArgumentException('Payment selection must follow a construction action');
+                }
+                $paymentSymbol = null;
+                if (isset($history[$index + 1])
+                    && preg_match('/^choose_payment_symbol\((coin|clay|wood|stone|glass|papyrus)\)$/D', $history[$index + 1], $payment) === 1
+                ) {
+                    $paymentSymbol = $payment[1];
+                    $index++;
+                }
+                $actionId = array_search($canonicalAction, self::actionRegistry(), true);
+                if ($actionId === false) {
+                    throw new InvalidArgumentException('Replay action is not in the registry');
+                }
+                $actionRequest = [
+                    'type' => 'canonical_action',
+                    'snapshot' => $result['snapshot'],
+                    'viewerId' => $result['snapshot']['activePlayerId'],
+                    'actionId' => $actionId,
+                    'canonicalAction' => $canonicalAction,
+                    'rulesOnly' => true,
+                ];
+                if (!is_null($paymentSymbol)) {
+                    $actionRequest['paymentActionId'] = array_search($history[$index], self::actionRegistry(), true);
+                    $actionRequest['paymentCanonicalAction'] = $history[$index];
+                }
+                $result = self::handle($actionRequest);
+                if (!($result['ok'] ?? false)) {
+                    throw new RuntimeException($result['error'] ?? 'PHP replay failed');
+                }
+            }
+
+            return self::handle([
+                'type' => 'view',
+                'snapshot' => $result['snapshot'],
+                'viewerId' => $viewerId,
+                'rulesOnly' => ($request['rulesOnly'] ?? false) === true,
+            ]);
+        } catch (Throwable $error) {
+            return [
+                'ok' => false,
+                'notifications' => [],
+                'error' => $error->getMessage(),
+                'errorCategory' => self::errorCategory($error),
+            ];
+        }
+    }
+
     private static function action(array $request): array
     {
         $originalSnapshot = $request['snapshot'] ?? null;
@@ -183,8 +268,13 @@ final class BgaRuntime
             }
             APP_GameAction::setRequestData($request['data']);
             $paymentSymbol = $request['paymentSymbol'] ?? null;
+            $options = in_array($action, ['actionConstructBuilding', 'actionConstructWonder'], true)
+                ? $game->localPaymentOptions($action, $request['data'])
+                : [];
+            if (is_null($paymentSymbol) && $options !== []) {
+                throw new BgaUserException('A Decree payment symbol must be selected');
+            }
             if (!is_null($paymentSymbol)) {
-                $options = $game->localPaymentOptions($action, $request['data']);
                 if (!in_array($paymentSymbol, array_column($options, 'symbol'), true)) {
                     throw new BgaUserException('The selected payment symbol is not available');
                 }
@@ -210,6 +300,11 @@ final class BgaRuntime
             $gamedatas = $game->localGamedatas();
             $gamedatas['gamestate'] = $game->gamestate->state();
 
+            $canonicalAction = self::canonicalFromAction($action, $request['data']);
+            $canonicalActions = is_null($canonicalAction) ? null : [$canonicalAction];
+            if (!is_null($canonicalActions) && !is_null($paymentSymbol)) {
+                $canonicalActions[] = "choose_payment_symbol($paymentSymbol)";
+            }
             return [
                 'ok' => true,
                 'snapshot' => LocalStore::export(),
@@ -217,7 +312,10 @@ final class BgaRuntime
                 'refereeState' => $game->localRefereeState(),
                 'viewHtml' => self::viewHtml($request, $game),
                 'notifications' => $game->localNotifications(),
-            ] + self::chanceData($chanceCursor);
+            ] + self::chanceData($chanceCursor) + array_filter([
+                'canonicalAction' => $canonicalAction,
+                'canonicalActions' => $canonicalActions,
+            ], fn ($value) => !is_null($value));
         } catch (Throwable $error) {
             $chance = is_array($originalSnapshot['chance'] ?? null)
                 ? $originalSnapshot['chance']
@@ -234,6 +332,228 @@ final class BgaRuntime
                 'consumedChanceEvents' => [],
             ];
         }
+    }
+
+    private static function canonicalAction(array $request): array
+    {
+        $snapshot = $request['snapshot'] ?? null;
+        try {
+            if (!isset($request['actionId'])
+                || !is_int($request['actionId'])
+                || $request['actionId'] < 0
+                || $request['actionId'] >= 4512
+                || !isset($request['canonicalAction'])
+                || !is_string($request['canonicalAction'])
+            ) {
+                throw new InvalidArgumentException('Invalid canonical action request');
+            }
+            if (self::actionRegistry()[$request['actionId']] !== $request['canonicalAction']) {
+                throw new InvalidArgumentException('Action ID does not match canonical action');
+            }
+            if (array_key_exists('paymentSymbol', $request)) {
+                throw new InvalidArgumentException('Canonical payment must use its action contract');
+            }
+            $hasPaymentActionId = array_key_exists('paymentActionId', $request);
+            $hasPaymentCanonicalAction = array_key_exists('paymentCanonicalAction', $request);
+            if ($hasPaymentActionId !== $hasPaymentCanonicalAction) {
+                throw new InvalidArgumentException('Incomplete canonical payment action');
+            }
+            $expectedActions = [$request['canonicalAction']];
+            if ($hasPaymentActionId) {
+                if (!is_int($request['paymentActionId'])
+                    || $request['paymentActionId'] < 4506
+                    || $request['paymentActionId'] >= 4512
+                    || !is_string($request['paymentCanonicalAction'])
+                    || self::actionRegistry()[$request['paymentActionId']] !== $request['paymentCanonicalAction']
+                    || preg_match('/^choose_payment_symbol\((coin|clay|wood|stone|glass|papyrus)\)$/D', $request['paymentCanonicalAction'], $payment) !== 1
+                ) {
+                    throw new InvalidArgumentException('Invalid canonical payment action');
+                }
+                $request['paymentSymbol'] = $payment[1];
+                $expectedActions[] = $request['paymentCanonicalAction'];
+            }
+            [$action, $data] = self::decodeCanonicalAction($request['canonicalAction']);
+            $response = self::action(array_merge($request, [
+                'type' => 'action',
+                'action' => $action,
+                'data' => $data,
+            ]));
+            if (($response['ok'] ?? false) && ($response['canonicalAction'] ?? null) !== $request['canonicalAction']) {
+                throw new InvalidArgumentException('Canonical action does not match its controller data');
+            }
+            if (($response['ok'] ?? false) && ($response['canonicalActions'] ?? null) !== $expectedActions) {
+                throw new InvalidArgumentException('Canonical payment does not match its controller data');
+            }
+            return $response;
+        } catch (Throwable $error) {
+            $chance = is_array($snapshot['chance'] ?? null)
+                ? $snapshot['chance']
+                : ['tape' => [], 'cursor' => 0];
+            return [
+                'ok' => false,
+                'snapshot' => $snapshot,
+                'notifications' => [],
+                'error' => $error->getMessage(),
+                'errorCategory' => self::errorCategory($error),
+                'chanceScopeRegistryHash' => LocalStore::CHANCE_SCOPE_REGISTRY_HASH,
+                'chanceCursor' => $chance['cursor'] ?? 0,
+                'chanceTape' => $chance['tape'] ?? [],
+                'consumedChanceEvents' => [],
+            ];
+        }
+    }
+
+    private static function actionSchema(): array
+    {
+        static $schema = null;
+        if (is_null($schema)) {
+            $contents = file_get_contents('tools/ai/action_schema.json');
+            if ($contents === false) {
+                throw new RuntimeException('Action schema is unavailable');
+            }
+            $schema = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
+        }
+        return $schema;
+    }
+
+    private static function actionRegistry(): array
+    {
+        static $actions = null;
+        if (is_null($actions)) {
+            $contents = file_get_contents('cpp/generated/action_registry.cc');
+            if ($contents === false
+                || preg_match('/kActionStrings\{\{\R(.*?)\R\}\};/s', $contents, $registry) !== 1
+                || preg_match_all('/^\s*("(?:[^"\\\\]|\\\\.)*"),\s*$/m', $registry[1], $encoded) !== 4506
+            ) {
+                throw new RuntimeException('Action registry is unavailable');
+            }
+            $actions = array_map(
+                fn ($value) => json_decode($value, true, flags: JSON_THROW_ON_ERROR),
+                $encoded[1],
+            );
+            array_push(
+                $actions,
+                'choose_payment_symbol(coin)',
+                'choose_payment_symbol(clay)',
+                'choose_payment_symbol(wood)',
+                'choose_payment_symbol(stone)',
+                'choose_payment_symbol(glass)',
+                'choose_payment_symbol(papyrus)',
+            );
+        }
+        return $actions;
+    }
+
+    private static function family(string $field, string $value): ?array
+    {
+        foreach (self::actionSchema()['families'] as $family) {
+            if (($family[$field] ?? null) === $value) {
+                return $family;
+            }
+        }
+        return null;
+    }
+
+    private static function canonicalFromAction(string $action, array $data): ?string
+    {
+        $family = self::family('controller', $action);
+        if (is_null($family)) {
+            return null;
+        }
+        $fields = [];
+        foreach ($family['arguments'] as $argument) {
+            $name = $argument['name'];
+            if (!array_key_exists($name, $data)) {
+                if (($argument['optional'] ?? false) === true) {
+                    $fields[] = "$name=_";
+                    continue;
+                }
+                throw new InvalidArgumentException("Missing canonical action field: $name");
+            }
+            $value = $data[$name];
+            if ($name === 'offeringTokenIds') {
+                if (is_string($value)) {
+                    $value = $value === '' ? [] : explode(',', $value);
+                }
+                if (!is_array($value) || array_filter($value, fn ($item) => filter_var($item, FILTER_VALIDATE_INT) === false) !== []) {
+                    throw new InvalidArgumentException('Invalid offering token IDs');
+                }
+                $encoded = '[' . implode(',', array_map('intval', $value)) . ']';
+            } else {
+                if (is_bool($value)) {
+                    $value = (int) $value;
+                }
+                if (is_string($value) && preg_match('/^-?[0-9]+$/D', $value)) {
+                    $value = (int) $value;
+                }
+                if (!is_int($value)) {
+                    throw new InvalidArgumentException("Invalid canonical action field: $name");
+                }
+                if ($family['kind'] === 'select_start_player' && $name === 'playerId') {
+                    $value -= 1;
+                }
+                $encoded = (string) $value;
+            }
+            $fields[] = "$name=$encoded";
+        }
+        return $family['kind'] . '(' . implode(',', $fields) . ')';
+    }
+
+    private static function decodeCanonicalAction(string $canonical): array
+    {
+        if (!preg_match('/^([a-z][a-z0-9_]*)\((.*)\)$/D', $canonical, $match)) {
+            throw new InvalidArgumentException('Invalid canonical action');
+        }
+        $family = self::family('kind', $match[1]);
+        if (is_null($family)) {
+            throw new InvalidArgumentException('Unknown canonical action');
+        }
+        $encodedFields = [];
+        $start = 0;
+        $depth = 0;
+        for ($index = 0; $index < strlen($match[2]); $index++) {
+            if ($match[2][$index] === '[') {
+                $depth++;
+            } elseif ($match[2][$index] === ']') {
+                $depth--;
+            } elseif ($match[2][$index] === ',' && $depth === 0) {
+                $encodedFields[] = substr($match[2], $start, $index - $start);
+                $start = $index + 1;
+            }
+        }
+        if ($match[2] !== '') {
+            $encodedFields[] = substr($match[2], $start);
+        }
+        if ($depth !== 0 || count($encodedFields) !== count($family['arguments'])) {
+            throw new InvalidArgumentException('Invalid canonical action fields');
+        }
+        $data = [];
+        foreach ($family['arguments'] as $index => $argument) {
+            $prefix = $argument['name'] . '=';
+            $encoded = $encodedFields[$index];
+            if (!str_starts_with($encoded, $prefix)) {
+                throw new InvalidArgumentException('Invalid canonical action field order');
+            }
+            $value = substr($encoded, strlen($prefix));
+            if ($value === '_' && ($argument['optional'] ?? false) === true) {
+                continue;
+            }
+            if ($argument['name'] === 'offeringTokenIds') {
+                if (!preg_match('/^\[(?:[0-9]+(?:,[0-9]+)*)?\]$/D', $value)) {
+                    throw new InvalidArgumentException('Invalid offering token IDs');
+                }
+                $data[$argument['name']] = substr($value, 1, -1);
+                continue;
+            }
+            if (!preg_match('/^-?[0-9]+$/D', $value)) {
+                throw new InvalidArgumentException('Invalid canonical action value');
+            }
+            $data[$argument['name']] = (int) $value;
+        }
+        if ($family['kind'] === 'select_start_player') {
+            $data['playerId'] += 1;
+        }
+        return [$family['controller'], $data];
     }
 
     private static function view(array $request): array
@@ -278,7 +598,28 @@ final class BgaRuntime
         $snapshot = $request['snapshot'] ?? null;
         $candidates = $request['candidates'] ?? null;
         $viewerId = $request['viewerId'] ?? null;
-        if (!is_array($snapshot) || !is_array($candidates) || count($candidates) > 5000) {
+        if (!is_array($snapshot)) {
+            throw new InvalidArgumentException('Invalid action validation request');
+        }
+        if (is_null($candidates)) {
+            LocalStore::load($snapshot);
+            $state = (new LocalSevenWondersDuel())->gamestate->state();
+            $possibleActions = $state['possibleactions'] ?? [];
+            if (!is_array($possibleActions)) {
+                throw new InvalidArgumentException('Invalid action validation request');
+            }
+            $candidates = [];
+            foreach (array_slice(self::actionRegistry(), 0, 4506) as $canonical) {
+                [$action, $data] = self::decodeCanonicalAction($canonical);
+                $family = self::family('controller', $action);
+                if (in_array($action, $possibleActions, true)
+                    && self::candidateMatchesArgs($family['kind'], $data, $state, $snapshot)
+                ) {
+                    $candidates[] = ['key' => $canonical, 'action' => $action, 'data' => $data];
+                }
+            }
+        }
+        if (!is_array($candidates) || count($candidates) > 5000) {
             throw new InvalidArgumentException('Invalid action validation request');
         }
         $validationSnapshot = $snapshot;
@@ -327,6 +668,45 @@ final class BgaRuntime
             'snapshot' => $snapshot,
             'legal' => $legal,
         ] + self::chanceData(LocalStore::chanceCursor());
+    }
+
+    private static function candidateMatchesArgs(string $kind, array $data, array $state, array $snapshot): bool
+    {
+        $args = $state['args'] ?? [];
+        if ($kind === 'choose_divinity_from_deck') {
+            return array_key_exists('divinityIdToTop', $data) === (count($args['divinities'] ?? []) > 2);
+        }
+        if (($state['name'] ?? null) !== 'playerTurn') {
+            return true;
+        }
+        $available = [];
+        foreach ($args['draftpool']['cards'] ?? [] as $card) {
+            if (($card['available'] ?? false) && array_key_exists('building', $card)) {
+                $available[] = $card['building'];
+            }
+        }
+        if (in_array($kind, ['construct_building', 'discard_building'], true)) {
+            return in_array($data['buildingId'], $available, true);
+        }
+        if ($kind === 'construct_wonder') {
+            $wonders = [];
+            foreach ($args['wondersSituation'][$snapshot['activePlayerId']] ?? [] as $wonder) {
+                if (!$wonder['constructed']) {
+                    $wonders[] = $wonder['wonder'];
+                }
+            }
+            return in_array($data['buildingId'], $available, true)
+                && in_array($data['wonderId'], $wonders, true);
+        }
+        if ($kind === 'prepare_conspiracy') {
+            $conspiracies = [];
+            foreach ($args['_private']['myConspiracies'] ?? [] as $card) {
+                $conspiracies[] = $card['id'];
+            }
+            return in_array($data['buildingId'], $available, true)
+                && in_array($data['conspiracyId'], $conspiracies, true);
+        }
+        return true;
     }
 
     private static function paymentOptions(array $request): array

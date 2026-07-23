@@ -1,9 +1,19 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import {
+  aiPolicies,
+  defaultPpoPolicyPath,
+  policyContract,
+  ppo50mPolicy,
+} from './ai-session.mjs';
+import { AiWorker, AiWorkerError } from './ai-worker.mjs';
 
 const projectRoot = resolve(fileURLToPath(new URL('../', import.meta.url)));
 export const phpRuntimeBodyLimit = 1024 * 1024;
@@ -45,6 +55,14 @@ function requestPath(requestTarget) {
 
 export function isPhpRuntimePath(requestTarget) {
   return requestPath(requestTarget) === '/local/php-runtime';
+}
+
+export function isAiPoliciesPath(requestTarget) {
+  return requestPath(requestTarget) === '/local/ai-policies';
+}
+
+export function isAiActionPath(requestTarget) {
+  return requestPath(requestTarget) === '/local/ai-action';
 }
 
 export function resolveStaticPath(requestTarget) {
@@ -189,9 +207,53 @@ function servePhpRuntime(request, response, { acquireRuntime, runtimeTimeoutMs }
   });
 }
 
+async function readJsonBody(request) {
+  const contentLength = Number(request.headers['content-length'] ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > phpRuntimeBodyLimit) {
+    request.resume();
+    throw new AiWorkerError('invalid_request', 'AI request body is too large');
+  }
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of request) {
+    bytes += chunk.length;
+    if (bytes > phpRuntimeBodyLimit) {
+      throw new AiWorkerError('invalid_request', 'AI request body is too large');
+    }
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new AiWorkerError('invalid_request', 'AI request body must be JSON');
+  }
+}
+
+function matchesPolicy(policy, expected) {
+  const contract = policyContract(expected);
+  return policy !== null
+    && typeof policy === 'object'
+    && !Array.isArray(policy)
+    && Object.keys(policy).sort().join('\0') === Object.keys(contract).sort().join('\0')
+    && Object.entries(contract).every(([key, value]) => policy[key] === value);
+}
+
+function sha256File(path) {
+  return new Promise((resolveHash, rejectHash) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(path);
+    stream.on('error', rejectHash);
+    stream.on('data', chunk => hash.update(chunk));
+    stream.on('end', () => resolveHash(hash.digest('hex')));
+  });
+}
+
 export function createServer({
   runtimeTimeoutMs = defaultRuntimeTimeoutMs,
   runtimeConcurrencyLimit = defaultRuntimeConcurrencyLimit,
+  aiRunnerPath = process.env.DUEL_AI_RUNNER || '/tmp/seven-wonders-duel-clang/duel_evaluation_runner',
+  ppoPolicyPath = process.env.PPO_POLICY_PATH || defaultPpoPolicyPath,
+  hashPolicyFile = sha256File,
 } = {}) {
   let activeRuntimeRequests = 0;
   const acquireRuntime = () => {
@@ -204,10 +266,138 @@ export function createServer({
       activeRuntimeRequests -= 1;
     };
   };
+  const policies = aiPolicies.map(policy => policy.id === ppo50mPolicy.id
+    ? { ...policy, runnerToken: ppoPolicyPath }
+    : policy);
+  const workers = new Map();
+  const discardWorker = (policy, instance) => {
+    if (workers.get(policy.id) !== instance) return;
+    workers.delete(policy.id);
+    instance.close();
+  };
+  const discardPolicyWorker = policy => {
+    const worker = workers.get(policy.id);
+    if (worker) discardWorker(policy, worker);
+  };
+  const acquireWorker = expected => {
+    let worker = workers.get(expected.id);
+    if (!worker) {
+      worker = new AiWorker({
+        runnerPath: aiRunnerPath,
+        policy: expected,
+      });
+      workers.set(expected.id, worker);
+    }
+    return worker;
+  };
+  const preflightPolicy = async policy => {
+    if (policy.id === ppo50mPolicy.id) {
+      let actualHash;
+      try {
+        actualHash = await hashPolicyFile(policy.runnerToken);
+      } catch (error) {
+        throw new AiWorkerError(
+          'policy_unavailable',
+          `50M PPO checkpoint is unavailable at ${policy.runnerToken}: ${error.message}. Set PPO_POLICY_PATH to the checkpoint.`,
+        );
+      }
+      if (actualHash !== policy.policyHash) {
+        throw new AiWorkerError(
+          'policy_unavailable',
+          `50M PPO SHA256 mismatch: expected ${policy.policyHash}, received ${actualHash}. Set PPO_POLICY_PATH to the validated checkpoint.`,
+        );
+      }
+    }
+    return policy;
+  };
+  const verifyPolicy = async policy => {
+    let worker = workers.get(policy.id);
+    if (!worker) {
+      await preflightPolicy(policy);
+      worker = acquireWorker(policy);
+    }
+    try {
+      await worker.start();
+      return worker;
+    } catch (error) {
+      discardWorker(policy, worker);
+      throw error;
+    }
+  };
   const server = http.createServer((request, response) => {
     const requestTarget = request.url ?? '/';
     if (isPhpRuntimePath(requestTarget)) {
       servePhpRuntime(request, response, { acquireRuntime, runtimeTimeoutMs });
+      return;
+    }
+    if (isAiPoliciesPath(requestTarget)) {
+      if (request.method !== 'GET') {
+        send(response, 405, 'Method Not Allowed', { allow: 'GET' });
+        return;
+      }
+      const verifyId = new URL(requestTarget, 'http://localhost').searchParams.get('verify');
+      if (verifyId !== null && !policies.some(policy => policy.id === verifyId)) {
+        send(response, 400, JSON.stringify({ ok: false, error: 'Unknown AI policy' }), {
+          'content-type': 'application/json; charset=utf-8',
+        });
+        return;
+      }
+      Promise.all(policies.map(async policy => {
+        try {
+          await preflightPolicy(policy);
+          if (policy.id === verifyId) await verifyPolicy(policy);
+          return { ...policyContract(policy), available: true };
+        } catch (error) {
+          return { ...policyContract(policy), available: false, reason: error.message };
+        }
+      })).then(statuses => {
+        send(response, 200, JSON.stringify({
+          ok: true,
+          policies: statuses,
+        }), { 'content-type': 'application/json; charset=utf-8' });
+      });
+      return;
+    }
+    if (isAiActionPath(requestTarget)) {
+      if (request.method !== 'POST') {
+        send(response, 405, 'Method Not Allowed', { allow: 'POST' });
+        return;
+      }
+      readJsonBody(request).then(async body => {
+        const policy = policies.find(candidate => matchesPolicy(body?.policy, candidate));
+        if (!policy
+            || !body.request
+            || typeof body.request !== 'object'
+            || Array.isArray(body.request)
+            || Object.hasOwn(body.request, 'snapshot')) {
+          throw new AiWorkerError('invalid_request', 'Invalid AI action request');
+        }
+        if (request.headers['x-local-ai-restart'] === '1') discardPolicyWorker(policy);
+        let worker = workers.get(policy.id);
+        if (!worker) {
+          await preflightPolicy(policy);
+          worker = acquireWorker(policy);
+        }
+        try {
+          const payload = await worker.request(body.request);
+          if (!payload.ok) discardWorker(policy, worker);
+          return payload;
+        } catch (error) {
+          discardWorker(policy, worker);
+          throw error;
+        }
+      }).then(payload => {
+        send(response, 200, JSON.stringify(payload), {
+          'content-type': 'application/json; charset=utf-8',
+        });
+      }).catch(error => {
+        const code = error instanceof AiWorkerError ? error.code : 'worker_failed';
+        send(response, code === 'invalid_request' ? 400 : 503, JSON.stringify({
+          ok: false,
+          request_id: null,
+          error: { code, message: error.message },
+        }), { 'content-type': 'application/json; charset=utf-8' });
+      });
       return;
     }
 
@@ -231,6 +421,10 @@ export function createServer({
     }).catch(() => {
         send(response, 404, 'Not Found');
     });
+  });
+  server.on('close', () => {
+    for (const worker of workers.values()) worker.close();
+    workers.clear();
   });
   server.requestTimeout = defaultRuntimeTimeoutMs;
   return server;

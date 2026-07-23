@@ -20,6 +20,122 @@ body#ebd-body {
   font-family: Georgia, "Times New Roman", serif;
 }
 
+.local-ai-setup,
+.local-payment-choice {
+  width: min(28rem, calc(100vw - 2rem));
+  padding: 1.5rem;
+  border: 1px solid var(--local-brass);
+  color: var(--local-ink);
+  background: var(--local-slate-raised);
+  box-shadow: 0 1.5rem 5rem rgb(0 0 0 / 0.55);
+}
+
+.local-ai-setup::backdrop,
+.local-payment-choice::backdrop {
+  background: rgb(10 13 14 / 0.78);
+  backdrop-filter: blur(3px);
+}
+
+.local-ai-setup h2,
+.local-payment-choice h2 {
+  margin: 0.35rem 0 1rem;
+  color: var(--local-brass-light);
+  font-size: 1.45rem;
+}
+
+.local-ai-kicker {
+  color: var(--local-muted);
+  font: 600 0.68rem/1 ui-monospace, "Cascadia Mono", monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.local-ai-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.9rem;
+  border: 1px solid rgb(194 154 85 / 0.45);
+  background: var(--local-slate);
+  cursor: pointer;
+}
+
+.local-ai-option + .local-ai-option {
+  margin-top: 0.55rem;
+}
+
+.local-ai-option input:disabled + span {
+  opacity: 0.55;
+}
+
+.local-ai-option input:disabled {
+  cursor: not-allowed;
+}
+
+.local-ai-option span {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.local-ai-option small,
+.local-ai-setup-error {
+  color: var(--local-muted);
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+}
+
+.local-ai-option [data-policy-reason]:not(:empty) {
+  color: var(--local-danger);
+}
+
+.local-ai-setup-error {
+  min-height: 1.2rem;
+  color: var(--local-danger);
+  font-size: 0.78rem;
+}
+
+.local-ai-setup > button {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--local-brass-light);
+  color: var(--local-slate);
+  background: var(--local-brass-light);
+  font: 700 0.8rem/1 ui-monospace, "Cascadia Mono", monospace;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.local-ai-setup > button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.local-payment-choice p,
+.local-payment-status {
+  color: var(--local-muted);
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+}
+
+.local-payment-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin-top: 1rem;
+}
+
+.local-payment-options button {
+  padding: 0.8rem;
+  border: 1px solid var(--local-brass);
+  color: var(--local-ink);
+  background: var(--local-slate);
+  font: 700 0.78rem/1.2 ui-monospace, "Cascadia Mono", monospace;
+  cursor: pointer;
+}
+
+.local-payment-options button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
 .local-runtime-bar {
   position: sticky;
   z-index: 1000;
@@ -224,6 +340,68 @@ body#ebd-body {
   white-space: pre-wrap;
 }
 
+.local-ai-paused {
+  position: fixed;
+  z-index: 1900;
+  inset: 0;
+  display: grid;
+  padding: 1rem;
+  place-items: center;
+  background: rgb(10 13 14 / 0.58);
+  backdrop-filter: blur(2px);
+}
+
+.local-ai-paused[hidden] {
+  display: none;
+}
+
+.local-ai-paused-card {
+  width: min(30rem, calc(100vw - 2rem));
+  padding: 1.5rem;
+  border: 1px solid var(--local-danger);
+  color: var(--local-ink);
+  background: var(--local-slate-raised);
+  box-shadow: 0 1.5rem 5rem rgb(0 0 0 / 0.55);
+}
+
+.local-ai-paused h2 {
+  margin: 0.35rem 0 0.75rem;
+  color: var(--local-danger);
+  font-size: 1.45rem;
+}
+
+.local-ai-paused p {
+  color: var(--local-muted);
+  font: 0.8rem/1.5 ui-monospace, "Cascadia Mono", monospace;
+}
+
+.local-ai-paused-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+
+.local-ai-paused-actions button {
+  min-height: 2.5rem;
+  padding: 0.6rem;
+  border: 1px solid var(--local-brass);
+  color: var(--local-ink);
+  background: var(--local-slate);
+  font: 700 0.72rem/1.2 ui-monospace, "Cascadia Mono", monospace;
+  cursor: pointer;
+}
+
+.local-ai-paused-actions button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.local-ai-paused-actions button:focus-visible {
+  outline: 3px solid var(--local-brass-light);
+  outline-offset: 3px;
+}
+
 @media (max-width: 720px) {
   .local-runtime-bar {
     grid-template-columns: auto 1fr auto;
@@ -240,6 +418,10 @@ body#ebd-body {
   .local-player-boards {
     align-items: stretch;
     flex-direction: column;
+    grid-template-columns: 1fr;
+  }
+
+  .local-ai-paused-actions {
     grid-template-columns: 1fr;
   }
 }

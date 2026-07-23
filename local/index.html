@@ -16,7 +16,7 @@
       <strong>Seven Wonders Duel</strong>
     </div>
     <dl class="local-runtime-readout">
-      <div><dt>Viewer</dt><dd id="local-active-player">Starting…</dd></div>
+      <div><dt>Human</dt><dd id="local-active-player">Not seated</dd></div>
       <div><dt>State</dt><dd id="local-game-state">Bootstrap</dd></div>
     </dl>
     <button id="local-new-game" type="button">New game</button>
@@ -26,6 +26,7 @@
     <div>
       <strong id="pagemaintitletext">Preparing the local table</strong>
       <span id="gameaction_status"></span>
+      <span id="local-payment-status" class="local-payment-status" role="status" aria-live="polite"></span>
     </div>
     <div id="generalactions" aria-label="Available actions"></div>
   </section>
@@ -34,12 +35,12 @@
     <aside id="player_boards" class="local-player-boards" aria-label="Players">
       <section id="overall_player_board_1" class="local-player-board">
         <img id="avatar_1" src="/img/game_icon.png" alt="Player 1 avatar">
-        <div><strong id="player_name_1">Player 1</strong><span>South seat</span></div>
+        <div><strong id="player_name_1">Player 1</strong><span id="local-seat-1">South seat</span></div>
         <span id="player_score_1" class="local-score">0</span>
       </section>
       <section id="overall_player_board_2" class="local-player-board">
         <img id="avatar_2" src="/img/game_icon.png" alt="Player 2 avatar">
-        <div><strong id="player_name_2">Player 2</strong><span>North seat</span></div>
+        <div><strong id="player_name_2">Player 2</strong><span id="local-seat-2">North seat</span></div>
         <span id="player_score_2" class="local-score">0</span>
       </section>
     </aside>
@@ -49,6 +50,61 @@
   </div>
 
   <pre id="local-runtime-error" class="local-runtime-error" role="alert" hidden></pre>
+  <section id="local-ai-paused" class="local-ai-paused" role="alert" aria-live="assertive" hidden>
+    <div class="local-ai-paused-card" aria-labelledby="local-ai-paused-title" aria-describedby="local-ai-paused-message">
+      <div class="local-ai-kicker">AI turn paused</div>
+      <h2 id="local-ai-paused-title">AI turn paused</h2>
+      <p id="local-ai-paused-message"></p>
+      <div class="local-ai-paused-actions">
+        <button id="local-ai-retry" type="button">Retry same decision</button>
+        <button id="local-ai-paused-new-game" type="button">Start new match</button>
+      </div>
+    </div>
+  </section>
+  <dialog id="local-payment-choice" class="local-payment-choice" aria-labelledby="local-payment-title" aria-describedby="local-payment-description">
+    <div class="local-ai-kicker">Decree payment</div>
+    <h2 id="local-payment-title">Choose a payment symbol</h2>
+    <p id="local-payment-description">Choose one legal symbol to ignore. Construction and payment will be saved together.</p>
+    <div id="local-payment-options" class="local-payment-options"></div>
+  </dialog>
+  <dialog id="local-ai-setup" class="local-ai-setup" aria-labelledby="local-ai-setup-title">
+    <div class="local-ai-kicker">Local match</div>
+    <h2 id="local-ai-setup-title">Choose your AI opponent</h2>
+    <label class="local-ai-option">
+      <input type="radio" name="local-ai" value="uniform">
+      <span>
+        <strong>Uniform</strong>
+        <small>Samples deterministically from the current legal actions.</small>
+        <small data-policy-reason="uniform"></small>
+      </span>
+    </label>
+    <label class="local-ai-option">
+      <input type="radio" name="local-ai" value="ppo-50m">
+      <span>
+        <strong>50M PPO</strong>
+        <small>Runs the validated 50M TorchScript checkpoint.</small>
+        <small data-policy-reason="ppo-50m"></small>
+      </span>
+    </label>
+    <label class="local-ai-option">
+      <input type="radio" name="local-ai" value="greedy:v1" checked>
+      <span>
+        <strong>Greedy v1</strong>
+        <small>Uses the existing deterministic greedy policy.</small>
+        <small data-policy-reason="greedy:v1"></small>
+      </span>
+    </label>
+    <label class="local-ai-option">
+      <input type="radio" name="local-ai" value="one_step:v1">
+      <span>
+        <strong>One-step v1</strong>
+        <small>Uses the existing deterministic one-step policy.</small>
+        <small data-policy-reason="one_step:v1"></small>
+      </span>
+    </label>
+    <p id="local-ai-setup-error" class="local-ai-setup-error" role="alert" aria-live="assertive"></p>
+    <button id="local-ai-start" type="button">Draw seat &amp; start</button>
+  </dialog>
   <script src="/local/bga-shim.js"></script>
   <script type="module" src="/local/boot.js"></script>
 </body>

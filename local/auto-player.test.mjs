@@ -151,6 +151,27 @@ test('divinity and age starter choices use viewer-visible data', () => {
   });
 });
 
+test('Divine Theater choices use only the exposed deck and divinity candidates', () => {
+  assert.deepEqual(chooseAction(view('chooseDivinityDeck', {
+    deckCounts: { 1: 0, 2: 3, 3: 2 },
+  }), 'coverage', []), {
+    action: 'actionChooseDivinityDeck',
+    data: { type: 2 },
+  });
+  assert.deepEqual(chooseAction(view('chooseDivinityFromDeck', {
+    divinities: { 9: { id: 9 }, 4: { id: 4 }, 7: { id: 7 } },
+  }), 'coverage', []), {
+    action: 'actionChooseDivinityFromDeck',
+    data: { divinityId: 4, divinityIdToTop: 7 },
+  });
+  assert.deepEqual(chooseAction(view('chooseEnkiProgressToken', {
+    enkiProgressTokenIds: [8, 3, 6],
+  }), 'coverage', []), {
+    action: 'actionChooseEnkiProgressToken',
+    data: { progressTokenId: 3 },
+  });
+});
+
 test('private progress token lock chooses the first visible card', () => {
   assert.deepEqual(chooseAction(view('lockProgressToken', {
     _private: { progressTokensFromBox: { 4: { id: 4 }, 8: { id: 8 } } },
@@ -236,6 +257,12 @@ test('observed military and political states choose legal neutral actions', () =
   assert.deepEqual(chooseAction(view('triggerUnpreparedConspiracy'), 'political', []), {
     action: 'actionSkipTriggerUnpreparedConspiracy',
     data: {},
+  });
+  assert.deepEqual(chooseAction(view('placeMinervaToken', {
+    militaryTrack: { conflictPawn: -9 },
+  }), 'coverage', []), {
+    action: 'actionPlaceMinervaToken',
+    data: { position: -8 },
   });
 });
 

@@ -238,6 +238,8 @@ if(SEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER)
     cpp/game/seven_wonders_duel.cc
     cpp/generated/action_registry.cc
     cpp/generated/material_data.cc
+    cpp/testing/duel_subgame.cc
+    cpp/testing/duel_subgame_fixtures.cc
   )
   target_include_directories(
     duel_evaluation_runner

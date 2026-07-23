@@ -538,6 +538,27 @@
   window.localBga = {
     activePlayerId: null,
     loadAmdModule,
+    beginEventScope() {
+      const scope = {
+        eventHandles: eventHandles.splice(0),
+        subscriptions: new Map(
+          [...subscriptions].map(([name, entries]) => [name, [...entries]]),
+        ),
+      };
+      subscriptions.clear();
+      return scope;
+    },
+    commitEventScope(scope) {
+      scope.eventHandles.forEach(dojo.disconnect);
+    },
+    rollbackEventScope(scope) {
+      eventHandles.splice(0).forEach(dojo.disconnect);
+      eventHandles.push(...scope.eventHandles);
+      subscriptions.clear();
+      for (const [name, entries] of scope.subscriptions) {
+        subscriptions.set(name, entries);
+      }
+    },
     resetEvents() {
       eventHandles.splice(0).forEach(dojo.disconnect);
       subscriptions.clear();

@@ -85,7 +85,7 @@ inline constexpr std::array<std::size_t, kMaterialKindCount> kMaterialCategoryCo
     16, 91, 15, 16, 16, 16, 10, 3
 }};
 inline constexpr std::string_view kMaterialSha256 = "dd15a1e9076ee6dac3e33b43138774c3d7d8117fa551ce3be8a7f1fe61496a1d";
-inline constexpr std::string_view kMaterialInputSha256 = "c3a5480e56e41826a17232503ee676784774c329582a70507f9757c3f06169bc";
+inline constexpr std::string_view kMaterialInputSha256 = "59eb02ee549720cde8c68157b353df8b234fa03b7859b7e664dcafbe64537833";
 inline constexpr std::string_view kWonderContractSha256 = "ad0ef371db4bbcee70a366bca22f68a767c439ffa9835ecbd8f5ef1d8bb08a52";
 inline constexpr std::array<std::string_view, kMaterialKindCount> kMaterialCategorySha256{{
     "1802eef8041bf42a9c01ce1fde78c116e31ff67b4034c84d91ed2186fb441ca5", "5ceb5364fa0ab5e6bfa4213c9011d2a080432b86807a88094138239fde0d376e", "9d36554577a1508078548ea8ba006fc5d5ff57f3417611e11fed427a0ea5fc57", "19126f2601afad6b595ddea8b8d047e5fff92908315d18873881b5886c39f0fb", "6a8d4bc10f0b79f19850521d4217840d322e2c2a57930a6aa1bafe2da5500043", "cd3382da54dded09b896ebb9f827b90749534288273cb194bd1ac5f6ce2f2c14", "b619acac69c581509be1fa4554ef8265d387408a3938f2df45fdf9a78fe0f215", "a07f297e0704e31e22ffd711c4a8790f91815318196495ebb3d015d39211379f"

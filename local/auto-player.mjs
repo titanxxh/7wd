@@ -171,8 +171,28 @@ export function chooseAction(view, profile, trace) {
       .find(candidate => args.senateSituation.chambers[candidate][opponentId] > 0);
     return { action: 'actionRemoveInfluence', data: { chamber } };
   }
+  if (name === 'placeMinervaToken') {
+    const position = Array.from({ length: 19 }, (_, index) => index - 9)
+      .find(candidate => candidate !== Number(args.militaryTrack.conflictPawn));
+    return { action: 'actionPlaceMinervaToken', data: { position } };
+  }
   if (name === 'triggerUnpreparedConspiracy') {
     return { action: 'actionSkipTriggerUnpreparedConspiracy', data: {} };
+  }
+  if (name === 'chooseDivinityDeck') {
+    const type = Object.entries(args.deckCounts)
+      .filter(([, count]) => count > 0)
+      .map(([candidate]) => Number(candidate))
+      .sort((left, right) => left - right)[0];
+    return { action: 'actionChooseDivinityDeck', data: { type } };
+  }
+  if (name === 'chooseDivinityFromDeck') {
+    const ids = Object.keys(args.divinities)
+      .map(Number)
+      .sort((left, right) => left - right);
+    const data = { divinityId: ids[0] };
+    if (ids.length > 2) data.divinityIdToTop = ids[1];
+    return { action: 'actionChooseDivinityFromDeck', data };
   }
   if (name === 'chooseAndPlaceDivinity') {
     const occupied = new Set(Object.keys(args.divinitiesSituation.spaces).map(Number));
@@ -197,6 +217,11 @@ export function chooseAction(view, profile, trace) {
     const tokens = Object.values(args._private.progressTokensFromBox);
     const progressToken = tokens.find(card => profile === 'scientific' && card.id === 4) ?? tokens[0];
     return { action: 'actionChooseProgressTokenFromBox', data: { progressTokenId: progressToken.id } };
+  }
+  if (name === 'chooseEnkiProgressToken') {
+    const progressTokenId = [...args.enkiProgressTokenIds]
+      .sort((left, right) => left - right)[0];
+    return { action: 'actionChooseEnkiProgressToken', data: { progressTokenId } };
   }
   if (name === 'lockProgressToken') {
     const progressToken = Object.values(args._private.progressTokensFromBox)[0];
@@ -403,12 +428,24 @@ export async function playDeterministicGame({ callRuntime, seed, profile, maxSte
     const entry = { step, state: view.gamedatas.gamestate.name, viewerId, ...choice };
     history.push(entry);
     entry.privateIsolated = await verifyPrivateIsolation(callRuntime, result.snapshot, view, viewerId, history);
+    const payment = ['actionConstructBuilding', 'actionConstructWonder'].includes(choice.action)
+      ? await callRuntime({
+        type: 'payment_options',
+        snapshot: result.snapshot,
+        action: choice.action,
+        data: choice.data,
+        viewerId,
+      })
+      : { ok: true, options: [] };
+    if (!payment.ok) throw diagnosticError(payment.error, seed, history);
+    const paymentSymbol = payment.options[0]?.symbol;
     result = await callRuntime({
       type: 'action',
       snapshot: result.snapshot,
       action: choice.action,
       data: choice.data,
       viewerId,
+      ...(paymentSymbol === undefined ? {} : { paymentSymbol }),
     });
     if (!result.ok) throw diagnosticError(result.error, seed, history);
     entry.succeeded = true;
