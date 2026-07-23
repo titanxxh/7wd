@@ -988,17 +988,17 @@ std::string OneStepCanonicalBytes() {
 }
 
 constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
-    {"ismcts:l0", 0, 8, 256, 1, 0, 0},
-    {"ismcts:l1", 256, 8, 256, 2, 128, 1.0 / 256.0},
-    {"ismcts:l2", 256, 8, 256, 2, 128, 1.0 / 128.0},
-    {"ismcts:l3", 256, 8, 256, 2, 128, 1.0 / 64.0},
+    {"ismcts:l0", 0, 8, 256, 1, 0, 0, 0},
+    {"ismcts:l1", 256, 8, 256, 2, 128, 1.0 / 256.0, 1.0 / 8.0},
+    {"ismcts:l2", 256, 8, 256, 2, 128, 1.0 / 256.0, 1.0 / 4.0},
+    {"ismcts:l3", 256, 8, 256, 2, 128, 1.0 / 256.0, 1.0 / 2.0},
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "8c18d2dce6ab859ac4683e97de87b2c6c91ad3be1ffd8d5acab93dafbc12bceb",
-    "c78900225d9853a9ef4803ecaa22a112f281f2451d5caeaa92da3d57062372e1",
-    "5381448340dba24f38378248298309114f20eceb632bdde60b6650f7b26356d4",
-    "301ee43673e99128182d3c4338a3604b11f81963e4f6ca97772d147c42183023",
+    "6caa9897cc86d12cc9ab2df90567b427248ea13274ab0bbb2cc0fb835f197cd6",
+    "38d19912e2c9a480d3cd8970c8c737add52202493da05d9f92917a65a33546c0",
+    "a4fe9a8cf5c11ec90470376f885e17821b11fe5d16e26af6a590c2cd2c0951cc",
+    "608674a5d3592dd89da83d548332a2c17094c8261f3b12f86f89964b4579778d",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {
@@ -1011,6 +1011,18 @@ std::string RootOverrideMarginCanonical(double value) {
   if (value == 1.0 / 64.0)
     return "1/64";
   throw std::logic_error("invalid ISMCTS root override margin");
+}
+
+std::string UctExplorationCanonical(double value) {
+  if (value == 0)
+    return "0";
+  if (value == 1.0 / 8.0)
+    return "1/8";
+  if (value == 1.0 / 4.0)
+    return "1/4";
+  if (value == 1.0 / 2.0)
+    return "1/2";
+  throw std::logic_error("invalid ISMCTS UCT exploration");
 }
 
 std::vector<std::pair<std::size_t, std::uint64_t>>
@@ -1624,7 +1636,8 @@ std::array<double, 2> SearchLeafValue(
       heuristic.EvaluateState(state, 1).Total());
 }
 
-std::size_t SelectSearchAction(SearchNode& node, bool& expanded) {
+std::size_t SelectSearchAction(SearchNode& node, double uct_exploration,
+                               bool& expanded) {
   for (std::size_t index = 0; index < node.actions.size(); ++index) {
     if (node.actions[index].visits == 0) {
       expanded = true;
@@ -1638,7 +1651,7 @@ std::size_t SelectSearchAction(SearchNode& node, bool& expanded) {
     const SearchActionStats& action = node.actions[index];
     const double mean = action.value_sum / action.visits;
     const double score =
-        mean + std::sqrt(2.0) *
+        mean + uct_exploration *
                    std::sqrt(std::log(static_cast<double>(node.visits)) /
                              static_cast<double>(action.visits));
     if (!std::isfinite(score)) {
@@ -1764,7 +1777,8 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
       }
       action_index = std::distance(node.actions.begin(), found);
     } else {
-      action_index = SelectSearchAction(node, expanded);
+      action_index =
+          SelectSearchAction(node, config.uct_exploration, expanded);
     }
     path.push_back({&node, action_index});
     ApplySimulationAction(*state, node.actions[action_index].action,
@@ -2064,6 +2078,7 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
       {"simulation_schedule_id", protocol::kIsmctsScheduleId},
       {"simulations", simulations},
       {"ternary_greedy_head_nodes", metrics.ternary_greedy_head_nodes},
+      {"uct_exploration", config.uct_exploration},
   };
   return {selected->action, detail.dump()};
 }
@@ -2199,7 +2214,7 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v17\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v19\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -2226,7 +2241,8 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "\nsimulations=" + std::to_string(config.simulations) +
          "\nmaximum-choice-depth=" +
          std::to_string(config.maximum_choice_depth) +
-         "\nuct=sqrt(2)\nbranching-node=multi-action-choice-v1\n"
+         "\nuct=" + UctExplorationCanonical(config.uct_exploration) +
+         "\nbranching-node=multi-action-choice-v1\n"
          "single-action-prefix=forced-transition-no-depth-v1\n"
          "chance-ordinal=per-root-simulation-v1\n"
          "transition-guard=max-game-length-v1\n"

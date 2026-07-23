@@ -1467,6 +1467,7 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
                                 "root_tactical_proof",
                                 "simulations",
                                 "ternary_greedy_head_nodes",
+                                "uct_exploration",
                             });
   Check(detail.at("action") == first.first);
   Check(detail.at("profile") == IsmctsProfileLabel(profile));
@@ -1483,6 +1484,8 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
         detail.at("root_guidance_action"));
   Check(detail.at("root_override_margin") ==
         duel::GetIsmctsConfig(profile).root_override_margin);
+  Check(detail.at("uct_exploration") ==
+        duel::GetIsmctsConfig(profile).uct_exploration);
   for (const char *key : {
            "belief_hash",
            "binary_greedy_head_nodes",
@@ -1774,6 +1777,7 @@ void CheckIsmctsDeterminism(
         duel::IsmctsPolicyContractSha256(duel::IsmctsProfile::kL1));
   Check(detail.at("policy_id") ==
         duel::IsmctsPolicyId(duel::IsmctsProfile::kL1));
+  Check(detail.at("uct_exploration") == 1.0 / 8.0);
 }
 
 void CheckIsmctsOneStepAnchor(
@@ -1917,12 +1921,12 @@ void CheckIsmctsObservationClosedGreedyExpansion(
   Check(std::abs(RootActionDetail(detail, 0)
                      .at("search_mean_value")
                      .get<double>() +
-                 0.011814824271119117) <
+                 0.02312678377008765) <
         1e-12);
   Check(std::abs(RootActionDetail(detail, 13)
                      .at("search_mean_value")
                      .get<double>() -
-                 0.023712861715276024) <
+                 0.025645049993570087) <
         1e-12);
 }
 
@@ -2304,7 +2308,10 @@ void CheckIsmctsTrap(
       {duel::IsmctsProfile::kL2, 128},
       {duel::IsmctsProfile::kL3, 128},
   }};
-  for (const auto &[profile, visits] : profiles) {
+  std::array<std::vector<double>, 3> search_means;
+  for (std::size_t profile_index = 0; profile_index < profiles.size();
+       ++profile_index) {
+    const auto [profile, visits] = profiles[profile_index];
     duel::IsmctsBot bot(profile);
     const auto result = bot.StepVerbose(*state);
     const open_spiel::Action ismcts_action = result.first;
@@ -2316,6 +2323,8 @@ void CheckIsmctsTrap(
     for (const nlohmann::json &action : detail.at("root_actions")) {
       if (action.at("retained").get<bool>()) {
         Check(action.at("search_visits") == visits);
+        search_means[profile_index].push_back(
+            action.at("search_mean_value").get<double>());
       }
     }
     Check(RootActionDetail(detail, ismcts_action)
@@ -2329,6 +2338,8 @@ void CheckIsmctsTrap(
     Check(FixedGreedyReturn(*state, ismcts_action) == 1);
     Check(FixedGreedyReturn(*state, one_step_action) == -1);
   }
+  Check(search_means[0] != search_means[1]);
+  Check(search_means[1] != search_means[2]);
 }
 
 void CheckIsmctsFailures(
