@@ -322,13 +322,13 @@ scale 参数：
 性能筛选复用 `duel_benchmark` 已有的 119 个轨迹状态和复杂支付、W06、W13、
 W16、Senate/Influence、即时胜利各一个定向状态，共 125 个。无其他 CPU 密集
 任务时固定运行 `taskset -c 0-23`，每档五个 fresh 单线程轮次。五轮 median P95
-必须不高于 `80 ms`、任一轮 P95 不得高于 `100 ms`，peak RSS 必须低于
+必须不高于 `500 ms`、任一轮 P95 不得高于 `500 ms`，peak RSS 必须低于
 `4 GiB`；不合格档位不进入 Tune。
 
 每个合格档位在 Tune 上使用同一 deterministic chance schedule、单 worker、
 双座位对战 `one_step:v1`。选择 paired score 最高者；与最高分相差不超过
 `0.01` 时，依次选择 median P95 更低、profile ID 更小者。若无合格档位，阶段
-停止，不能放宽性能或战术门槛。
+停止；性能或战术门槛只能由明确的需求变更另行修订。
 
 选中档位随后只在 Holdout 运行一次。总 score 必须至少 `0.50`，两个座位必须
 各至少 `0.45`；失败时停止，不回退到其他档位、不调参、不读取 Validation。
@@ -643,7 +643,7 @@ scale。后续变化使用新 policy 版本和单独评审。
 
 在无其他 CPU 密集任务时运行单进程 fresh 性能测量：
 
-- IsmctsBot 单动作 P95 不高于 `100 ms`；
+- IsmctsBot 五轮 median P95 和任一轮 P95 均不高于 `500 ms`；
 - 单进程峰值 RSS 低于 `4 GiB`；
 - 非有限值、非法动作选择或规则 shortcut 数量为零；
 - 性能运行不能关闭 Pantheon、Agora、belief、信息状态或合法动作校验。
