@@ -990,20 +990,24 @@ std::string OneStepCanonicalBytes() {
 constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
     {"ismcts:l0", 0, 8, 256, 1, 0, 0},
     {"ismcts:l1", 64, 8, 256, 2, 32, 0},
-    {"ismcts:l2", 128, 8, 256, 2, 64, 0},
-    {"ismcts:l3", 256, 8, 256, 2, 128, 0},
+    {"ismcts:l2", 64, 8, 256, 2, 32, 1.0 / 32.0},
+    {"ismcts:l3", 64, 8, 256, 4, 16, 1.0 / 16.0},
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "afd270197edb77fa5fc4907ae34e1bc3e35ffe336c348f2ee55bc623fb230094",
-    "2df34928c5b82887c9d15383f5cccf99ef3838fcf0e53d8be38a6be558bc1199",
-    "c5de896fd820cfedf16bf1a0806ac16ca78fcb332e5d5fe4babd91cd42e2eba7",
-    "56ec10cee0a58f633cafec47918c09fae3e68d69ebd7fb9460aa19a6d0e1701c",
+    "f18ed0779debbada6a74cd8549a8f174b0fa9706f3a529d441643d11365b3d53",
+    "99587a5102482be96e7fabcd14ba97bb31d6fc83b6890e27db61cc8fa5dcac0a",
+    "71231d22185c731c46487a2dd647149e535b2942e1c268e126be46b1fca94b2b",
+    "187e1b939fa6dd90166b23bbfbb11bc692a0b1c6dbef5b39cd2db1715b89b027",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {
   if (value == 0)
     return "0";
+  if (value == 1.0 / 32.0)
+    return "0.03125";
+  if (value == 1.0 / 16.0)
+    return "0.0625";
   throw std::logic_error("invalid ISMCTS root override margin");
 }
 
@@ -1724,16 +1728,12 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
     std::optional<Action> expansion_head;
     bool binary_head = false;
     bool ternary_head = false;
-    bool guided = false;
-    if (key != root_key) {
+    if (key != root_key && !tree.contains(key)) {
       const bool primary = guided_roots.emplace(root_action, player).second;
       binary_head = !primary && actual_legal.size() == 2 &&
                     binary_roots.emplace(root_action, player).second;
       ternary_head = !primary && actual_legal.size() == 3 &&
                      ternary_roots.emplace(root_action, player).second;
-      guided = primary || binary_head || ternary_head;
-    }
-    if (guided && !tree.contains(key)) {
       SearchContext context;
       context.parallel_action_evaluation = true;
       context.belief_world_limit = 1;
@@ -1995,8 +1995,8 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
       metrics.expanded_nodes == 0 ? 0 : metrics.expanded_nodes - 1;
   if (metrics.binary_greedy_head_nodes > 2 * retained.size() ||
       metrics.ternary_greedy_head_nodes > 2 * retained.size() ||
-      metrics.greedy_head_nodes > 6 * retained.size() ||
-      metrics.greedy_head_nodes > non_root_nodes) {
+      metrics.greedy_head_nodes != non_root_nodes ||
+      metrics.greedy_head_nodes > simulations) {
     throw std::runtime_error("ISMCTS Greedy head bound is invalid");
   }
 
@@ -2197,7 +2197,7 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v12\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v13\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -2230,7 +2230,7 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "chance-ordinal=per-root-simulation-v1\n"
          "transition-guard=max-game-length-v1\n"
          "node-key=player-information-state-v1\n"
-         "expansion=first-per-player-plus-binary-and-ternary-frontier-greedy-head-v1\n"
+         "expansion=all-new-information-set-greedy-head-v1\n"
          "greedy-head-evaluation=parallel-indexed-caller-worker-v1\n"
          "root-expansion=preallocated-top-k-v1\n"
          "root-selection=conservative-search-mean-guidance-order-v1\n"

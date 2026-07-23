@@ -1508,16 +1508,15 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
   Check(detail.at("root_actions").is_array());
   Check(detail.at("root_retained_actions").is_array());
   Check(detail.at("root_actions").size() == legal.size());
-  Check(detail.at("greedy_head_nodes") <=
-        6 * detail.at("root_retained_actions").size());
   Check(detail.at("binary_greedy_head_nodes") <=
         2 * detail.at("root_retained_actions").size());
   Check(detail.at("ternary_greedy_head_nodes") <=
         2 * detail.at("root_retained_actions").size());
-  Check(detail.at("greedy_head_nodes") <=
+  Check(detail.at("greedy_head_nodes") ==
         (detail.at("expanded_nodes").get<std::uint64_t>() == 0
              ? 0
              : detail.at("expanded_nodes").get<std::uint64_t>() - 1));
+  Check(detail.at("greedy_head_nodes") <= detail.at("simulations"));
   Check(detail.at("root_tactical_proof").is_string());
   const std::string root_proof =
       detail.at("root_tactical_proof").get<std::string>();
@@ -1813,8 +1812,8 @@ void CheckIsmctsChoiceDepth(
   Check(detail.at("greedy_head_nodes") >=
         detail.at("binary_greedy_head_nodes").get<std::uint64_t>() +
             detail.at("ternary_greedy_head_nodes").get<std::uint64_t>());
-  Check(detail.at("expanded_nodes").get<std::uint64_t>() >
-        detail.at("greedy_head_nodes").get<std::uint64_t>() + 1);
+  Check(detail.at("greedy_head_nodes") ==
+        detail.at("expanded_nodes").get<std::uint64_t>() - 1);
   Check(detail.at("simulations") == 64);
   std::uint64_t search_visits = 0;
   std::uint64_t minimum_visits = 64;
@@ -1918,12 +1917,12 @@ void CheckIsmctsObservationClosedGreedyExpansion(
   Check(std::abs(RootActionDetail(detail, 0)
                      .at("search_mean_value")
                      .get<double>() +
-                 0.01190276576252624) <
+                 0.011227602887984913) <
         1e-12);
   Check(std::abs(RootActionDetail(detail, 13)
                      .at("search_mean_value")
                      .get<double>() -
-                 0.02384162217645387) <
+                 0.023529428765963253) <
         1e-12);
 }
 
@@ -1940,9 +1939,9 @@ void CheckIsmctsChanceCoverage(
   Check(detail.at("maximum_choice_depth").get<std::uint64_t>() > 0);
   Check(detail.at("maximum_choice_depth").get<std::uint64_t>() <= 8);
   Check(detail.at("maximum_transition_count").get<std::uint64_t>() > 0);
-  Check(detail.at("root_retained_actions").size() == 2);
-  Check(detail.at("root_sample_rounds") == 128);
-  Check(detail.at("simulations") == 256);
+  Check(detail.at("root_retained_actions").size() == 4);
+  Check(detail.at("root_sample_rounds") == 16);
+  Check(detail.at("simulations") == 64);
 }
 
 void CheckIsmctsPairedRootComparison() {
@@ -1952,15 +1951,13 @@ void CheckIsmctsPairedRootComparison() {
     Check(l1[index] ==
           std::pair<std::size_t, std::uint64_t>{index % 2, index / 2});
   }
-  const auto l2 = testing::IsmctsRootScheduleForTesting(2, 64);
-  Check(l2.size() == 128);
-  Check(std::equal(l1.begin(), l1.end(), l2.begin()));
-  const auto l3 = testing::IsmctsRootScheduleForTesting(2, 128);
-  Check(l3.size() == 256);
-  Check(std::equal(l2.begin(), l2.end(), l3.begin()));
+  const auto l2 = testing::IsmctsRootScheduleForTesting(2, 32);
+  Check(l2 == l1);
+  const auto l3 = testing::IsmctsRootScheduleForTesting(4, 16);
+  Check(l3.size() == 64);
   for (std::size_t index = 0; index < l3.size(); ++index) {
     Check(l3[index] ==
-          std::pair<std::size_t, std::uint64_t>{index % 2, index / 2});
+          std::pair<std::size_t, std::uint64_t>{index % 4, index / 4});
   }
   Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.09}, 0) == 0);
   Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.13125}, 1.0 / 32.0) ==
@@ -2239,7 +2236,9 @@ void CheckIsmctsSharedFirstChild(
   Check(bot.StepVerbose(*state) == result);
   const nlohmann::json detail = nlohmann::json::parse(result.second);
   Check(detail.at("root_retained_actions") == legal);
-  Check(detail.at("greedy_head_nodes") == 3);
+  Check(detail.at("greedy_head_nodes") > 3);
+  Check(detail.at("greedy_head_nodes") ==
+        detail.at("expanded_nodes").get<std::uint64_t>() - 1);
 }
 
 void CheckIsmctsProofInformationSetConvergence(
