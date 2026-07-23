@@ -1,6 +1,6 @@
 # 阶段 4C-R12：持久并行执行器性能恢复
 
-状态：已预注册，待执行（2026-07-23）
+状态：已停止，初筛性能门禁未通过（2026-07-23）
 
 ## Problem Statement
 
@@ -88,6 +88,28 @@ evaluation root-domain protocol 和 125-state benchmark seam，不增加 private
 - 任一门禁失败即保留 ignored artifacts、提交停止证据并预注册 R13；不得放宽
   门槛、复用 R11 calibration roots、改变策略或从 Validation 调参。
 - Test roots 始终禁止读取，Validation 结果不得改变策略。
+
+## Execution Evidence
+
+根域测试先分别复现 C++ `check failed` 与 Python `tune root domain mismatch`，
+实现后转绿。持久执行器试验通过 `duel_evaluation_protocol_test`、
+`duel_bot_test`、`duel_evaluation_runner_contract_test` 3/3，以及 Python
+evaluation 18/18；policy contract SHA256、ID、worked example 和 verbose 合同
+均未改变。
+
+但唯一允许的 fresh L1 初筛为 P50 `32.439897 ms`、P95 `85.226437 ms`、max
+`161.356782 ms`、peak RSS `63311872 B`、checksum `0a420b81fa26401f`，非法动作
+和非有限值均为零。P95 超过 `80 ms`，R12 因而在 Development 前按预注册规则
+停止。
+
+停止后的公开 strace 诊断确认 `clone3` 从 `10681` 降到 `144`，但 `futex` 从
+`39891` 增到 `69773`，两类系统调用累计时间从 `4.200207 s` 增到
+`11.818900 s`。线程创建不是本轮尾延迟瓶颈，持久队列引入了更多同步争用；因此
+试验代码和临时根域修改全部删除，未保留无性能收益的复杂度。
+
+R12 未运行 Development、五轮正式性能、4C-0B、全量 CTest、Tune、Holdout、
+Validation 或 Test，未注册 final policy。R12 规格中的 calibration roots 仍永久
+封存；后续恢复必须预注册 R13 和新根域。
 
 ## Out of Scope
 
