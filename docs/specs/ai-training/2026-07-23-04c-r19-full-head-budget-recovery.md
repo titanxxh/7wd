@@ -1,6 +1,6 @@
 # 阶段 4C-R19：完整 Greedy Head 的搜索预算恢复
 
-状态：已预注册，TDD 修订后待执行（2026-07-23）
+状态：已执行，Development 未通过并停止（2026-07-23）
 
 ## Problem Statement
 
@@ -94,6 +94,44 @@ score 获选，`0.01` 内依次选择 median P95 更低、policy ID 更小者。
 
 所有重 CPU 命令固定 `taskset -c 0-23`，构建最多 24 路。性能证据只在其他重 CPU
 任务空闲时采集；所有场景固定 seed，base + Pantheon + Agora 始终启用。
+
+## Execution Evidence
+
+`3ad143a` 按 RED→GREEN 实现 V15。RED 在读取 calibration roots 前发现
+margin `1/32` 的搜索档没有通过既有 trap，因此按本文修订为 margin `0`，并由
+L1-L3 分别锁定该 fixture。聚焦 bot、protocol、runner contract 3/3 与 Python
+evaluation 25/25 通过。Clang 17 Release runner SHA256 为
+`c11f519b89689722e4136da5c366ac66794bb633b2ba65beb0958845b93a9567`。
+
+| Profile | Policy contract SHA256 | Policy ID |
+| --- | --- | --- |
+| L0 | `e30256658ea1c9e81ed7fb8692453ab7533dda4f92c0ccbe928edf61bb80ae72` | `0xe30256658ea1c9e8` |
+| L1 | `5844745ed0e94303f32052503a991485d7a9a72c346ef2a8923cf7300e581069` | `0x5844745ed0e94303` |
+| L2 | `d0480c0dd9204fffa56b6b3736c7eed8a8acec42fe8454e059bcb79129cf04c3` | `0xd0480c0dd9204fff` |
+| L3 | `2e069fd77c8741e60024310f9997a1c52e83ca0f9801fb114c128bdadd1d738b` | `0x2e069fd77c8741e6` |
+
+空闲机器上的 preliminary 均满足 P95 `<=500 ms`、RSS `<4 GiB`，且非法动作和
+非有限值均为零：
+
+| Profile | P50/P95/max ms | Peak RSS B | Checksum |
+| --- | --- | ---: | --- |
+| L1 | `56.370794/123.691495/175.173149` | 72,847,360 | `cdb8b748a70f240a` |
+| L2 | `92.724473/188.910552/223.670308` | 72,986,624 | `a065d0e9eeb5efcb` |
+| L3 | `129.436137/242.337315/311.526688` | 73,101,312 | `9321d3e46b38713d` |
+
+四档随后在 Development `[20000,20063]` 完成 64 对、128 局：
+
+| Profile | W/D/L | Total | Seat 0 | Seat 1 | Terminal C/M/S/P/D | Wall s | Canonical result SHA256 |
+| --- | --- | ---: | ---: | ---: | --- | ---: | --- |
+| L0 | 63/2/63 | 0.5000000 | 0.5078125 | 0.4921875 | 83/10/24/9/2 | 293.6 | `e9f55af8bd00ae97a097d1775d4fa4bbf13a1f6d8376196ee3f6c2b75b456efb` |
+| L1 | 61/0/67 | 0.4765625 | 0.4218750 | 0.5312500 | 69/13/27/19/0 | 516.2 | `032bf6f22a2200a382c6ad5afc3484405e759378ca9a66525d59e50f0f224747` |
+| L2 | 63/0/65 | 0.4921875 | 0.5468750 | 0.4375000 | 73/11/32/12/0 | 757.4 | `f81e8e2ed40ce72cfdaddc4524a2cadea35986d519d1e1b3c20173f6bb299b03` |
+| L3 | 71/0/57 | 0.5546875 | 0.6250000 | 0.4843750 | 77/13/29/9/0 | 1014.9 | `24314b3003e208f3ccdec77d18ac703d2d9996748b3897095940f173aeb520b7` |
+
+L3 达到 total 门槛但 seat 1 未严格大于 `0.50`，其余档位 total 未达
+`0.55`，所以没有 Development 合格档。R19 按预注册规则停止；未运行五轮正式
+性能、两次 4C-0B、全量 CTest、Tune、selector、Holdout、Validation 或 Test，
+也未注册 final policy。
 
 ## Recovery Boundaries
 
