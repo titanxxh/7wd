@@ -436,7 +436,7 @@ def calibration_input():
             candidate_token=token,
             opponent_token="one_step:v1",
             evaluation_set="tune",
-            root_start=20640,
+            root_start=20768,
             root_count=64,
         )
         raw["candidate_artifact_sha256"] = None
@@ -472,7 +472,7 @@ def calibration_input():
                 **PROTOCOL,
                 "peak_rss_kb": 1234,
             },
-            "evaluation_roots": [20640, 20703],
+            "evaluation_roots": [20768, 20831],
             "summary": summarize_runner_output(raw),
             "games": raw["games"],
         }
@@ -520,7 +520,7 @@ def tune_summary(report):
     raw.update(
         {
             "evaluation_set": "tune",
-            "root_start": 20640,
+            "root_start": 20768,
             "root_count": 64,
             "peak_rss_kb": report["runner"]["peak_rss_kb"],
             "games": report["games"],
@@ -616,7 +616,7 @@ class AgentEvaluationTest(unittest.TestCase):
                     {
                         "evaluation_set": "tune",
                         "candidate": "ismcts:v5",
-                        "root_start": 20640,
+                        "root_start": 20768,
                     },
                     "Validation",
                 ),
@@ -1005,7 +1005,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "uniform",
                 output,
                 evaluation_set="tune",
-                root_start=20640,
+                root_start=20768,
                 root_count=1,
                 root_batch_size=1,
                 workers=1,
@@ -1013,7 +1013,7 @@ class AgentEvaluationTest(unittest.TestCase):
             )
             self.assertEqual(json.loads(output.read_text()), report)
         self.assertEqual(report["evaluation_set"], "Tune")
-        self.assertEqual(report["evaluation_roots"], [20640, 20640])
+        self.assertEqual(report["evaluation_roots"], [20768, 20768])
         self.assertEqual(report["candidate"]["kind"], "builtin_deterministic")
 
     def test_select_search_profile_filters_and_uses_exact_equivalence_band(self):

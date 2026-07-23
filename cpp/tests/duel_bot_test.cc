@@ -1501,7 +1501,7 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
   Check(detail.at("root_retained_actions").is_array());
   Check(detail.at("root_actions").size() == legal.size());
   Check(detail.at("greedy_head_nodes") <=
-        detail.at("root_retained_actions").size());
+        2 * detail.at("root_retained_actions").size());
   Check(detail.at("greedy_head_nodes") <=
         (detail.at("expanded_nodes").get<std::uint64_t>() == 0
              ? 0
@@ -1794,7 +1794,7 @@ void CheckIsmctsChoiceDepth(
       ReplayDecision(*game, {100000, 0});
   const auto result = bot.StepVerbose(*small);
   const nlohmann::json detail = nlohmann::json::parse(result.second);
-  Check(detail.at("greedy_head_nodes") == 2);
+  Check(detail.at("greedy_head_nodes") == 4);
   Check(detail.at("expanded_nodes").get<std::uint64_t>() >
         detail.at("greedy_head_nodes").get<std::uint64_t>() + 1);
   Check(detail.at("simulations") == 64);
@@ -1900,12 +1900,12 @@ void CheckIsmctsObservationClosedGreedyExpansion(
   Check(std::abs(RootActionDetail(detail, 0)
                      .at("search_mean_value")
                      .get<double>() +
-                 0.010985529187282118) <
+                 0.011549831863972203) <
         1e-12);
   Check(std::abs(RootActionDetail(detail, 13)
                      .at("search_mean_value")
                      .get<double>() -
-                 0.023721128364744586) <
+                 0.02548005064042036) <
         1e-12);
 }
 
@@ -2216,7 +2216,7 @@ void CheckIsmctsSharedFirstChild(
   Check(bot.StepVerbose(*state) == result);
   const nlohmann::json detail = nlohmann::json::parse(result.second);
   Check(detail.at("root_retained_actions") == legal);
-  Check(detail.at("greedy_head_nodes") == 1);
+  Check(detail.at("greedy_head_nodes") == 3);
 }
 
 void CheckIsmctsProofInformationSetConvergence(

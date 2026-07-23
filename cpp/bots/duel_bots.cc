@@ -989,10 +989,10 @@ constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "cc93220ce1570adca3e5950effd3e22ea7eed716e074497a76f73ea1f80adc52",
-    "c6294c7e1c67a4e1ff182edba96f14b3856a2ef23e9bdaf14d4a610ab0063025",
-    "4337f531101b21ef824c2ce758791ff45881a24fafe23cfacff1dc137262eb05",
-    "8176a577bfd0632fe8a99333658b52c0484e479cac12db2b30a21dc917ef7589",
+    "9d6829c78bc6e218be3befa890d8547b0dec62e52d789e94804ba78e7ff9ed05",
+    "a45ab5bde35c5065b73e60a83a2141c87066af9dcfe4f895efec12500c74387c",
+    "6506c32ccafa63f1f85a353ece23c41f7425260cec3af6e8767e77f8e22e7d69",
+    "c489c6128d0322781c07b720d9aebe490e5c598332d11af2302c89bfaa82448b",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {
@@ -1677,7 +1677,7 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
                          std::uint64_t knowledge_hash,
                          std::uint64_t sample_round, SearchTree &tree,
                          SearchMetrics &metrics,
-                         std::set<Action> &guided_root_actions) {
+                         std::set<std::pair<Action, Player>> &guided_roots) {
   const std::uint64_t policy_id = IsmctsPolicyId(profile);
   std::vector<double> probabilities;
   probabilities.reserve(worlds.size());
@@ -1717,7 +1717,7 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
     }
     std::optional<Action> expansion_head;
     if (key != root_key &&
-        guided_root_actions.insert(root_action).second &&
+        guided_roots.emplace(root_action, player).second &&
         !tree.contains(key)) {
       SearchContext context;
       context.parallel_action_evaluation = false;
@@ -1945,7 +1945,7 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
     }
     const auto schedule =
         IsmctsRootSchedule(retained.size(), root_sample_rounds);
-    std::set<Action> guided_root_actions;
+    std::set<std::pair<Action, Player>> guided_roots;
     simulations = schedule.size();
     if (simulations > config.simulations) {
       throw std::runtime_error("ISMCTS root simulation budget exceeded");
@@ -1953,7 +1953,7 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
     for (const auto &[root_index, sample_round] : schedule) {
       RunIsmctsSimulation(worlds, root_key, root_actions, retained[root_index],
                           profile, knowledge_hash, sample_round, tree, metrics,
-                          guided_root_actions);
+                          guided_roots);
     }
     const auto root_found = tree.find(root_key);
     if (root_found == tree.end() || root_found->second.visits != simulations) {
@@ -1973,7 +1973,7 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
   }
   const std::uint64_t non_root_nodes =
       metrics.expanded_nodes == 0 ? 0 : metrics.expanded_nodes - 1;
-  if (metrics.greedy_head_nodes > retained.size() ||
+  if (metrics.greedy_head_nodes > 2 * retained.size() ||
       metrics.greedy_head_nodes > non_root_nodes) {
     throw std::runtime_error("ISMCTS Greedy head bound is invalid");
   }
@@ -2172,7 +2172,7 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v6\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v7\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -2203,7 +2203,7 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "chance-ordinal=per-root-simulation-v1\n"
          "transition-guard=max-game-length-v1\n"
          "node-key=player-information-state-v1\n"
-         "expansion=first-information-set-per-root-action-greedy-head-v1\n"
+         "expansion=first-information-set-per-root-action-and-player-greedy-head-v1\n"
          "root-expansion=preallocated-top-k-v1\n"
          "root-selection=conservative-search-mean-guidance-order-v1\n"
          "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
