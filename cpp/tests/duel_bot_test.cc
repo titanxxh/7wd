@@ -1940,8 +1940,8 @@ void CheckIsmctsChanceCoverage(
   Check(detail.at("maximum_choice_depth").get<std::uint64_t>() <= 8);
   Check(detail.at("maximum_transition_count").get<std::uint64_t>() > 0);
   Check(detail.at("root_retained_actions").size() == 2);
-  Check(detail.at("root_sample_rounds") == 192);
-  Check(detail.at("simulations") == 384);
+  Check(detail.at("root_sample_rounds") == 128);
+  Check(detail.at("simulations") == 256);
 }
 
 void CheckIsmctsPairedRootComparison() {
@@ -1951,18 +1951,21 @@ void CheckIsmctsPairedRootComparison() {
     Check(l1[index] ==
           std::pair<std::size_t, std::uint64_t>{index % 2, index / 2});
   }
-  const auto l2 = testing::IsmctsRootScheduleForTesting(2, 160);
-  Check(l2.size() == 320);
-  Check(std::equal(l1.begin(), l1.end(), l2.begin()));
-  const auto l3 = testing::IsmctsRootScheduleForTesting(2, 192);
-  Check(l3.size() == 384);
-  Check(std::equal(l2.begin(), l2.end(), l3.begin()));
+  const auto l2 = testing::IsmctsRootScheduleForTesting(2, 128);
+  const auto l3 = testing::IsmctsRootScheduleForTesting(2, 128);
+  Check(l1 == l2);
+  Check(l2 == l3);
   Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.09}, 0) == 0);
-  Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.13125}, 1.0 / 32.0) ==
+  Check(testing::SelectIsmctsRootIndexForTesting(
+            {0.1, 0.1 + 1.0 / 256.0}, 1.0 / 256.0) ==
         0);
-  Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.131250000002},
-                                                 1.0 / 32.0) == 1);
-  Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.2, 0.2}, 1.0 / 32.0) ==
+  Check(testing::SelectIsmctsRootIndexForTesting(
+            {0.1, 0.1 + 1.0 / 256.0 + 2e-12}, 1.0 / 256.0) == 1);
+  Check(testing::SelectIsmctsRootIndexForTesting(
+            {0.1, 0.1 + 1.0 / 128.0}, 1.0 / 128.0) == 0);
+  Check(testing::SelectIsmctsRootIndexForTesting(
+            {0.1, 0.1 + 1.0 / 64.0 + 2e-12}, 1.0 / 64.0) == 1);
+  Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.2, 0.2}, 1.0 / 64.0) ==
         1);
 }
 
@@ -2298,8 +2301,8 @@ void CheckIsmctsTrap(
         Action(generated::ActionKind::kActivateDivinity, {15}));
   const std::array<std::pair<duel::IsmctsProfile, std::uint64_t>, 3> profiles{{
       {duel::IsmctsProfile::kL1, 128},
-      {duel::IsmctsProfile::kL2, 160},
-      {duel::IsmctsProfile::kL3, 192},
+      {duel::IsmctsProfile::kL2, 128},
+      {duel::IsmctsProfile::kL3, 128},
   }};
   for (const auto &[profile, visits] : profiles) {
     duel::IsmctsBot bot(profile);
@@ -2320,6 +2323,8 @@ void CheckIsmctsTrap(
               .get<double>() > RootActionDetail(detail, one_step_action)
                                        .at("search_mean_value")
                                        .get<double>() +
+                                   duel::GetIsmctsConfig(profile)
+                                       .root_override_margin +
                                    1e-12);
     Check(FixedGreedyReturn(*state, ismcts_action) == 1);
     Check(FixedGreedyReturn(*state, one_step_action) == -1);

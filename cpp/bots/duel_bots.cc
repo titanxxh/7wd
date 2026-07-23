@@ -989,21 +989,27 @@ std::string OneStepCanonicalBytes() {
 
 constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
     {"ismcts:l0", 0, 8, 256, 1, 0, 0},
-    {"ismcts:l1", 256, 8, 256, 2, 128, 0},
-    {"ismcts:l2", 320, 8, 256, 2, 160, 0},
-    {"ismcts:l3", 384, 8, 256, 2, 192, 0},
+    {"ismcts:l1", 256, 8, 256, 2, 128, 1.0 / 256.0},
+    {"ismcts:l2", 256, 8, 256, 2, 128, 1.0 / 128.0},
+    {"ismcts:l3", 256, 8, 256, 2, 128, 1.0 / 64.0},
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "e3499cfaeb9e5f150df0005334ee4b76068aa1d3b918eea5dc5be12464e61186",
-    "74ba7c935d0c9c7c313d374c0473df21998cf179760f6ab6c80b7f772c548c35",
-    "4828daf3a88ed4667bafbabe0d65a80779994c0400699e7516e04d8c422262ce",
-    "0ffc627735ef8ea8c2715343cef6b1ceb4c126cf6aa69ea948320e4c8b0a2551",
+    "8c18d2dce6ab859ac4683e97de87b2c6c91ad3be1ffd8d5acab93dafbc12bceb",
+    "c78900225d9853a9ef4803ecaa22a112f281f2451d5caeaa92da3d57062372e1",
+    "5381448340dba24f38378248298309114f20eceb632bdde60b6650f7b26356d4",
+    "301ee43673e99128182d3c4338a3604b11f81963e4f6ca97772d147c42183023",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {
   if (value == 0)
     return "0";
+  if (value == 1.0 / 256.0)
+    return "1/256";
+  if (value == 1.0 / 128.0)
+    return "1/128";
+  if (value == 1.0 / 64.0)
+    return "1/64";
   throw std::logic_error("invalid ISMCTS root override margin");
 }
 
@@ -2193,7 +2199,7 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v16\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v17\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -2228,7 +2234,7 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "expansion=all-new-information-set-greedy-head-v1\n"
          "greedy-head-evaluation=parallel-indexed-caller-worker-v1\n"
          "root-expansion=preallocated-top-k-v1\n"
-         "root-selection=conservative-search-mean-guidance-order-v1\n"
+         "root-selection=paired-search-mean-minimum-advantage-v1\n"
          "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
          "simulation-stream=splitmix64-ismcts-belief-v3\n"
          "chance-stream=splitmix64-ismcts-chance-v3\nstate=" +

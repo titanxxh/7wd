@@ -12,9 +12,9 @@ from tools.ai.ppo.contract import MASK64, STREAM_TAGS, splitmix64
 
 
 ROOT_DOMAINS = {
-    "development": (20000, 20064),
-    "tune": (22176, 22240),
-    "holdout": (22240, 22304),
+    "development": (22304, 22432),
+    "tune": (22432, 22496),
+    "holdout": (22496, 22560),
     "validation": (30000, 30256),
 }
 VALIDATION_START, VALIDATION_STOP = ROOT_DOMAINS["validation"]
