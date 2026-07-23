@@ -1,6 +1,6 @@
 # 阶段 4C-R8：按根动作限额的内部 Greedy Head 性能恢复
 
-状态：已预注册，待执行（2026-07-22）
+状态：已执行，Development 未通过（2026-07-22）
 
 ## Problem Statement
 
@@ -68,6 +68,62 @@ belief、canonical world、Greedy、DuelHeuristic、根证明、根 OneStep guid
 - Run L0-L3 on Development with one worker, 64 fixed roots, and double-seat games. Do not inspect Tune unless Development and performance both pass.
 - After Holdout freeze, rerun information, wonder, Pantheon, Agora, conspiracy, decree, five-terminal, illegal-action atomicity, generator, Python AI, 512/512 PHP/C++, local syntax, Node, server/browser smoke, and stress gates.
 - Run four 256-root double-seat Validation matchups against OneStep, Greedy, frozen 50M PPO, and Uniform twice. The OneStep matchup requires total `>=0.55`, 95% lower bound `>0.50`, and both seats `>0.50`; all rerun hashes must match.
+
+## Execution Evidence
+
+V6 的有界 Greedy head 由 `792a059` 实现。最初手填的四个 policy hash 与
+canonical bytes 不一致；runner 在读取任何 Development root 前拒绝执行。
+`f8dad1e` 增加 runner 级 hash/ID 校验并修正合同，所有修复前产物移至
+`pre-contract-fix/`，不作为证据。修复后的 L2 公开 125-state 初筛为 P50
+`32.009455 ms`、P95 `86.192638 ms`、max `152.360159 ms`、peak RSS
+`540868608 B`，checksum `0d389d49ab9a10fd`，非法动作和非有限值均为零，
+满足进入 Development 前的单轮 P95 门槛。
+
+完整 4C-0B 使用下列命令串行执行两次：
+
+```sh
+taskset -c 0-23 /tmp/seven-wonders-duel-clang/duel_bot_test \
+  --search-closure artifacts/ismcts/observation-corpus
+```
+
+两份 canonical JSON 逐字节相同，SHA256 均为
+`cd3262a414ae4b65f427902785160649637cd616542452edf39df07a36671d34`，
+用时 `781.54 s` 和 `783.00 s`。每份覆盖 512 局、59036 个决策根、944583
+个反事实对、两个 viewer、两个 seat、41 类动作、W01-W16、10 个
+cross-wonder contract 和全部扩展流程；顶层及 observation
+`counterexample=null`。
+
+Clang 17 Release 重新配置并构建成功。全量 CTest 的 31/31 个 enabled 测试
+通过，总计 `2773.02 s`，其中 `duel_mccfr_subgame_test` 为 `2382.93 s`；
+283 个上游 OpenSpiel 测试按配置保持 `Disabled`。新增的
+`duel_evaluation_runner_contract_test` 直接证明四档 canonical bytes 的 SHA256
+和 64 位 policy ID 一致。runner SHA256 为
+`47d87456b41d2b6d24eb1a45d6e5af4cd2c023a4c6e83287b40b98485315ed0f`，
+配置后的 `pyspiel` 导入成功。
+
+L0-L3 随后在 Development `[20000,20063]` 上以单 worker、每 root 双座对战
+`one_step:v1`，每档完成 64 对、128 局：
+
+```sh
+PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python \
+taskset -c 0-23 .venv/bin/python -m tools.ai.evaluate_agent \
+  --runner /tmp/seven-wonders-duel-clang/duel_evaluation_runner \
+  --candidate ismcts:lN --opponent one_step:v1 \
+  --evaluation-set development --root-start 20000 --root-count 64 \
+  --root-batch-size 1 --workers 1 --scratch-dir SCRATCH --output REPORT
+```
+
+| Profile | Policy contract SHA256 | W/D/L | Total | Seat 0 | Seat 1 | Terminal C/M/S/P/D | Wall time | Canonical result SHA256 |
+| --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- |
+| L0 | `cc93220ce1570adca3e5950effd3e22ea7eed716e074497a76f73ea1f80adc52` | 63/2/63 | 0.5000000 | 0.5078125 | 0.4921875 | 83/10/24/9/2 | 293.68 s | `074979a4b32c5375b0b41e831a6808c57842c1885908855dbd886d59a3584e7c` |
+| L1 | `c6294c7e1c67a4e1ff182edba96f14b3856a2ef23e9bdaf14d4a610ab0063025` | 68/0/60 | 0.5312500 | 0.5781250 | 0.4843750 | 83/10/25/10/0 | 389.97 s | `0cfd3f98ab03146e07104d29a48bbc90e5dc090038d0135915e922b20d9b0743` |
+| L2 | `4337f531101b21ef824c2ce758791ff45881a24fafe23cfacff1dc137262eb05` | 68/2/58 | 0.5390625 | 0.4921875 | 0.5859375 | 84/14/23/5/2 | 362.40 s | `3b52e9911d8870c56ac7607357f394332faca6e595ff19ff59c95234fffc1283` |
+| L3 | `8176a577bfd0632fe8a99333658b52c0484e479cac12db2b30a21dc917ef7589` | 64/1/63 | 0.5039062 | 0.4531250 | 0.5546875 | 87/11/25/4/1 | 351.77 s | `2e330e9f4f9b0e3ea4131e2760176d45e6c9f8df5d7203f7f2a33022fec55164` |
+
+没有档位同时满足 total `>=0.55` 且两个 seat 均 `>0.50`。R8 因而按
+预注册规则在正式五轮性能门禁前停止；Tune V6 `[20640,20703]`、Holdout V6
+`[20704,20767]`、Validation 和 Test roots 均未读取，`ismcts:v6` 未注册为
+final policy。后续恢复必须另行预注册新版本，不得重新选择或解释 R8 结果。
 
 ## Recovery Boundaries
 
