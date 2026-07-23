@@ -989,16 +989,16 @@ std::string OneStepCanonicalBytes() {
 
 constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
     {"ismcts:l0", 0, 8, 256, 1, 0, 0},
-    {"ismcts:l1", 64, 8, 256, 2, 32, 0},
-    {"ismcts:l2", 128, 8, 256, 2, 64, 0},
-    {"ismcts:l3", 192, 8, 256, 2, 96, 0},
+    {"ismcts:l1", 256, 8, 256, 2, 128, 0},
+    {"ismcts:l2", 320, 8, 256, 2, 160, 0},
+    {"ismcts:l3", 384, 8, 256, 2, 192, 0},
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "e30256658ea1c9e81ed7fb8692453ab7533dda4f92c0ccbe928edf61bb80ae72",
-    "5844745ed0e94303f32052503a991485d7a9a72c346ef2a8923cf7300e581069",
-    "d0480c0dd9204fffa56b6b3736c7eed8a8acec42fe8454e059bcb79129cf04c3",
-    "2e069fd77c8741e60024310f9997a1c52e83ca0f9801fb114c128bdadd1d738b",
+    "e3499cfaeb9e5f150df0005334ee4b76068aa1d3b918eea5dc5be12464e61186",
+    "74ba7c935d0c9c7c313d374c0473df21998cf179760f6ab6c80b7f772c548c35",
+    "4828daf3a88ed4667bafbabe0d65a80779994c0400699e7516e04d8c422262ce",
+    "0ffc627735ef8ea8c2715343cef6b1ceb4c126cf6aa69ea948320e4c8b0a2551",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {
@@ -2193,7 +2193,7 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v15\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v16\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"

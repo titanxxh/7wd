@@ -1814,9 +1814,9 @@ void CheckIsmctsChoiceDepth(
             detail.at("ternary_greedy_head_nodes").get<std::uint64_t>());
   Check(detail.at("greedy_head_nodes") ==
         detail.at("expanded_nodes").get<std::uint64_t>() - 1);
-  Check(detail.at("simulations") == 64);
+  Check(detail.at("simulations") == 256);
   std::uint64_t search_visits = 0;
-  std::uint64_t minimum_visits = 64;
+  std::uint64_t minimum_visits = 256;
   std::uint64_t maximum_visits = 0;
   std::size_t retained = 0;
   for (const nlohmann::json &action : detail.at("root_actions")) {
@@ -1831,11 +1831,11 @@ void CheckIsmctsChoiceDepth(
       Check(visits == 0);
     }
   }
-  Check(search_visits == 64);
+  Check(search_visits == 256);
   Check(retained == 2);
-  Check(minimum_visits == 32);
-  Check(maximum_visits == 32);
-  Check(detail.at("root_sample_rounds") == 32);
+  Check(minimum_visits == 128);
+  Check(maximum_visits == 128);
+  Check(detail.at("root_sample_rounds") == 128);
   Check(detail.at("root_retained_actions").size() == retained);
 
   const std::unique_ptr<duel::DuelState> single =
@@ -1917,12 +1917,12 @@ void CheckIsmctsObservationClosedGreedyExpansion(
   Check(std::abs(RootActionDetail(detail, 0)
                      .at("search_mean_value")
                      .get<double>() +
-                 0.011227602887984913) <
+                 0.011814824271119117) <
         1e-12);
   Check(std::abs(RootActionDetail(detail, 13)
                      .at("search_mean_value")
                      .get<double>() -
-                 0.023529428765963253) <
+                 0.023712861715276024) <
         1e-12);
 }
 
@@ -1940,22 +1940,22 @@ void CheckIsmctsChanceCoverage(
   Check(detail.at("maximum_choice_depth").get<std::uint64_t>() <= 8);
   Check(detail.at("maximum_transition_count").get<std::uint64_t>() > 0);
   Check(detail.at("root_retained_actions").size() == 2);
-  Check(detail.at("root_sample_rounds") == 96);
-  Check(detail.at("simulations") == 192);
+  Check(detail.at("root_sample_rounds") == 192);
+  Check(detail.at("simulations") == 384);
 }
 
 void CheckIsmctsPairedRootComparison() {
-  const auto l1 = testing::IsmctsRootScheduleForTesting(2, 32);
-  Check(l1.size() == 64);
+  const auto l1 = testing::IsmctsRootScheduleForTesting(2, 128);
+  Check(l1.size() == 256);
   for (std::size_t index = 0; index < l1.size(); ++index) {
     Check(l1[index] ==
           std::pair<std::size_t, std::uint64_t>{index % 2, index / 2});
   }
-  const auto l2 = testing::IsmctsRootScheduleForTesting(2, 64);
-  Check(l2.size() == 128);
+  const auto l2 = testing::IsmctsRootScheduleForTesting(2, 160);
+  Check(l2.size() == 320);
   Check(std::equal(l1.begin(), l1.end(), l2.begin()));
-  const auto l3 = testing::IsmctsRootScheduleForTesting(2, 96);
-  Check(l3.size() == 192);
+  const auto l3 = testing::IsmctsRootScheduleForTesting(2, 192);
+  Check(l3.size() == 384);
   Check(std::equal(l2.begin(), l2.end(), l3.begin()));
   Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.09}, 0) == 0);
   Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.13125}, 1.0 / 32.0) ==
@@ -2209,7 +2209,10 @@ void CheckIsmctsSharedFirstChild(
       .SetPlacement(
           {duel::MaterialKind::kMythology, 1}, Owned(1, 0, false))
       .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5))
-      .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(2, 5, 7));
+      .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(2, 5, 7))
+      .SetPlacement(
+          {duel::MaterialKind::kBuilding, 47},
+          {duel::Zone::kDraftPool, 3706, -1, duel::kKnownToNone, 0});
   for (std::int16_t space = 1; space <= 5; ++space) {
     builder.SetPlacement(
         {duel::MaterialKind::kDivinity,
@@ -2294,9 +2297,9 @@ void CheckIsmctsTrap(
   Check(one_step_action ==
         Action(generated::ActionKind::kActivateDivinity, {15}));
   const std::array<std::pair<duel::IsmctsProfile, std::uint64_t>, 3> profiles{{
-      {duel::IsmctsProfile::kL1, 32},
-      {duel::IsmctsProfile::kL2, 64},
-      {duel::IsmctsProfile::kL3, 96},
+      {duel::IsmctsProfile::kL1, 128},
+      {duel::IsmctsProfile::kL2, 160},
+      {duel::IsmctsProfile::kL3, 192},
   }};
   for (const auto &[profile, visits] : profiles) {
     duel::IsmctsBot bot(profile);
