@@ -51,6 +51,37 @@ test('notifications call notif handlers in response order', async () => {
   assert.deepEqual(seen, ['first:1', 'second:2']);
 });
 
+test('notifications log formatted messages without exposing another player notifications', async () => {
+  const seen = [];
+  const logs = [];
+  const game = {
+    player_id: 1,
+    format_string_recursive(template, args) {
+      return template.replace(/\$\{([^}]+)\}/g, (_match, key) => args[key] ?? '');
+    },
+    notif_public(notification) {
+      seen.push(`public:${notification.args.value}`);
+    },
+    notif_private(notification) {
+      seen.push(`private:${notification.args.value}`);
+    },
+    notif_empty(notification) {
+      seen.push(`empty:${notification.args.value}`);
+    },
+  };
+
+  await dispatchNotifications(game, [
+    { type: 'public', message: '${player_name} chose ${value}', args: { player_name: 'Player 1', value: 1 } },
+    { type: 'private', player_id: 2, message: 'Secret ${value}', args: { value: 2 } },
+    { type: 'private', player_id: 1, message: 'Private ${value}', args: { value: 3 } },
+    { type: 'message', message: 'Round ${value}', args: { value: 4 } },
+    { type: 'empty', message: '', args: { value: 5 } },
+  ], message => logs.push(message));
+
+  assert.deepEqual(seen, ['public:1', 'private:3', 'empty:5']);
+  assert.deepEqual(logs, ['Player 1 chose 1', 'Private 3', 'Round 4']);
+});
+
 test('successful human actions persist before notifications and keep the human view', async () => {
   const oldSnapshot = { activePlayerId: 1, marker: 'old', chance: { cursor: 0, tape: [] } };
   const newSnapshot = { activePlayerId: 1, marker: 'new', chance: { cursor: 0, tape: [] } };
@@ -58,6 +89,10 @@ test('successful human actions persist before notifications and keep the human v
   const events = [];
   const stored = [];
   const game = {
+    player_id: 1,
+    format_string_recursive(template) {
+      return template;
+    },
     ajaxcall() {
       throw new Error('production ajax should not run for a local action');
     },
@@ -92,7 +127,10 @@ test('successful human actions persist before notifications and keep the human v
           ok: true,
           snapshot: newSnapshot,
           canonicalAction: 'select_wonder(wonderId=7)',
-          notifications: [{ type: 'first', args: {} }, { type: 'second', args: {} }],
+          notifications: [
+            { type: 'first', message: 'First move', args: {} },
+            { type: 'second', message: 'Second move', args: {} },
+          ],
         };
       }
       assert.deepEqual(request, { type: 'view', snapshot: newSnapshot, viewerId: 1 });
@@ -108,6 +146,9 @@ test('successful human actions persist before notifications and keep the human v
       assert.equal(view.gamedatas.me_id, 1);
       assert.equal(nextSession.revision, 1);
       events.push('rebuild');
+    },
+    onLog(message) {
+      events.push(`log:${message}`);
     },
   });
   session.install();
@@ -127,7 +168,9 @@ test('successful human actions persist before notifications and keep the human v
     'runtime:action',
     'runtime:view',
     'persist',
+    'log:First move',
     'notif:first',
+    'log:Second move',
     'notif:second',
     'rebuild',
     'success',

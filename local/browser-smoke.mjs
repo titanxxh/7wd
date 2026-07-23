@@ -314,7 +314,7 @@ export async function runAiFirstTurnSmoke() {
       client.send('Runtime.enable'),
       client.send('Page.enable'),
       client.send('Emulation.setDeviceMetricsOverride', {
-        width: 1200,
+        width: 1440,
         height: 700,
         deviceScaleFactor: 1,
         mobile: false,
@@ -400,6 +400,24 @@ export async function runAiFirstTurnSmoke() {
       statusRole: 'status',
       statusLive: 'polite',
     });
+    const logAccessibility = await evaluate(client, `(() => {
+      const panel = document.querySelector('.local-game-log');
+      const entries = document.getElementById('local-game-log-entries');
+      return {
+        labelledBy: panel.getAttribute('aria-labelledby'),
+        role: entries.getAttribute('role'),
+        live: entries.getAttribute('aria-live'),
+        relevant: entries.getAttribute('aria-relevant'),
+        emptyHidden: document.getElementById('local-game-log-empty').hidden,
+      };
+    })()`);
+    assert.deepEqual(logAccessibility, {
+      labelledBy: 'local-game-log-title',
+      role: 'log',
+      live: 'polite',
+      relevant: 'additions',
+      emptyHidden: false,
+    });
     await evaluate(client, `document.getElementById('local-ai-start').click()`);
     await waitFor(
       () => evaluate(client, `window.localSevenWondersDuelSession?.getSession().revision === 1`),
@@ -420,6 +438,10 @@ export async function runAiFirstTurnSmoke() {
         humanLabel: document.getElementById('local-seat-2').textContent,
         aiLabel: document.getElementById('local-seat-1').textContent,
         paymentStatusConnected: document.getElementById('local-payment-status').isConnected,
+        logEntries: Array.from(document.querySelectorAll('#local-game-log-entries > li'), entry => entry.textContent.trim()),
+        logEmptyHidden: document.getElementById('local-game-log-empty').hidden,
+        fitWidth: window.localSevenWondersDuel.getAvailableDimensions()[0],
+        playAreaWidth: document.getElementById('game_play_area').clientWidth,
         stored: JSON.parse(localStorage.getItem('sevenwondersduel.localAiSession.v1')),
       };
     })()`);
@@ -436,6 +458,10 @@ export async function runAiFirstTurnSmoke() {
     assert.match(result.humanLabel, /You/);
     assert.match(result.aiLabel, /Greedy v1/);
     assert.equal(result.paymentStatusConnected, true);
+    assert.equal(result.logEntries.length, 1);
+    assert.match(result.logEntries[0], /^Player 1 selected wonder /);
+    assert.equal(result.logEmptyHidden, true);
+    assert.ok(result.fitWidth <= result.playAreaWidth, JSON.stringify(result));
     assert.equal(result.stored.revision, result.revision);
     assert.equal(result.stored.humanSeat, result.humanSeat);
     assert.equal(result.stored.rootSeed, result.rootSeed);

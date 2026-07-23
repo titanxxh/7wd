@@ -47,6 +47,14 @@
     <main id="game_play_area" aria-label="Seven Wonders Duel game table">
       <p class="local-loading">Laying out the wonders…</p>
     </main>
+    <aside class="local-game-log" aria-labelledby="local-game-log-title">
+      <header class="local-game-log-header">
+        <span>Match activity</span>
+        <h2 id="local-game-log-title">Game log</h2>
+      </header>
+      <p id="local-game-log-empty" class="local-game-log-empty">Actions will appear as the match progresses.</p>
+      <ol id="local-game-log-entries" class="local-game-log-entries" role="log" aria-live="polite" aria-relevant="additions"></ol>
+    </aside>
   </div>
 
   <pre id="local-runtime-error" class="local-runtime-error" role="alert" hidden></pre>

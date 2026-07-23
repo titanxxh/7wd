@@ -19,6 +19,8 @@ const pausedOverlay = document.getElementById('local-ai-paused');
 const pausedMessage = document.getElementById('local-ai-paused-message');
 const retryButton = document.getElementById('local-ai-retry');
 const pausedNewGameButton = document.getElementById('local-ai-paused-new-game');
+const gameLogEntries = document.getElementById('local-game-log-entries');
+const gameLogEmpty = document.getElementById('local-game-log-empty');
 let playArea = document.getElementById('game_play_area');
 let productionWindowListeners = [];
 let replacementBaseline = null;
@@ -72,6 +74,19 @@ function finishPayment(symbol, saved) {
 
 function policyName(policy) {
   return policyNames[policy.id] ?? policy.id;
+}
+
+function appendGameLog(message) {
+  const entry = document.createElement('li');
+  entry.textContent = message;
+  gameLogEntries.append(entry);
+  gameLogEmpty.hidden = true;
+  gameLogEntries.scrollTop = gameLogEntries.scrollHeight;
+}
+
+function clearGameLog() {
+  gameLogEntries.replaceChildren();
+  gameLogEmpty.hidden = false;
 }
 
 function normalizeResponse(response) {
@@ -289,6 +304,12 @@ async function build(response, aiSession, { beforePublish = null } = {}) {
     const Game = await window.localBga.loadAmdModule('/sevenwondersduel.js');
     game = new Game();
     game.player_id = aiSession.humanSeat + 1;
+    const getAvailableDimensions = game.getAvailableDimensions.bind(game);
+    game.getAvailableDimensions = () => {
+      const dimensions = getAvailableDimensions();
+      dimensions[0] = Math.min(dimensions[0], playArea.clientWidth);
+      return dimensions;
+    };
     document.body.classList.toggle('current_player_is_active', game.isCurrentPlayerActive());
     game.prefs = {};
     game.scoreCtrl = {};
@@ -342,6 +363,7 @@ async function build(response, aiSession, { beforePublish = null } = {}) {
         if (failure) sessionPageTitleText.textContent = 'AI turn paused';
       },
       onError: showError,
+      onLog: appendGameLog,
       onNotificationError(error) {
         console.warn(error);
       },
@@ -458,6 +480,7 @@ async function startNewMatch() {
         localStorage.setItem(aiSessionStorageKey, JSON.stringify(aiSession));
       },
     });
+    clearGameLog();
     replacementBaseline = null;
     setupDialog.close();
     window.localSevenWondersDuelAiTurn = window.localSevenWondersDuelSession.playAiTurn();

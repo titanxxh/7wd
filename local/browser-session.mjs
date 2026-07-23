@@ -47,6 +47,7 @@ export function createBrowserSession({
   finishPayment = () => {},
   onError = null,
   onAiPaused = null,
+  onLog = null,
   onNotificationError = null,
   lifecycle = { active: true },
 }) {
@@ -142,7 +143,7 @@ export function createBrowserSession({
     storage?.setItem(aiSessionStorageKey, JSON.stringify(nextSession));
     currentSession = nextSession;
     try {
-      await dispatchNotifications(currentGame, result.notifications);
+      await dispatchNotifications(currentGame, result.notifications, onLog);
     } catch (error) {
       onNotificationError?.(error);
     }

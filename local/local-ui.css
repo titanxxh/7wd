@@ -261,10 +261,14 @@ body#ebd-body {
 }
 
 .local-table-frame {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 19rem);
+  align-items: start;
   min-width: 0;
 }
 
 .local-player-boards {
+  grid-column: 1;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1px;
@@ -310,10 +314,84 @@ body#ebd-body {
 }
 
 #game_play_area {
+  grid-column: 1;
   position: relative;
   min-height: 50vh;
   padding-top: 1px;
   color: initial;
+}
+
+.local-game-log {
+  position: sticky;
+  z-index: 300;
+  top: 4.3rem;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: start;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  width: 100%;
+  height: calc(100vh - 4.3rem);
+  min-height: 18rem;
+  box-sizing: border-box;
+  border-left: 1px solid rgb(194 154 85 / 0.4);
+  color: var(--local-ink);
+  background: var(--local-slate);
+}
+
+.local-game-log-header {
+  padding: 1rem 1rem 0.75rem;
+  border-bottom: 1px solid rgb(194 154 85 / 0.25);
+}
+
+.local-game-log-header span {
+  color: var(--local-muted);
+  font: 600 0.65rem/1.2 ui-monospace, "Cascadia Mono", monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.local-game-log-header h2 {
+  margin: 0.25rem 0 0;
+  color: var(--local-brass-light);
+  font-size: 1.15rem;
+}
+
+.local-game-log-empty {
+  margin: 1rem;
+  color: var(--local-muted);
+  font-size: 0.82rem;
+  font-style: italic;
+  line-height: 1.5;
+}
+
+.local-game-log-empty[hidden] {
+  display: none;
+}
+
+.local-game-log-entries {
+  min-height: 0;
+  margin: 0;
+  padding: 0 1rem 1rem 2.6rem;
+  overflow-y: auto;
+  color: var(--local-ink);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  scrollbar-gutter: stable;
+}
+
+.local-game-log-entries li {
+  padding: 0.75rem 0 0.75rem 0.15rem;
+  overflow-wrap: anywhere;
+}
+
+.local-game-log-entries li + li {
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.local-game-log-entries li::marker {
+  color: var(--local-brass);
+  font: 600 0.68rem/1 ui-monospace, "Cascadia Mono", monospace;
 }
 
 .local-loading {
@@ -338,6 +416,26 @@ body#ebd-body {
   background: #351d1a;
   box-shadow: 0 0.8rem 2rem rgb(0 0 0 / 0.45);
   white-space: pre-wrap;
+}
+
+@media (max-width: 1400px) {
+  .local-table-frame {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .local-game-log {
+    position: static;
+    grid-column: 1;
+    grid-row: auto;
+    height: auto;
+    min-height: 0;
+    border-top: 1px solid rgb(194 154 85 / 0.4);
+    border-left: 0;
+  }
+
+  .local-game-log-entries {
+    max-height: 15rem;
+  }
 }
 
 .local-ai-paused {
