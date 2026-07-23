@@ -1,6 +1,6 @@
 # 阶段 4C-R20：完整 Greedy Head 的上档预算恢复
 
-状态：已预注册，待执行（2026-07-23）
+状态：Tune 强度门禁失败，已停止（2026-07-23）
 
 ## Problem Statement
 
@@ -88,6 +88,61 @@ root-selection=conservative-search-mean-guidance-order-v1
 
 所有重 CPU 命令固定 `taskset -c 0-23`，构建最多 24 路。性能证据只在其他重 CPU
 任务空闲时采集；所有场景固定 seed，base + Pantheon + Agora 始终启用。
+
+## Execution Evidence
+
+`94b69bb` 按 RED→GREEN 实现 V16。聚焦 bot、protocol、runner contract 3/3 与
+Python evaluation 25/25 通过。Clang 17 Release runner SHA256 为
+`d3e20e9abca3e684080bf9ed076440f9004e2e2b240c2bf3b9b99db6d9d03646`。
+
+| Profile | Policy contract SHA256 | Policy ID |
+| --- | --- | --- |
+| L0 | `e3499cfaeb9e5f150df0005334ee4b76068aa1d3b918eea5dc5be12464e61186` | `0xe3499cfaeb9e5f15` |
+| L1 | `74ba7c935d0c9c7c313d374c0473df21998cf179760f6ab6c80b7f772c548c35` | `0x74ba7c935d0c9c7c` |
+| L2 | `4828daf3a88ed4667bafbabe0d65a80779994c0400699e7516e04d8c422262ce` | `0x4828daf3a88ed466` |
+| L3 | `0ffc627735ef8ea8c2715343cef6b1ceb4c126cf6aa69ea948320e4c8b0a2551` | `0x0ffc627735ef8ea8` |
+
+空闲机器上的 preliminary 均满足 P95 `<=500 ms`、RSS `<4 GiB`，且非法动作和
+非有限值均为零：
+
+| Profile | P50/P95/max ms | Peak RSS B | Checksum |
+| --- | --- | ---: | --- |
+| L1 | `168.945252/303.305884/404.943049` | 73,699,328 | `6962f2b4bc522dd7` |
+| L2 | `206.441045/363.125392/483.262305` | 75,853,824 | `f34ac8c9b86c77bb` |
+| L3 | `247.864611/429.054793/565.329325` | 76,656,640 | `c3379732cd317b46` |
+
+四档随后在 Development `[20000,20063]` 完成 64 对、128 局：
+
+| Profile | W/D/L | Total | Seat 0 | Seat 1 | Terminal C/M/S/P/D | Wall s | Canonical result SHA256 |
+| --- | --- | ---: | ---: | ---: | --- | ---: | --- |
+| L0 | 63/2/63 | 0.5000000 | 0.5078125 | 0.4921875 | 83/10/24/9/2 | 295.6 | `43630d0258aa290453191993cd5551e84659e9083c030e3dcb20bdaa22b9133d` |
+| L1 | 71/0/57 | 0.5546875 | 0.5468750 | 0.5625000 | 82/11/24/11/0 | 1286.4 | `7156c7b10065268c43b68558889d3d1731a6b4daf2e94a767717c69f4c6d377a` |
+| L2 | 61/0/67 | 0.4765625 | 0.4375000 | 0.5156250 | 70/13/34/11/0 | 1518.3 | `9222209deed63e1309035fcb51bfb81ef3a48380c03a8e8a5aabb3a94fc35a18` |
+| L3 | 72/0/56 | 0.5625000 | 0.6250000 | 0.5000000 | 77/12/31/8/0 | 1825.0 | `38d09ef8bd8cc555fe6e3f192bf020645f6e43caf98d52ddc2057a2c609840f9` |
+
+只有 L1 同时满足 Development 的 total 和双座位门槛。L1 的五次 fresh process
+P95 为 `303.087378/307.317248/303.822315/300.008943/306.116327 ms`，
+median P95 为 `303.822315 ms`，最高 P95 为 `307.317248 ms`；checksum 均为
+`6962f2b4bc522dd7`，非法动作和非有限值均为零，最高 RSS 为 74,506,240 B。
+
+两次完整 4C-0B 的 canonical JSON 逐字节一致，SHA256 均为
+`d5982363063c49618a38eb6e91549e6e00ae8546928f286358d0dda8486ef31c`。
+两次均覆盖 512 局、59,036 roots、944,583 counterfactual pairs、41 类动作、
+W01-W16、10 个 cross-wonder contract 和全部扩展流程，反例为零。全量 CTest
+的 31/31 个 enabled 测试通过，总计 `2830.94 s`；283 个上游 OpenSpiel 测试
+按配置保持 `Disabled`。
+
+L1 随后在 Tune `[22176,22239]` 唯一运行一次，完成 64 对、128 局，W/D/L
+为 `65/0/63`，total/seat 0/seat 1 为
+`0.5078125/0.5625000/0.4531250`，民事/军事/科学/政治/平局终局为
+`77/7/31/13/0`。canonical result SHA256 为
+`1ed005041fd96ad82d870e3524ab1a373394e1b8097f07680d0bb5012ba3290c`，报告文件
+SHA256 为 `c79ab6f139d51755a692132ef1281626f14ef2d2979c22410e5910a858519f29`，
+用时 `1302.0 s`。
+
+该结果不满足 total `>=0.55` 且两个 seat 均 `>0.50` 的 Tune 强度门槛，R20
+因此停止。没有运行 selector，没有读取 Holdout、Validation 或 Test roots，
+也没有注册 final policy。
 
 ## Recovery Boundaries
 
