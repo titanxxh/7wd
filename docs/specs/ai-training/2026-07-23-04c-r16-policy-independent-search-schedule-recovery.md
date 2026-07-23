@@ -1,6 +1,6 @@
 # 阶段 4C-R16：与策略版本解耦的搜索采样恢复
 
-状态：已预注册，待执行（2026-07-23）
+状态：已执行，Development 未通过（2026-07-23）
 
 ## Problem Statement
 
@@ -79,6 +79,48 @@ proof transitions/root action 固定为 256。L1 的 64 次 simulation 是 L2 �
 
 所有重 CPU 命令固定 `taskset -c 0-23`，构建最多 24 路。性能证据只在其他重 CPU
 任务空闲时采集。所有场景固定 seed，base + Pantheon + Agora 始终启用。
+
+## Execution Evidence
+
+`9cc0cbc` 按 RED→GREEN 实现固定 schedule ID、V12 canonical bytes/SHA/ID、
+四档预算和 R16 Tune/Holdout 根域。聚焦 bot 测试、C++ protocol/runner contract
+2/2 和 Python evaluation 18/18 均通过。Clang 17 Release runner SHA256 为
+`b56b2477b82484e940d5f18a372c234417af3338141877a3c58d9ab898f77a29`。
+
+空闲机器上的 preliminary 结果如下，三档均满足 P95 `<=500 ms`、RSS `<4 GiB`、
+checksum 合法且 illegal/non-finite 为零：
+
+| Profile | P95 ms | Max ms | Peak RSS B | Checksum |
+| --- | ---: | ---: | ---: | --- |
+| L1 | 82.550938 | 163.174657 | 69,820,416 | `d171bb828b91d618` |
+| L2 | 93.768832 | 180.649642 | 70,131,712 | `24b8a7cfedba761c` |
+| L3 | 117.754819 | 200.268300 | 69,873,664 | `d2e8986d99679138` |
+
+四档随后在 Development `[20000,20063]` 上以单 worker、双座位对战
+`one_step:v1`：
+
+| Profile | W/D/L | Total | Seat 0 | Seat 1 | Terminal C/M/S/P/D |
+| --- | --- | ---: | ---: | ---: | --- |
+| L0 | 63/2/63 | 0.50000000 | 0.5078125 | 0.4921875 | 83/10/24/9/2 |
+| L1 | 62/0/66 | 0.48437500 | 0.4687500 | 0.5000000 | 80/13/23/12/0 |
+| L2 | 62/1/65 | 0.48828125 | 0.5546875 | 0.4218750 | 73/15/31/8/1 |
+| L3 | 54/1/73 | 0.42578125 | 0.3359375 | 0.5156250 | 76/11/26/14/1 |
+
+L0-L3 canonical result SHA256 依次为
+`89d5de3e8a0a1c3aba45cac6d672f5900ef2af6ada4a296a28545bdd46588d4b`、
+`4ec5766b4ae7b19fd73268cc6efb34583c664a70e8c4e1045caeb6c3ed3f4c86`、
+`13da756a24a0d18ebb299bb908e4638df1641e009ca9ad0a141765b11619b4f4`、
+`51dfb8b30ad0671fe8e789216aac8b2f933bbec88d8a5b549c093212b2917e16`；
+报告文件 SHA256 依次为
+`7318c55415d833382383bd5eec4930add01392dbef7f8156c60c8b0494a68c9e`、
+`b5e35be37ea6263aa3d599d95b669e618cd5c600d07f61ccf79a0585deba11c1`、
+`2d5402a476f2ea80349421f935465e1ccdcf3998c1ad42a410894162151a1852`、
+`0ec019895c24035a940215f7a0bab8403844be35b63a09008d3789e8ee00d56a`；
+用时依次为 `295.8/403.5/468.5/595.0 s`。
+
+没有档位同时达到 total `>=0.55` 且两个 seat 均 `>0.50`，R16 因此在
+Development 停止。没有运行五轮性能、4C-0B、全量 CTest、Tune 或 Holdout，
+没有注册 final V12，也没有读取 Validation 或 Test roots。
 
 ## Recovery Boundaries
 
