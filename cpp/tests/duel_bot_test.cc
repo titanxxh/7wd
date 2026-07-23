@@ -1441,6 +1441,7 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
   Check(JsonKeys(detail) == std::set<std::string>{
                                 "action",
                                 "belief_hash",
+                                "binary_greedy_head_nodes",
                                 "chance_samples",
                                 "distinct_chance_outcomes",
                                 "expanded_nodes",
@@ -1480,6 +1481,7 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
         duel::GetIsmctsConfig(profile).root_override_margin);
   for (const char *key : {
            "belief_hash",
+           "binary_greedy_head_nodes",
            "chance_samples",
            "distinct_chance_outcomes",
            "expanded_nodes",
@@ -1501,6 +1503,8 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
   Check(detail.at("root_retained_actions").is_array());
   Check(detail.at("root_actions").size() == legal.size());
   Check(detail.at("greedy_head_nodes") <=
+        4 * detail.at("root_retained_actions").size());
+  Check(detail.at("binary_greedy_head_nodes") <=
         2 * detail.at("root_retained_actions").size());
   Check(detail.at("greedy_head_nodes") <=
         (detail.at("expanded_nodes").get<std::uint64_t>() == 0
@@ -1794,7 +1798,9 @@ void CheckIsmctsChoiceDepth(
       ReplayDecision(*game, {100000, 0});
   const auto result = bot.StepVerbose(*small);
   const nlohmann::json detail = nlohmann::json::parse(result.second);
-  Check(detail.at("greedy_head_nodes") == 4);
+  Check(detail.at("binary_greedy_head_nodes").get<std::uint64_t>() > 0);
+  Check(detail.at("greedy_head_nodes") >
+        2 * detail.at("root_retained_actions").size());
   Check(detail.at("expanded_nodes").get<std::uint64_t>() >
         detail.at("greedy_head_nodes").get<std::uint64_t>() + 1);
   Check(detail.at("simulations") == 64);
@@ -1900,12 +1906,12 @@ void CheckIsmctsObservationClosedGreedyExpansion(
   Check(std::abs(RootActionDetail(detail, 0)
                      .at("search_mean_value")
                      .get<double>() +
-                 0.011549831863972203) <
+                 0.011549952532023542) <
         1e-12);
   Check(std::abs(RootActionDetail(detail, 13)
                      .at("search_mean_value")
                      .get<double>() -
-                 0.02548005064042036) <
+                 0.024255486689571115) <
         1e-12);
 }
 

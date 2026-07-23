@@ -28,7 +28,7 @@ std::string ExpectedIsmctsCanonicalBytes(
     std::uint64_t proof_transitions_per_root_action,
     std::uint64_t root_action_limit, std::uint64_t root_sample_rounds,
     std::string_view root_override_margin) {
-  return std::string("ismcts:v7\nprofile=") + std::string(profile) +
+  return std::string("ismcts:v8\nprofile=") + std::string(profile) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -57,7 +57,7 @@ std::string ExpectedIsmctsCanonicalBytes(
          "chance-ordinal=per-root-simulation-v1\n"
          "transition-guard=max-game-length-v1\n"
          "node-key=player-information-state-v1\n"
-         "expansion=first-information-set-per-root-action-and-player-greedy-head-v1\n"
+         "expansion=first-per-player-plus-binary-frontier-greedy-head-v1\n"
          "root-expansion=preallocated-top-k-v1\n"
          "root-selection=conservative-search-mean-guidance-order-v1\n"
          "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
@@ -131,22 +131,24 @@ int main() {
   Check(EvaluationRootDomain(EvaluationSet::kDevelopment) ==
         duel::evaluation::RootDomain{20000, 20064});
   Check(EvaluationRootDomain(EvaluationSet::kTune) ==
-        duel::evaluation::RootDomain{20768, 20832});
+        duel::evaluation::RootDomain{20896, 20960});
   Check(EvaluationRootDomain(EvaluationSet::kHoldout) ==
-        duel::evaluation::RootDomain{20832, 20896});
+        duel::evaluation::RootDomain{20960, 21024});
   Check(EvaluationRootDomain(EvaluationSet::kValidation) ==
         duel::evaluation::RootDomain{30000, 30256});
   Check(IsRootRangeInDomain(EvaluationSet::kDevelopment, 20000, 64));
-  Check(IsRootRangeInDomain(EvaluationSet::kTune, 20768, 64));
-  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 20832, 64));
+  Check(IsRootRangeInDomain(EvaluationSet::kTune, 20896, 64));
+  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 20960, 64));
   Check(IsRootRangeInDomain(EvaluationSet::kValidation, 30000, 256));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 20000, 0));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 20063, 2));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 20064, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 20767, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 20831, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 20831, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 20895, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 20895, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 20959, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 20959, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 21023, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 20768, 64));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 20832, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 20640, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 20704, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 20512, 64));
@@ -223,13 +225,13 @@ int main() {
       IsmctsProfile::kL0, IsmctsProfile::kL1,
       IsmctsProfile::kL2, IsmctsProfile::kL3};
   const std::array<std::string_view, 4> hashes{
-      "9d6829c78bc6e218be3befa890d8547b0dec62e52d789e94804ba78e7ff9ed05",
-      "a45ab5bde35c5065b73e60a83a2141c87066af9dcfe4f895efec12500c74387c",
-      "6506c32ccafa63f1f85a353ece23c41f7425260cec3af6e8767e77f8e22e7d69",
-      "c489c6128d0322781c07b720d9aebe490e5c598332d11af2302c89bfaa82448b"};
+      "5123ad94127c8b3e91a42e2d241a1b4cc088ed8c5f5beba7eeeb7c6018625743",
+      "96eac869d2d148cefc53f3689c8bdeb29a1cb1a8a2ae926d7ff5889bd65c9a57",
+      "1f67d218bcf4ca57a06982ce0227e39b349468f9165a72030b288a684735d873",
+      "2f014d30614424699022124a34eb72cfbf8e34c62e51ab4dbf3c794cca928436"};
   const std::array<std::uint64_t, 4> ids{
-      0x9D6829C78BC6E218ULL, 0xA45AB5BDE35C5065ULL, 0x6506C32CCAFA63F1ULL,
-      0xC489C6128D032278ULL};
+      0x5123AD94127C8B3EULL, 0x96EAC869D2D148CEULL, 0x1F67D218BCF4CA57ULL,
+      0x2F014D3061442469ULL};
   const std::array<std::string_view, 4> margins{"0", "0", "0.03125", "0.0625"};
   for (std::size_t index = 0; index < profiles.size(); ++index) {
     const IsmctsConfig& config = GetIsmctsConfig(profiles[index]);
