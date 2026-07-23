@@ -1,6 +1,6 @@
 # 阶段 4C-R14：500ms 性能门槛下继续验收
 
-状态：已预注册，待执行（2026-07-23）
+状态：执行中，Tune 前门禁已通过（2026-07-23）
 
 ## Problem Statement
 
@@ -62,6 +62,33 @@ R12 的持久执行器和 R13 的紧凑 world identity 都只为旧门槛服务�
 
 所有重 CPU 命令固定 `taskset -c 0-23`，构建最多 24 路；性能证据只在其他重 CPU
 任务空闲时采集。所有随机场景使用固定 seed，base + Pantheon + Agora 始终启用。
+
+## Execution Evidence
+
+`176b014` 按 RED→GREEN 将 selector 的 median/max P95 上限统一为 `500.0 ms`，
+并将 Tune/Holdout 根域固定为 `[21408,21471]`/`[21472,21535]`。Python
+evaluation 18/18、C++ protocol/runner contract 2/2 通过；边界测试证明 `500.0`
+合格、`500.01` 拒绝，且 R11-R13 旧根域全部拒绝。
+
+空闲机器上五个 fresh L1 轮次的 P95 为 `101.699232`、`82.422253`、
+`87.104548`、`83.434175`、`86.952584 ms`；median 为 `86.952584 ms`，max
+为 `101.699232 ms`，peak RSS 为 `70,938,624 B`。五轮 checksum 均为
+`0a420b81fa26401f`，illegal/non-finite 均为零，policy SHA/ID 保持
+`56d1a42734c6438d64a418fc74905d4cfb5c0cec7f451b34214a3c31207a9182`/
+`0x56D1A42734C6438D`。
+
+两次完整 4C-0B 用时 `13:11.98` 和 `13:06.43`，canonical JSON 逐字节一致，
+SHA256 均为
+`68e056bda1a4d3a4377129ea70f463411a34307a2cc134d98dc1c3e2384354ef`。每份覆盖
+512 局、59,036 个决策根、944,583 个反事实对、两个 viewer/seat、41 类动作、
+W01-W16、10 个 cross-wonder contract 和全部扩展流程，双层 counterexample
+均为空。
+
+Clang 17 Release 全量构建成功；31/31 个 enabled CTest 通过，总计
+`2785.20 s`，其中 `duel_mccfr_subgame_test` 为 `2392.31 s`，283 个上游
+OpenSpiel 测试按配置保持 Disabled。runner SHA256 为
+`02909625edc3d7cac62342c6af06e6b44dab9f35e6d9ea1179d6d462a463d8b2`，配置后的
+`pyspiel` 导入成功。至此未读取 Tune、Holdout、Validation 或 Test roots。
 
 ## Recovery Boundaries
 
