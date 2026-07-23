@@ -1,6 +1,6 @@
 # 阶段 4C-R14：500ms 性能门槛下继续验收
 
-状态：执行中，selector 已选中 L1（2026-07-23）
+状态：Holdout 未通过，已停止（2026-07-23）
 
 ## Problem Statement
 
@@ -108,6 +108,18 @@ runner contract SHA256 为
 `ca392d662e1e27d3560fe49b7aea1de2b43220ffb2161411e8e9eee27bddb9df`，selection
 文件 SHA256 为 `938fe6f2eab3ac2c04c24877e1e949b58fca0d44d88e25e3e41bc25406526c67`。
 至此未读取 Holdout、Validation 或 Test roots。
+
+机械选中的 L1 随后在 Holdout `[21472,21535]` 唯一运行一次，完成 64 对、
+128 局，W/D/L 为 `61/0/67`，total/seat 0/seat 1 为
+`0.4765625/0.578125/0.375`，民事/军事/科学/政治/平局终局为
+`68/9/35/16/0`。canonical result SHA256 为
+`a53c34c33524571bc0521969df92098d89c17ffa4961090cb95120489961204c`，报告文件
+SHA256 为 `db00ec7ccdcf5c9c279a9217f6ddca699bf7955517b736401aa58ceee3843312`，
+用时 `6:41.02`，runner SHA256 与 Tune 一致。
+
+该结果不满足 total `>=0.55` 且两个 seat 均 `>0.50` 的冻结门槛，R14 因此停止。
+没有回退到其他 profile、没有注册 final token，也没有读取 Validation 或 Test
+roots；后续恢复必须预注册新策略版本和新 calibration 根域。
 
 ## Recovery Boundaries
 
