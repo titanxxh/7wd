@@ -366,6 +366,53 @@ test('local actions are locked until the pending request settles', async () => {
   assert.equal(actionCalls, 2);
 });
 
+test('AI turns create request IDs without crypto.randomUUID', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: {
+      getRandomValues(array) {
+        array[0] = 7;
+        return array;
+      },
+    },
+  });
+  try {
+    let requestId;
+    let errorMessage;
+    const session = createBrowserSession({
+      game: { ajaxcall() {} },
+      session: aiSession(
+        { activePlayerId: 1, chance: { cursor: 0, tape: [] } },
+        1,
+      ),
+      storage: null,
+      async callAi(payload) {
+        requestId = payload.request.request_id;
+        return {
+          ok: false,
+          request_id: requestId,
+          error: { message: 'expected stop' },
+        };
+      },
+      async rebuild() {},
+      onError(message) {
+        errorMessage = message;
+      },
+    });
+
+    assert.equal(await session.playAiTurn(), false);
+    assert.equal(requestId, '07000000-0000-4000-8000-000000000000');
+    assert.equal(errorMessage, 'expected stop');
+  } finally {
+    if (descriptor) {
+      Object.defineProperty(globalThis, 'crypto', descriptor);
+    } else {
+      delete globalThis.crypto;
+    }
+  }
+});
+
 test('AI actions use replay-only input and persist before rendering the fixed human view', async () => {
   const oldSnapshot = { activePlayerId: 1, marker: 'old', chance: { cursor: 0, tape: [] } };
   const newSnapshot = { activePlayerId: 2, marker: 'new', chance: { cursor: 0, tape: [] } };

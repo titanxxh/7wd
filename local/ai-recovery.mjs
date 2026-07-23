@@ -1,5 +1,6 @@
 import {
   createAiReplayValidationRequest,
+  createRandomId,
   parseAiSession,
 } from './ai-session.mjs';
 
@@ -24,7 +25,7 @@ export async function recoverAiSession({
   serialized,
   callRuntime,
   callAi,
-  createRequestId = () => globalThis.crypto.randomUUID(),
+  createRequestId = createRandomId,
   policies,
 }) {
   try {

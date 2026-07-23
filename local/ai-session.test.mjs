@@ -5,6 +5,7 @@ import {
   advanceAiSession,
   aiPolicies,
   createAiActionRequest,
+  createAiReplayValidationRequest,
   createAiSession,
   defaultPpoPolicyPath,
   drawHumanSeat,
@@ -33,6 +34,40 @@ test('new matches can draw either human seat and a valid root seed', () => {
   assert.equal(drawRootSeed(randomSource(0)), 1);
   assert.equal(drawRootSeed(randomSource(6)), 7);
   assert.equal(drawRootSeed(randomSource(0xffffffff)), 4);
+});
+
+test('default session and request IDs work without crypto.randomUUID', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: randomSource(7),
+  });
+  try {
+    const session = createAiSession({
+      snapshot: {
+        activePlayerId: 1,
+        chance: { cursor: 0, tape: [] },
+      },
+      humanSeat: 1,
+      rootSeed: 7,
+    });
+
+    assert.equal(session.sessionId, '07000000-0000-4000-8000-000000000000');
+    assert.equal(
+      createAiActionRequest(session).request.request_id,
+      '07000000-0000-4000-8000-000000000000',
+    );
+    assert.equal(
+      createAiReplayValidationRequest(session).request.request_id,
+      '07000000-0000-4000-8000-000000000000',
+    );
+  } finally {
+    if (descriptor) {
+      Object.defineProperty(globalThis, 'crypto', descriptor);
+    } else {
+      delete globalThis.crypto;
+    }
+  }
 });
 
 test('AI catalog exposes the four fixed policy contracts in UI order', () => {

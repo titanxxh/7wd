@@ -3,6 +3,7 @@ import {
   advanceAiSession,
   aiSessionStorageKey,
   createAiActionRequest,
+  createRandomId,
 } from './ai-session.mjs';
 
 export function parseActionUrl(url) {
@@ -39,7 +40,7 @@ export function createBrowserSession({
   storage = globalThis.localStorage,
   callRuntime = callBrowserRuntime,
   callAi = callBrowserAi,
-  createRequestId = () => globalThis.crypto.randomUUID(),
+  createRequestId = createRandomId,
   rebuild,
   setThinking = () => {},
   choosePayment = async () => { throw new Error('Payment chooser is unavailable'); },

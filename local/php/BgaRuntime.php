@@ -49,10 +49,11 @@ final class LocalSevenWondersDuel extends SevenWondersDuel
     public function localPaymentOptions(string $action, array $data): array
     {
         $player = \SWD\Player::getActive();
-        if ($action === 'actionConstructBuilding' && isset($data['buildingId']) && is_int($data['buildingId'])) {
-            $item = \SWD\Building::get($data['buildingId']);
-        } elseif ($action === 'actionConstructWonder' && isset($data['wonderId']) && is_int($data['wonderId'])) {
-            $item = \SWD\Wonder::get($data['wonderId']);
+        APP_GameAction::setRequestData($data);
+        if ($action === 'actionConstructBuilding') {
+            $item = \SWD\Building::get(APP_GameAction::getArg('buildingId', AT_posint, true));
+        } elseif ($action === 'actionConstructWonder') {
+            $item = \SWD\Wonder::get(APP_GameAction::getArg('wonderId', AT_posint, true));
         } else {
             throw new InvalidArgumentException('Payment options require a construction action');
         }

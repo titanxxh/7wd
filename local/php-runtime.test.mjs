@@ -1260,6 +1260,22 @@ test('discarding an available building pays coins and advances the turn', async 
   assert.notEqual(result.snapshot.activePlayerId, playerId);
 });
 
+test('Glassworks accepts the string building ID sent by the browser', async () => {
+  const turn = withAvailableBuilding(await completeWonderDraft(), 7);
+  const request = {
+    snapshot: turn.snapshot,
+    action: 'actionConstructBuilding',
+    data: { buildingId: '7' },
+    viewerId: turn.snapshot.activePlayerId,
+  };
+  const payment = await callRuntime({ type: 'payment_options', ...request });
+
+  assert.equal(payment.ok, true, payment.error);
+  assert.deepEqual(payment.options, []);
+  const result = await callRuntime({ type: 'action', ...request });
+  assert.equal(result.ok, true, result.error);
+});
+
 test('constructing the cheapest available building pays its exact cost', async () => {
   const turn = await completeWonderDraft();
   const playerId = turn.snapshot.activePlayerId;

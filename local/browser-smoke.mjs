@@ -1215,6 +1215,28 @@ export async function runBrowserSmoke({
     })()`);
     assert.deepEqual(fadeOut, { animation: true, removed: true });
 
+    const offeringTokenSelection = await evaluate(client, `(() => {
+      const game = window.localSevenWondersDuel;
+      const token = document.createElement('div');
+      token.className = 'offering_token';
+      token.dataset.offeringTokenId = '2';
+      const update = game.updateActivateDivinityDialog;
+      game.activateDivinityOfferingTokenIds = [];
+      game.updateActivateDivinityDialog = () => {};
+      try {
+        game.onActivityDivinityOfferingTokenAddClick({
+          target: token,
+          preventDefault() {},
+          stopPropagation() {},
+        });
+        return [...game.activateDivinityOfferingTokenIds];
+      } finally {
+        game.activateDivinityOfferingTokenIds = [];
+        game.updateActivateDivinityDialog = update;
+      }
+    })()`);
+    assert.deepEqual(offeringTokenSelection, [2]);
+
     const mechanisms = new Set();
     let responseIndex = 0;
     let wonderClicks = 0;

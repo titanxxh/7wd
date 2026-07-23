@@ -3661,7 +3661,7 @@ define([
                 dojo.stopEvent(e);
 
                 let offeringTokenNode = dojo.hasClass(e.target, 'offering_token') ? e.target : dojo.query(e.target).closest(".offering_token")[0];
-                let offeringTokenId = dojo.attr(offeringTokenNode, 'data-offering-token-id');
+                let offeringTokenId = parseInt(dojo.attr(offeringTokenNode, 'data-offering-token-id'));
 
                 if (this.activateDivinityOfferingTokenIds.indexOf(offeringTokenId) == -1) {
                     this.activateDivinityOfferingTokenIds.push(offeringTokenId);
@@ -3675,7 +3675,7 @@ define([
                 dojo.stopEvent(e);
 
                 let offeringTokenNode = dojo.hasClass(e.target, 'offering_token') ? e.target : dojo.query(e.target).closest(".offering_token")[0];
-                let offeringTokenId = dojo.attr(offeringTokenNode, 'data-offering-token-id');
+                let offeringTokenId = parseInt(dojo.attr(offeringTokenNode, 'data-offering-token-id'));
 
                 let index = this.activateDivinityOfferingTokenIds.indexOf(offeringTokenId)
                 if (index > -1) {
