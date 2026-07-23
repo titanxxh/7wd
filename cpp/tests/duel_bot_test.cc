@@ -1465,6 +1465,7 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
                                 "root_tactical_rank",
                                 "root_tactical_proof",
                                 "simulations",
+                                "ternary_greedy_head_nodes",
                             });
   Check(detail.at("action") == first.first);
   Check(detail.at("profile") == IsmctsProfileLabel(profile));
@@ -1496,6 +1497,7 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
            "root_guidance_worlds",
            "root_sample_rounds",
            "simulations",
+           "ternary_greedy_head_nodes",
        }) {
     Check(detail.at(key).is_number_unsigned());
   }
@@ -1503,8 +1505,10 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
   Check(detail.at("root_retained_actions").is_array());
   Check(detail.at("root_actions").size() == legal.size());
   Check(detail.at("greedy_head_nodes") <=
-        4 * detail.at("root_retained_actions").size());
+        6 * detail.at("root_retained_actions").size());
   Check(detail.at("binary_greedy_head_nodes") <=
+        2 * detail.at("root_retained_actions").size());
+  Check(detail.at("ternary_greedy_head_nodes") <=
         2 * detail.at("root_retained_actions").size());
   Check(detail.at("greedy_head_nodes") <=
         (detail.at("expanded_nodes").get<std::uint64_t>() == 0
@@ -1799,8 +1803,12 @@ void CheckIsmctsChoiceDepth(
   const auto result = bot.StepVerbose(*small);
   const nlohmann::json detail = nlohmann::json::parse(result.second);
   Check(detail.at("binary_greedy_head_nodes").get<std::uint64_t>() > 0);
+  Check(detail.at("ternary_greedy_head_nodes").get<std::uint64_t>() > 0);
   Check(detail.at("greedy_head_nodes") >
         2 * detail.at("root_retained_actions").size());
+  Check(detail.at("greedy_head_nodes") >=
+        detail.at("binary_greedy_head_nodes").get<std::uint64_t>() +
+            detail.at("ternary_greedy_head_nodes").get<std::uint64_t>());
   Check(detail.at("expanded_nodes").get<std::uint64_t>() >
         detail.at("greedy_head_nodes").get<std::uint64_t>() + 1);
   Check(detail.at("simulations") == 64);
@@ -1906,12 +1914,12 @@ void CheckIsmctsObservationClosedGreedyExpansion(
   Check(std::abs(RootActionDetail(detail, 0)
                      .at("search_mean_value")
                      .get<double>() +
-                 0.011549952532023542) <
+                 0.010985529187282118) <
         1e-12);
   Check(std::abs(RootActionDetail(detail, 13)
                      .at("search_mean_value")
                      .get<double>() -
-                 0.024255486689571115) <
+                 0.024200453225655262) <
         1e-12);
 }
 
