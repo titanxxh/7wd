@@ -1,6 +1,6 @@
 # 阶段 4C-R21：配对搜索最小优势恢复
 
-状态：已预注册，待执行（2026-07-23）
+状态：Development 强度门禁失败，已停止（2026-07-23）
 
 ## Problem Statement
 
@@ -97,6 +97,48 @@ seat 均 `>0.50`；最高 Tune paired score 获选，`0.01` 内依次选择 medi
 
 所有重 CPU 命令固定 `taskset -c 0-23`，构建最多 24 路。性能证据只在其他重 CPU
 任务空闲时采集；所有场景固定 seed，base + Pantheon + Agora 始终启用。
+
+## Execution Evidence
+
+`af2a2d1` 按 RED→GREEN 实现 V17。聚焦 bot、protocol、runner contract 3/3 与
+Python evaluation 25/25 通过。Clang 17 Release runner SHA256 为
+`23fe154abef35ca519461f50e18df7a79006600508a9d904040ded091454b208`。
+
+| Profile | Policy contract SHA256 | Policy ID |
+| --- | --- | --- |
+| L0 | `8c18d2dce6ab859ac4683e97de87b2c6c91ad3be1ffd8d5acab93dafbc12bceb` | `0x8c18d2dce6ab859a` |
+| L1 | `c78900225d9853a9ef4803ecaa22a112f281f2451d5caeaa92da3d57062372e1` | `0xc78900225d9853a9` |
+| L2 | `5381448340dba24f38378248298309114f20eceb632bdde60b6650f7b26356d4` | `0x5381448340dba24f` |
+| L3 | `301ee43673e99128182d3c4338a3604b11f81963e4f6ca97772d147c42183023` | `0x301ee43673e99128` |
+
+空闲机器上的 preliminary 均满足 P95 `<=500 ms`、RSS `<4 GiB`，且非法动作和
+非有限值均为零：
+
+| Profile | P50/P95/max ms | Peak RSS B | Checksum |
+| --- | --- | ---: | --- |
+| L1 | `180.165384/318.990035/442.412470` | 411,938,816 | `048be6c2ef7b8e45` |
+| L2 | `174.118837/314.545838/415.191792` | 411,586,560 | `e91b9cce6d3575f6` |
+| L3 | `171.738225/308.890823/408.840292` | 411,697,152 | `93780969203ddd54` |
+
+四档随后在新 Development `[22304,22431]` 完成 128 对、256 局：
+
+| Profile | W/D/L | Total | Seat 0 | Seat 1 | Terminal C/M/S/P/D | Wall s | Canonical result SHA256 |
+| --- | --- | ---: | ---: | ---: | --- | ---: | --- |
+| L0 | 128/0/128 | 0.500000000 | 0.5234375 | 0.4765625 | 172/22/46/16/0 | 607.6 | `e0920a3c2e3ce9f36926a67b89ef71c59a80a51febcd81036c2b932a8f8f108f` |
+| L1 | 127/4/125 | 0.503906250 | 0.5312500 | 0.4765625 | 142/31/60/19/4 | 2659.2 | `c21130d08cfb2cfccb75501577328379c42f41e84114a6d149ea66033cecc2c5` |
+| L2 | 135/1/120 | 0.529296875 | 0.5273438 | 0.5312500 | 157/26/56/16/1 | 2612.1 | `9766460c3b0e08e71aa2ceba93d084cb4dd9f7f9db0cf43ff012b691d7be7584` |
+| L3 | 135/2/119 | 0.531250000 | 0.5625000 | 0.5000000 | 160/26/55/13/2 | 2611.4 | `9df65e8013ed28b9b4d05e06e4789abc874c5b87664fb2af906cc4af11c81551` |
+
+L0-L3 报告文件 SHA256 依次为
+`07fe552e3ba611341e7b3ae00a50dd4f05f56cd206ea0cffe430aa23a5f633ac`、
+`3cedf0e26a09956b23eef97a5e259a9686140a0302e8801e7cc0131bace02c0c`、
+`7625c3cf3a229f16c10a3da77bf3038d9f91fbb763b780a43033f9060166983c`、
+`f3966f346eba331025c095b0acd550d86aa203e37cac62cf4dcb6d67a7517496`。
+
+更大的 minimum advantage 改善了 total 和座位平衡，但 L3 的 seat 1 仍恰为
+`0.50`，且所有搜索档 total 均低于 `0.55`。R21 因此按预注册规则停止；没有
+运行五次正式性能、两次 4C-0B、全量 CTest、Tune 或 selector，没有读取
+Holdout、Validation 或 Test roots，也没有注册 final policy。
 
 ## Recovery Boundaries
 
