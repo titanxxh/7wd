@@ -1,6 +1,6 @@
 # 阶段 4C-R19：完整 Greedy Head 的搜索预算恢复
 
-状态：已预注册，待执行（2026-07-23）
+状态：已预注册，TDD 修订后待执行（2026-07-23）
 
 ## Problem Statement
 
@@ -10,9 +10,14 @@ R18 只改变 OneStep 根先验强度，但 L0-L3 在 Development 的 total 分�
 R18 单局记录。
 
 R17 的完整 Greedy head、Top-2、32 rounds/action、margin `1/32` 是最近唯一通过
-Development 的合同，但其 64 simulations 在 Tune/Holdout 未泛化。此前扩大预算
-的 R15/R16 尚未同时使用 R17 的完整 Greedy head 和保守根选择。R19 因此回到该
-已知基线，只比较更多固定 simulations；失败的 V14 prior 不再保留。
+Development 的合同，但其 64 simulations 在 Tune/Holdout 未泛化。R19 RED 在
+读取任何 calibration root 前发现该档没有通过既有 trap：更优搜索动作仅领先
+约 `0.0167`，`1/32` margin 会强制保留确定失败的 OneStep guidance。R17 当时只用
+margin `0` 的 L1 运行全局 trap，错误地把该结果当作所有档位的 `tactical_pass`。
+
+因此 R19 以实际通过 trap 的 R17 L1 合同为基线：完整 Greedy head、Top-2、
+32 rounds/action、margin `0`，只比较更多固定 simulations。失败的 V14 prior
+不再保留，也不新增选择规则或放宽战术门禁。
 
 ## Fixed Policy Contract
 
@@ -21,9 +26,9 @@ Development 的合同，但其 64 simulations 在 Tune/Holdout 未泛化。此�
 | Profile | Top-K | Rounds/action | Max simulations | Choice depth | Override margin |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | L0 | 1 | 0 | 0 | 8 | 0 |
-| L1 | 2 | 32 | 64 | 8 | `1/32` |
-| L2 | 2 | 64 | 128 | 8 | `1/32` |
-| L3 | 2 | 96 | 192 | 8 | `1/32` |
+| L1 | 2 | 32 | 64 | 8 | 0 |
+| L2 | 2 | 64 | 128 | 8 | 0 |
+| L3 | 2 | 96 | 192 | 8 | 0 |
 
 proof transitions/root action 固定为 256。L1 的搜索 schedule 是 L2 的严格前缀，
 L2 是 L3 的严格前缀；同一 round 的两个根动作共享 belief/chance word。所有新建
@@ -66,7 +71,8 @@ score 获选，`0.01` 内依次选择 median P95 更低、policy ID 更小者。
 1. RED：公开 config/`StepVerbose` 锁定 prior 字段删除、四档预算、严格 schedule
    前缀、实际 visits、V15 canonical bytes/SHA/ID；protocol 锁定新根域。
 2. GREEN：聚焦 bot、protocol、runner contract 和 Python evaluation 全绿；
-   即时胜负、阻断、trap、非法动作、完整 Greedy head 与固定 schedule 保持通过。
+   即时胜负、阻断、非法动作、完整 Greedy head 与固定 schedule 保持通过，L1-L3
+   分别通过既有 trap。
 3. 空闲机器为 L1-L3 各跑一个 125-state preliminary；要求 P95 `<=500 ms`、
    RSS `<4 GiB`、checksum 合法且 invalid 为零。
 4. surviving profiles 与 L0 在 Development 固定 64 roots、单 worker、双座对战

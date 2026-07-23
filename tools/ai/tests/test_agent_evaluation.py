@@ -436,21 +436,21 @@ def calibration_input():
             candidate_token=token,
             opponent_token="one_step:v1",
             evaluation_set="tune",
-            root_start=21920,
+            root_start=22048,
             root_count=64,
         )
         raw["games"] = [
             game(
                 root_seed,
                 seat,
-                1.0 if root_seed < 21956 else 0.0,
+                1.0 if root_seed < 22084 else 0.0,
                 ("military", "science", "political", "civilian")[
                     (root_seed + seat) % 4
                 ],
                 candidate,
                 opponent,
             )
-            for root_seed in range(21920, 21984)
+            for root_seed in range(22048, 22112)
             for seat in (0, 1)
         ]
         raw["candidate_artifact_sha256"] = None
@@ -486,7 +486,7 @@ def calibration_input():
                 **PROTOCOL,
                 "peak_rss_kb": 1234,
             },
-            "evaluation_roots": [21920, 21983],
+            "evaluation_roots": [22048, 22111],
             "summary": summarize_runner_output(raw),
             "games": raw["games"],
         }
@@ -534,7 +534,7 @@ def tune_summary(report):
     raw.update(
         {
             "evaluation_set": "tune",
-            "root_start": 21920,
+            "root_start": 22048,
             "root_count": 64,
             "peak_rss_kb": report["runner"]["peak_rss_kb"],
             "games": report["games"],
@@ -630,7 +630,7 @@ class AgentEvaluationTest(unittest.TestCase):
                     {
                         "evaluation_set": "tune",
                         "candidate": "ismcts:v5",
-                        "root_start": 21920,
+                        "root_start": 22048,
                     },
                     "Validation",
                 ),
@@ -1067,7 +1067,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "uniform",
                 output,
                 evaluation_set="tune",
-                root_start=21920,
+                root_start=22048,
                 root_count=1,
                 root_batch_size=1,
                 workers=1,
@@ -1075,7 +1075,7 @@ class AgentEvaluationTest(unittest.TestCase):
             )
             self.assertEqual(json.loads(output.read_text()), report)
         self.assertEqual(report["evaluation_set"], "Tune")
-        self.assertEqual(report["evaluation_roots"], [21920, 21920])
+        self.assertEqual(report["evaluation_roots"], [22048, 22048])
         self.assertEqual(report["candidate"]["kind"], "builtin_deterministic")
 
     def test_select_search_profile_filters_and_uses_exact_equivalence_band(self):
@@ -1183,7 +1183,7 @@ class AgentEvaluationTest(unittest.TestCase):
         value = calibration_input()
         report = value["profiles"][0]["tune_report"]
         for record in report["games"]:
-            score = 1.0 if record["root_seed"] < 21952 else 0.0
+            score = 1.0 if record["root_seed"] < 22080 else 0.0
             seat = record["candidate_seat"]
             record["candidate_score"] = score
             record["returns"] = (
