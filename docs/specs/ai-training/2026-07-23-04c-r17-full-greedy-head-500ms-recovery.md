@@ -1,6 +1,6 @@
 # 阶段 4C-R17：500ms 下恢复完整 Greedy Head
 
-状态：已预注册，待执行（2026-07-23）
+状态：Holdout 未通过，已停止（2026-07-23）
 
 ## Problem Statement
 
@@ -80,6 +80,55 @@ UCT、叶值、chance stream 和信息边界不变。不增加依赖、运行时
 
 所有重 CPU 命令固定 `taskset -c 0-23`，构建最多 24 路。性能证据只在其他重 CPU
 任务空闲时采集。所有场景固定 seed，base + Pantheon + Agora 始终启用。
+
+## Execution Evidence
+
+`b8b902f` 按 RED→GREEN 实现 V13。聚焦 bot、protocol、runner contract 和
+18 项 Python evaluation 测试通过。空闲机器 preliminary 的 L1/L2/L3 P95 分别为
+`117.997930/126.788700/129.567864 ms`，peak RSS 均低于 `72 MB`，非法动作和
+非有限值均为零。
+
+四档随后在 Development `[20000,20063]` 上完成 64 对、128 局：
+
+| Profile | W/D/L | Total | Seat 0 | Seat 1 | Terminal C/M/S/P/D | Wall s |
+| --- | --- | ---: | ---: | ---: | --- | ---: |
+| L0 | 63/2/63 | 0.5000000 | 0.5078125 | 0.4921875 | 83/10/24/9/2 | 297.0 |
+| L1 | 61/0/67 | 0.4765625 | 0.4218750 | 0.5312500 | 69/13/27/19/0 | 515.0 |
+| L2 | 74/0/54 | **0.5781250** | **0.5625000** | **0.5937500** | 91/8/21/8/0 | 519.0 |
+| L3 | 68/0/60 | 0.5312500 | 0.5312500 | 0.5312500 | 88/10/26/4/0 | 465.6 |
+
+仅 L2 合格。其五轮 P95 为 `134.260669`、`117.802996`、`129.682511`、
+`125.309697`、`129.106451 ms`，median/max P95 为
+`129.106451/134.260669 ms`，peak RSS 为 `73,449,472 B`；checksum 均为
+`6bb7490c607d33ca`，非法动作和非有限值均为零。
+
+两次完整 4C-0B canonical JSON 逐字节一致，文件 SHA256 均为
+`dbc4cf2ebdf917871a25203e85e788b07eb410e3182eaeb7299aae31cd7992a0`。
+每份覆盖 512 局、59,036 个决策根、944,583 个反事实对、41 类动作、
+W01-W16、10 个 cross-wonder contract 和全部扩展流程，双层 counterexample
+均为空。首次运行本体成功后，包装脚本因误用 zsh 只读变量 `status` 返回 1，
+但完整 JSON 已被严格解析并与第二次成功退出的 794 秒运行逐字节核对；该包装错误
+不作为测试失败或被静默忽略。全量 enabled CTest 31/31 通过，用时
+`2782.02 s`，其中 `duel_mccfr_subgame_test` 为 `2389.08 s`；283 项上游测试
+保持 Disabled。runner SHA256 为
+`8631be599b6d9cace8adcabb2415aff3e6bb73ae70ceeee1945f48c551fee523`。
+
+L2 在 Tune `[21792,21855]` 完成 62/0/66，total/seat 0/seat 1 为
+`0.484375/0.500000/0.468750`，canonical result SHA256 为
+`f2c1d75875d1d5622653dd3c94720feb3e038f8d1025576c2b734c37d6c89d13`。
+仅 L2 符合 Development、性能、战术和闭包资格，selector 因而机械选中 L2；
+selection input/closure canonical SHA256 分别为
+`240a24b6d0f6eb5cdd8ad1ff3834b5fdb60d3ea45cc13b6ac6442cf956db4355`/
+`d0d508f6aa9822a8fd98acd2c781656f6ca88fde14b32189d70252c4244401fe`。
+
+机械选中的 L2 随后在 Holdout `[21856,21919]` 唯一运行一次，完成 64 对、
+128 局，W/D/L 为 `63/0/65`，total/seat 0/seat 1 为
+`0.4921875/0.546875/0.437500`，民事/军事/科学/政治/平局终局为
+`91/15/14/8/0`。canonical result/report file SHA256 分别为
+`bf1827d3e3053a2c2e63af4fe5749bd44d6e7327744a9af11f707006ca209dd9`/
+`dffa09e803dfd993733b37f3695efa3ea9e9ae2b9f63989234675af2a83ae3e4`。
+该结果不满足冻结门槛，V13 因此停止；没有回退、注册 final token 或读取
+Validation/Test roots，也没有使用 Holdout 单局记录设计后续恢复。
 
 ## Recovery Boundaries
 
