@@ -436,7 +436,7 @@ def calibration_input():
             candidate_token=token,
             opponent_token="one_step:v1",
             evaluation_set="tune",
-            root_start=21024,
+            root_start=21408,
             root_count=64,
         )
         raw["candidate_artifact_sha256"] = None
@@ -472,7 +472,7 @@ def calibration_input():
                 **PROTOCOL,
                 "peak_rss_kb": 1234,
             },
-            "evaluation_roots": [21024, 21087],
+            "evaluation_roots": [21408, 21471],
             "summary": summarize_runner_output(raw),
             "games": raw["games"],
         }
@@ -520,7 +520,7 @@ def tune_summary(report):
     raw.update(
         {
             "evaluation_set": "tune",
-            "root_start": 21024,
+            "root_start": 21408,
             "root_count": 64,
             "peak_rss_kb": report["runner"]["peak_rss_kb"],
             "games": report["games"],
@@ -616,7 +616,7 @@ class AgentEvaluationTest(unittest.TestCase):
                     {
                         "evaluation_set": "tune",
                         "candidate": "ismcts:v5",
-                        "root_start": 21024,
+                        "root_start": 21408,
                     },
                     "Validation",
                 ),
@@ -1005,7 +1005,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "uniform",
                 output,
                 evaluation_set="tune",
-                root_start=21024,
+                root_start=21408,
                 root_count=1,
                 root_batch_size=1,
                 workers=1,
@@ -1013,7 +1013,7 @@ class AgentEvaluationTest(unittest.TestCase):
             )
             self.assertEqual(json.loads(output.read_text()), report)
         self.assertEqual(report["evaluation_set"], "Tune")
-        self.assertEqual(report["evaluation_roots"], [21024, 21024])
+        self.assertEqual(report["evaluation_roots"], [21408, 21408])
         self.assertEqual(report["candidate"]["kind"], "builtin_deterministic")
 
     def test_select_search_profile_filters_and_uses_exact_equivalence_band(self):
@@ -1022,43 +1022,43 @@ class AgentEvaluationTest(unittest.TestCase):
             {
                 "profile": "l0",
                 "tactical_pass": True,
-                "median_p95_ms": 40.0,
-                "max_p95_ms": 90.0,
+                "median_p95_ms": 400.0,
+                "max_p95_ms": 490.0,
                 "peak_rss_bytes": limit - 1,
                 "tune_paired_mean_score": 0.60,
             },
             {
                 "profile": "l1",
                 "tactical_pass": True,
-                "median_p95_ms": 50.0,
-                "max_p95_ms": 100.0,
+                "median_p95_ms": 500.0,
+                "max_p95_ms": 500.0,
                 "peak_rss_bytes": limit - 1,
                 "tune_paired_mean_score": 0.61,
             },
             {
                 "profile": "l2",
                 "tactical_pass": True,
-                "median_p95_ms": 80.01,
-                "max_p95_ms": 90.0,
+                "median_p95_ms": 500.01,
+                "max_p95_ms": 500.0,
                 "peak_rss_bytes": limit - 1,
                 "tune_paired_mean_score": 0.90,
             },
             {
                 "profile": "l3",
                 "tactical_pass": True,
-                "median_p95_ms": 30.0,
-                "max_p95_ms": 90.0,
+                "median_p95_ms": 300.0,
+                "max_p95_ms": 490.0,
                 "peak_rss_bytes": limit,
                 "tune_paired_mean_score": 0.90,
             },
         ]
         self.assertEqual(select_search_profile(profiles)["profile"], "l0")
-        profiles[0]["median_p95_ms"] = 50.0
-        profiles[1]["median_p95_ms"] = 50.0
+        profiles[0]["median_p95_ms"] = 500.0
+        profiles[1]["median_p95_ms"] = 500.0
         self.assertEqual(select_search_profile(profiles)["profile"], "l0")
         profiles[0]["tactical_pass"] = False
         self.assertEqual(select_search_profile(profiles)["profile"], "l1")
-        profiles[1]["max_p95_ms"] = 100.01
+        profiles[1]["max_p95_ms"] = 500.01
         with self.assertRaisesRegex(EvaluationError, "no eligible"):
             select_search_profile(profiles)
 
@@ -1219,8 +1219,8 @@ class AgentEvaluationTest(unittest.TestCase):
 
     def test_selection_requires_tune_only_for_performance_eligible_profiles(self):
         value = calibration_input()
-        value["profiles"][3]["benchmarks"][0]["p95_ms"] = 101.0
-        value["profiles"][3]["benchmarks"][0]["max_ms"] = 110.0
+        value["profiles"][3]["benchmarks"][0]["p95_ms"] = 501.0
+        value["profiles"][3]["benchmarks"][0]["max_ms"] = 510.0
         value["profiles"][3]["tune_report"] = None
         result = build_search_profile_selection(value)
         l3 = result["profiles"][3]

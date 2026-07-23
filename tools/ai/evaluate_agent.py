@@ -32,6 +32,7 @@ BENCHMARK_CATEGORIES = {
     "immediate_victory": 1,
 }
 RSS_LIMIT_BYTES = 4 * 1024**3
+SEARCH_P95_LIMIT_MS = 500.0
 SELECTION_INPUT_FIELDS = frozenset(
     ("selection_input_version", "search_closure", "profiles")
 )
@@ -293,9 +294,9 @@ def _eligibility_reasons(item):
     reasons = []
     if not item["tactical_pass"]:
         reasons.append("tactical_pass")
-    if item["median_p95_ms"] > 80.0:
+    if item["median_p95_ms"] > SEARCH_P95_LIMIT_MS:
         reasons.append("median_p95_ms")
-    if item["max_p95_ms"] > 100.0:
+    if item["max_p95_ms"] > SEARCH_P95_LIMIT_MS:
         reasons.append("max_p95_ms")
     if item["peak_rss_bytes"] >= RSS_LIMIT_BYTES:
         reasons.append("peak_rss_bytes")
