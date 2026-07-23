@@ -1,6 +1,6 @@
 # 阶段 4C-R14：500ms 性能门槛下继续验收
 
-状态：执行中，Tune 前门禁已通过（2026-07-23）
+状态：执行中，selector 已选中 L1（2026-07-23）
 
 ## Problem Statement
 
@@ -89,6 +89,25 @@ Clang 17 Release 全量构建成功；31/31 个 enabled CTest 通过，总计
 OpenSpiel 测试按配置保持 Disabled。runner SHA256 为
 `02909625edc3d7cac62342c6af06e6b44dab9f35e6d9ea1179d6d462a463d8b2`，配置后的
 `pyspiel` 导入成功。至此未读取 Tune、Holdout、Validation 或 Test roots。
+
+L1 随后在 Tune `[21408,21471]` 唯一运行一次，完成 64 对、128 局，W/D/L
+为 `73/0/55`，total/seat 0/seat 1 为
+`0.5703125/0.59375/0.546875`，民事/军事/科学/政治/平局终局为
+`65/17/35/11/0`。canonical result SHA256 为
+`f432c36aa3703ad2cf6a20214d0761e5ce683538e0cd815faeb8df6e7558921e`，报告文件
+SHA256 为 `3a5571ec70645ddcf77914cfa1cc474751515641c612465d9487bfe34f7aabdc`，
+用时 `6:39.16`。
+
+selector 输入只为 Development 合格的 L1 提供五轮 benchmark 和 Tune 报告；
+L0/L2/L3 明确为 Development 不合格且没有 calibration 数据。机械选择结果为
+L1，selection input canonical SHA256 为
+`2d51fab3c4a0be3933df4b82d22f033f6e8e412d363528dfe8b6a646831c97a0`，closure
+canonical SHA256 为
+`cf7a6b82a23407d28b3dbff17afa5bd4f786feee84192ed2a379082c9eb3bdc6`，Tune
+runner contract SHA256 为
+`ca392d662e1e27d3560fe49b7aea1de2b43220ffb2161411e8e9eee27bddb9df`，selection
+文件 SHA256 为 `938fe6f2eab3ac2c04c24877e1e949b58fca0d44d88e25e3e41bc25406526c67`。
+至此未读取 Holdout、Validation 或 Test roots。
 
 ## Recovery Boundaries
 
