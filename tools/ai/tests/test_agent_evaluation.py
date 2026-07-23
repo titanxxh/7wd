@@ -82,12 +82,12 @@ def policies(extra=None):
         result[token] = policy(
             token,
             "builtin_deterministic",
-            canonical_bytes=f"ismcts:v5\nprofile={token}\nfixture=v5",
+            canonical_bytes=f"ismcts:v19\nprofile={token}\nfixture=v19",
         )
-    result["ismcts:v5"] = policy(
-        "ismcts:v5",
+    result["ismcts:v19"] = policy(
+        "ismcts:v19",
         "builtin_deterministic",
-        canonical_bytes="ismcts:v5\nprofile=selected\nfixture=v5",
+        canonical_bytes="ismcts:v19\nprofile=ismcts:l1\nfixture=v19",
     )
     if extra:
         result.update(extra)
@@ -629,7 +629,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 (
                     {
                         "evaluation_set": "tune",
-                        "candidate": "ismcts:v5",
+                        "candidate": "ismcts:v19",
                         "root_start": 22944,
                     },
                     "Validation",

@@ -21,7 +21,7 @@ VALIDATION_START, VALIDATION_STOP = ROOT_DOMAINS["validation"]
 CALIBRATION_TOKENS = frozenset(
     ("ismcts:l0", "ismcts:l1", "ismcts:l2", "ismcts:l3")
 )
-FINAL_SEARCH_TOKENS = frozenset(("ismcts:v5",))
+FINAL_SEARCH_TOKENS = frozenset(("ismcts:v19",))
 BUILTIN_POLICY_TOKENS = frozenset(
     ("uniform", "greedy:v1", "one_step:v1")
 ) | CALIBRATION_TOKENS | FINAL_SEARCH_TOKENS

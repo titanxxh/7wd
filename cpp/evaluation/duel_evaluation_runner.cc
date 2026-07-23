@@ -74,6 +74,16 @@ class Policy {
     return policy;
   }
 
+  static Policy FinalIsmcts() {
+    constexpr game::IsmctsProfile profile = game::IsmctsProfile::kL1;
+    Policy policy(game::IsmctsPolicyId(profile), "ismcts:v19",
+                  Kind::kFinalIsmcts, std::nullopt,
+                  std::string(game::IsmctsPolicyContractSha256(profile)),
+                  game::IsmctsPolicyCanonicalBytes(profile));
+    policy.bot_ = std::make_unique<game::IsmctsBot>(profile);
+    return policy;
+  }
+
   static Policy Scripted(std::uint64_t policy_id,
                          const std::string& path) {
     return Policy(policy_id, path, Kind::kScripted, path, std::nullopt,
@@ -97,6 +107,7 @@ class Policy {
     case Kind::kGreedy:
     case Kind::kOneStep:
     case Kind::kIsmcts:
+    case Kind::kFinalIsmcts:
       return protocol::PolicyKind::kBuiltinDeterministic;
     case Kind::kScripted:
       return protocol::PolicyKind::kTorchscriptStochastic;
@@ -109,6 +120,7 @@ class Policy {
   }
 
   bool is_calibration() const { return kind_ == Kind::kIsmcts; }
+  bool is_final() const { return kind_ == Kind::kFinalIsmcts; }
 
   PolicyTiming NewTiming() const {
     PolicyTiming timing;
@@ -258,6 +270,7 @@ class Policy {
     kGreedy,
     kOneStep,
     kIsmcts,
+    kFinalIsmcts,
     kScripted,
   };
 
@@ -401,6 +414,10 @@ Policy LoadPolicy(const std::map<std::string, std::string>& arguments,
     check_builtin_id(game::OneStepPolicyId());
     return Policy::OneStep();
   }
+  if (value == "ismcts:v19") {
+    check_builtin_id(game::IsmctsPolicyId(game::IsmctsProfile::kL1));
+    return Policy::FinalIsmcts();
+  }
   constexpr std::array<game::IsmctsProfile, 4> profiles{
       game::IsmctsProfile::kL0,
       game::IsmctsProfile::kL1,
@@ -429,6 +446,10 @@ void ValidatePolicyDomain(const Policy& policy, protocol::EvaluationSet set) {
   if (policy.is_calibration() && set == protocol::EvaluationSet::kValidation) {
     throw std::invalid_argument("ISMCTS calibration policies accept "
                                 "Development/Tune/Holdout roots only");
+  }
+  if (policy.is_final() && set != protocol::EvaluationSet::kValidation) {
+    throw std::invalid_argument(
+        "ISMCTS final policy accepts Validation roots only");
   }
 }
 
