@@ -1,6 +1,6 @@
 # 阶段 4C-R18：OneStep 根先验与双校准恢复
 
-状态：已预注册，待执行（2026-07-23）
+状态：已执行，Development 未通过（2026-07-23）
 
 ## Problem Statement
 
@@ -100,6 +100,47 @@ seat 均 `>0.50`。selector 从 Tune 确认合格档选择最高 paired score；
 
 所有重 CPU 命令固定 `taskset -c 0-23`，构建最多 24 路。性能证据只在其他重 CPU
 任务空闲时采集；所有场景固定 seed，base + Pantheon + Agora 始终启用。
+
+## Execution Evidence
+
+`32482de` 按 RED→GREEN 实现 V14 根 posterior、四档 prior、Selection Contract
+V3 和新根域。聚焦 bot、protocol、runner contract 3/3 与 Python evaluation
+25/25 通过；四档 canonical SHA256/ID 经 runner 独立复算一致。Clang 17 Release
+runner SHA256 为
+`35646fabfd29e4e4c9a098083234e1bade41f19c09e201de70e99879c032b4c9`。
+
+空闲机器上的 preliminary 均满足 P95 `<=500 ms`、RSS `<4 GiB` 且
+illegal/non-finite 为零：
+
+| Profile | P95 ms | Max ms | Peak RSS B | Checksum |
+| --- | ---: | ---: | ---: | --- |
+| L1 | 125.086453 | 199.945694 | 70,356,992 | `771abbfcd1f41214` |
+| L2 | 129.177222 | 182.448325 | 70,557,696 | `2d6561daf8d21d75` |
+| L3 | 140.245197 | 202.050116 | 70,643,712 | `07d2cba696228522` |
+
+四档随后在 Development `[20000,20063]` 完成固定 64 对、128 局：
+
+| Profile | W/D/L | Total | Seat 0 | Seat 1 | Terminal C/M/S/P/D | Wall s |
+| --- | --- | ---: | ---: | ---: | --- | ---: |
+| L0 | 63/2/63 | 0.50000000 | 0.5078125 | 0.4921875 | 83/10/24/9/2 | 294.7 |
+| L1 | 60/1/67 | 0.47265625 | 0.4765625 | 0.4687500 | 96/9/18/4/1 | 533.5 |
+| L2 | 62/1/65 | 0.48828125 | 0.4843750 | 0.4921875 | 83/8/29/7/1 | 538.6 |
+| L3 | 61/0/67 | 0.47656250 | 0.4218750 | 0.5312500 | 69/13/27/19/0 | 512.5 |
+
+L0-L3 canonical result SHA256 依次为
+`225f0abb9689c4b40e0ffd2719d2081d817f39fdb7ee8e3abe2b4e72f35dda58`、
+`58e5d04a83e82f5b7b0695cace10ada6e4d7b73a04921cbe460ef56d8c6b7800`、
+`879e48be83340025b5d1d740e4a86795abb2bea4d9b19dd414b992a489f0585a`、
+`57393efeb389a5eddb1111cf28c5f4c28c791047b27c5c905a44d28ec4b7e2aa`；
+报告文件 SHA256 依次为
+`624e6523f357507ebe08a0e1a4dae843132d869f8af3224e5c9f864f38200735`、
+`6643b0723f80d9a9e013194a648c944b855c8d907f379000e344e17dc0259e4b`、
+`3f810404408919d361fe115c560a9154748d7f481404bdc81ed051e78bd95930`、
+`d5067f4837dad8e411bc76ee36d09bdaedb7bb0f6a87b255e65526f7da8dbfbc`。
+
+没有档位达到 total `>=0.55` 且两个 seat 均 `>0.50`，因此按预注册协议停止。
+没有运行五轮性能、4C-0B、全量 CTest、Tune、selector 或 Holdout，没有注册 final
+V14，也没有读取 Validation/Test roots。
 
 ## Recovery Boundaries
 
