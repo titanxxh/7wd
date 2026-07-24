@@ -28,7 +28,7 @@ std::string ExpectedIsmctsCanonicalBytes(
     std::uint64_t proof_transitions_per_root_action,
     std::uint64_t root_action_limit, std::uint64_t root_sample_rounds,
     std::string_view root_override_margin, std::string_view uct_exploration) {
-  return std::string("ismcts:v19\nprofile=") + std::string(profile) +
+  return std::string("ismcts:v21\nprofile=") + std::string(profile) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -132,24 +132,37 @@ int main() {
         duel::evaluation::PolicyRuntime{"torchscript_stochastic", true, false,
                                         true});
   Check(EvaluationRootDomain(EvaluationSet::kDevelopment) ==
-        duel::evaluation::RootDomain{22816, 22944});
+        duel::evaluation::RootDomain{23456, 23584});
   Check(EvaluationRootDomain(EvaluationSet::kTune) ==
-        duel::evaluation::RootDomain{22944, 23008});
+        duel::evaluation::RootDomain{23584, 23712});
   Check(EvaluationRootDomain(EvaluationSet::kHoldout) ==
-        duel::evaluation::RootDomain{23008, 23072});
+        duel::evaluation::RootDomain{23712, 23840});
   Check(EvaluationRootDomain(EvaluationSet::kValidation) ==
+        duel::evaluation::RootDomain{30000, 30768});
+  Check(duel::evaluation::kLegacyValidationRootDomain ==
         duel::evaluation::RootDomain{30000, 30256});
-  Check(IsRootRangeInDomain(EvaluationSet::kDevelopment, 22816, 128));
-  Check(IsRootRangeInDomain(EvaluationSet::kTune, 22944, 64));
-  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 23008, 64));
+  Check(duel::evaluation::kIsmctsV21ValidationRootDomain ==
+        duel::evaluation::RootDomain{30512, 30768});
+  Check(IsRootRangeInDomain(EvaluationSet::kDevelopment, 23456, 128));
+  Check(IsRootRangeInDomain(EvaluationSet::kTune, 23584, 128));
+  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 23712, 128));
   Check(IsRootRangeInDomain(EvaluationSet::kValidation, 30000, 256));
-  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 22816, 0));
-  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 22943, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 22944, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 22943, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 23007, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 23007, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 23071, 2));
+  Check(IsRootRangeInDomain(EvaluationSet::kValidation, 30512, 256));
+  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 30255, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 30511, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 23456, 0));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 23583, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 23584, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 23583, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 23711, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 23711, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 23839, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 23072, 128));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 23200, 128));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 23328, 128));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 22816, 128));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 22944, 64));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 23008, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 22304, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 22432, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 22496, 64));
@@ -191,7 +204,6 @@ int main() {
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 20320, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 20384, 64));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 20448, 64));
-  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 30255, 2));
   Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 40000, 1));
   Check(!IsRootRangeInDomain(EvaluationSet::kValidation, UINT64_MAX, 1));
   Check(BeliefWord(knowledge_hash, 7) == 0x9730E05796A1FACCULL);
@@ -251,29 +263,29 @@ int main() {
   Check(GetIsmctsConfig(IsmctsProfile::kL0) ==
         IsmctsConfig{"ismcts:l0", 0, 8, 256, 1, 0, 0, 0});
   Check(GetIsmctsConfig(IsmctsProfile::kL1) ==
-        IsmctsConfig{"ismcts:l1", 256, 8, 256, 2, 128, 1.0 / 256.0,
+        IsmctsConfig{"ismcts:l1", 288, 8, 256, 2, 144, 1.0 / 256.0,
                      1.0 / 8.0});
   Check(GetIsmctsConfig(IsmctsProfile::kL2) ==
-        IsmctsConfig{"ismcts:l2", 256, 8, 256, 2, 128, 1.0 / 256.0,
-                     1.0 / 4.0});
+        IsmctsConfig{"ismcts:l2", 304, 8, 256, 2, 152, 1.0 / 256.0,
+                     1.0 / 8.0});
   Check(GetIsmctsConfig(IsmctsProfile::kL3) ==
-        IsmctsConfig{"ismcts:l3", 256, 8, 256, 2, 128, 1.0 / 256.0,
-                     1.0 / 2.0});
+        IsmctsConfig{"ismcts:l3", 320, 8, 256, 2, 160, 1.0 / 256.0,
+                     1.0 / 8.0});
   const std::array<IsmctsProfile, 4> profiles{
       IsmctsProfile::kL0, IsmctsProfile::kL1,
       IsmctsProfile::kL2, IsmctsProfile::kL3};
   const std::array<std::string_view, 4> hashes{
-      "6caa9897cc86d12cc9ab2df90567b427248ea13274ab0bbb2cc0fb835f197cd6",
-      "38d19912e2c9a480d3cd8970c8c737add52202493da05d9f92917a65a33546c0",
-      "a4fe9a8cf5c11ec90470376f885e17821b11fe5d16e26af6a590c2cd2c0951cc",
-      "608674a5d3592dd89da83d548332a2c17094c8261f3b12f86f89964b4579778d"};
+      "aebadc732acd2d82dfc0cdb9cca070c2ea157ca93345eb89c9bcb16872c27555",
+      "20a10038485978d0f87e8865432ee98746f95ad8eb5080f4350dab5bdc63848c",
+      "9c168c7b5d914f4c5bf8c336f0437e7b676dabafbfc2a480184e9c6b8983050b",
+      "18d26dc43f045d95aff14c01eb56749ab6aae2e873e5261139b38aaa3637373e"};
   const std::array<std::uint64_t, 4> ids{
-      0x6CAA9897CC86D12CULL, 0x38D19912E2C9A480ULL,
-      0xA4FE9A8CF5C11EC9ULL, 0x608674A5D3592DD8ULL};
+      0xAEBADC732ACD2D82ULL, 0x20A10038485978D0ULL,
+      0x9C168C7B5D914F4CULL, 0x18D26DC43F045D95ULL};
   const std::array<std::string_view, 4> margins{
       "0", "1/256", "1/256", "1/256"};
   const std::array<std::string_view, 4> uct_explorations{
-      "0", "1/8", "1/4", "1/2"};
+      "0", "1/8", "1/8", "1/8"};
   for (std::size_t index = 0; index < profiles.size(); ++index) {
     const IsmctsConfig& config = GetIsmctsConfig(profiles[index]);
     Check(IsmctsPolicyCanonicalBytes(profiles[index]) ==

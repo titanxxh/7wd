@@ -33,6 +33,9 @@ BENCHMARK_CATEGORIES = {
 }
 RSS_LIMIT_BYTES = 4 * 1024**3
 SEARCH_P95_LIMIT_MS = 500.0
+SEARCH_MIN_PAIRED_SCORE = 0.57
+SEARCH_MIN_PAIRED_CONFIDENCE_LOWER = 0.50
+SEARCH_MIN_SEAT_SCORE = 0.55
 SELECTION_INPUT_FIELDS = frozenset(
     ("selection_input_version", "search_closure", "profiles")
 )
@@ -302,17 +305,23 @@ def _eligibility_reasons(item):
         reasons.append("peak_rss_bytes")
     if (
         "tune_paired_mean_score" in item
-        and item["tune_paired_mean_score"] < 0.55
+        and item["tune_paired_mean_score"] < SEARCH_MIN_PAIRED_SCORE
     ):
         reasons.append("tune_paired_mean_score")
     if (
+        "tune_paired_confidence_lower" in item
+        and item["tune_paired_confidence_lower"]
+        <= SEARCH_MIN_PAIRED_CONFIDENCE_LOWER
+    ):
+        reasons.append("tune_paired_confidence_lower")
+    if (
         "tune_seat_0_mean_score" in item
-        and item["tune_seat_0_mean_score"] <= 0.50
+        and item["tune_seat_0_mean_score"] < SEARCH_MIN_SEAT_SCORE
     ):
         reasons.append("tune_seat_0_mean_score")
     if (
         "tune_seat_1_mean_score" in item
-        and item["tune_seat_1_mean_score"] <= 0.50
+        and item["tune_seat_1_mean_score"] < SEARCH_MIN_SEAT_SCORE
     ):
         reasons.append("tune_seat_1_mean_score")
     return reasons
@@ -321,6 +330,7 @@ def _eligibility_reasons(item):
 def select_search_profile(profiles):
     tune_fields = (
         "tune_paired_mean_score",
+        "tune_paired_confidence_lower",
         "tune_seat_0_mean_score",
         "tune_seat_1_mean_score",
     )
@@ -332,21 +342,17 @@ def select_search_profile(profiles):
     ]
     if not eligible:
         raise EvaluationError("no eligible ISMCTS profile")
-    best_score = max(item["tune_paired_mean_score"] for item in eligible)
-    equivalent = [
-        item
-        for item in eligible
-        if best_score - item["tune_paired_mean_score"] <= 0.01
-        or math.isclose(
-            best_score - item["tune_paired_mean_score"],
-            0.01,
-            rel_tol=0.0,
-            abs_tol=1e-12,
-        )
-    ]
     return min(
-        equivalent,
-        key=lambda item: (item["median_p95_ms"], item["policy_id"]),
+        eligible,
+        key=lambda item: (
+            -min(
+                item["tune_seat_0_mean_score"],
+                item["tune_seat_1_mean_score"],
+            ),
+            -item["tune_paired_mean_score"],
+            item["median_p95_ms"],
+            item["policy_id"],
+        ),
     )
 
 
@@ -521,6 +527,9 @@ def _tune_summary(profile, contract, report):
     return (
         {
             "paired_mean_score": verified["paired_mean_score"],
+            "paired_confidence_interval_95": verified[
+                "paired_confidence_interval_95"
+            ],
             "seat_0_mean_score": verified["by_seat"]["0"]["mean_score"],
             "seat_1_mean_score": verified["by_seat"]["1"]["mean_score"],
             "canonical_result_sha256": verified["canonical_result_sha256"],
@@ -538,7 +547,7 @@ def build_search_profile_selection(value):
         and set(value) == SELECTION_INPUT_FIELDS
         and isinstance(input_version, int)
         and not isinstance(input_version, bool)
-        and input_version == 3,
+        and input_version == 4,
         "selection input fields mismatch",
     )
     closure_hash, closure_profiles = _search_closure_evidence(
@@ -630,6 +639,9 @@ def build_search_profile_selection(value):
             selector_profile.update(
                 {
                     "tune_paired_mean_score": tune["paired_mean_score"],
+                    "tune_paired_confidence_lower": tune[
+                        "paired_confidence_interval_95"
+                    ][0],
                     "tune_seat_0_mean_score": tune["seat_0_mean_score"],
                     "tune_seat_1_mean_score": tune["seat_1_mean_score"],
                 }
@@ -667,7 +679,7 @@ def build_search_profile_selection(value):
     )
     selected_output = output_profiles[SEARCH_PROFILES.index(selected["profile"])]
     return {
-        "selection_rule_version": "ismcts-selection:v3",
+        "selection_rule_version": "ismcts-selection:v4",
         "selection_input_sha256": _canonical_sha256(value),
         "search_closure_sha256": closure_hash,
         "tune_runner_contract_sha256": runner_contract_hashes.pop(),
