@@ -1,9 +1,13 @@
 {
   "scripts": {
     "local": "node local/dev-server.mjs",
+    "capture:bga": "node tools/ai/capture_bga_replay.cjs",
     "check:local": "node --check local/dev-server.mjs && node --check local/runtime-client.mjs && node --check local/browser-session.mjs && node --check local/notification-flow.mjs && node --check local/local-smoke.mjs && node --check local/browser-smoke.mjs && node --check local/bga-shim.js && node --check local/boot.js",
     "test:local": "node --test local/*.test.mjs",
     "smoke:local": "node local/local-smoke.mjs",
     "smoke:browser": "node local/browser-smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.61.1"
   }
 }
