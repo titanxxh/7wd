@@ -1,6 +1,6 @@
 # 阶段 4C-R25：Trap-Safe 双座稳健恢复
 
-状态：已预注册，尚未实现或读取新 calibration roots（2026-07-24）
+状态：已在 Development 停止（2026-07-24）
 
 ## Problem Statement
 
@@ -87,6 +87,30 @@ selector 依次最大化 `min(seat_0, seat_1)`、paired score，再最小化 med
 - Holdout 与全部 final 门禁通过前不得注册 final 或读取 Validation V21；
 - Validation V21 主门禁失败即停止，不继续其他对手或复跑；
 - Test roots 始终禁止读取。
+
+## Stop Evidence
+
+实现提交为 `a99d760`。聚焦 C++ 2/2、Python 20/20 和 runner contract 检查
+通过。Clang 17 重建后的 L1/L2/L3 preliminary P95 分别为
+`325.330930/351.774648/365.919447 ms`，最大 RSS 为
+`74,854,400/75,583,488/76,386,304` bytes，非法动作和非有限输出均为零。
+
+四档 Development V21 结果如下，均未满足 V4：
+
+| Profile | Paired | 95% CI | Seat 0 | Seat 1 | W/D/L | Canonical SHA256 |
+| --- | ---: | --- | ---: | ---: | --- | --- |
+| L0 | 0.50000000 | [0.50000000, 0.50000000] | 0.62500000 | 0.37500000 | 128/0/128 | `137ef54ec9990f4b77a84d3bcebd44fd12251a6205c62be3f1e3b0b8817bc58e` |
+| L1 | 0.52734375 | [0.46875000, 0.58593750] | 0.62500000 | 0.42968750 | 135/0/121 | `0f6dba97051a38103e63993dc01d1cf61de5ecbc66c83d457fb7d92b420e1eec` |
+| L2 | 0.51171875 | [0.45312500, 0.57421875] | 0.57812500 | 0.44531250 | 131/0/125 | `b5eac060742aae63ef4e5f97f17498ba516ea4b6c398e4b255832eeb55036392` |
+| L3 | 0.53906250 | [0.47656250, 0.60156250] | 0.57812500 | 0.50000000 | 138/0/118 | `92039d89f2bf66e2113c92a5c2a79cd6fe26f04567e6c2fe6b5fa0da7f94c009` |
+
+首次 preliminary 误用了未重链接的 V19 benchmark，首次 L0 Development
+driver 也遗漏了外层 CPU affinity；两者均隔离为无效证据。重建后输出锁定 V21
+contract，按 `taskset -c 0-23` 重跑的 L0 与无效运行 canonical hash 一致。
+
+按 Recovery Boundaries 停止，没有运行五轮性能、4C-0B、Tune、Holdout、
+Validation 或 Test，也没有分析失败单局。R25 的全部 calibration 与 Validation
+根域永久封存。
 
 ## Completion Evidence
 
