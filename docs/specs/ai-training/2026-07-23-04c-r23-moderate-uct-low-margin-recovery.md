@@ -1,6 +1,6 @@
 # 阶段 4C-R23：中等 UCT 与低 Margin 恢复
 
-状态：已通过 Validation 前全部门禁，待执行 Validation（2026-07-23）
+状态：Validation 主门禁未通过，已停止（2026-07-24）
 
 ## Problem Statement
 
@@ -130,7 +130,25 @@ final `ismcts:v19` 精确复用 L1 contract
 冻结后 31/31 enabled CTest、244/244 Python AI、generator、512/512 PHP/C++
 差分及 177/177 Node 测试通过。server/browser smoke 均固定 95 步到
 `gameEnd`，Pantheon、Agora、10/10 扩展机制、双 viewer、刷新恢复、
-fit-to-screen 和背景检查通过。Validation/Test roots 尚未读取。
+fit-to-screen 和背景检查通过。截至本节证据冻结时，Validation/Test roots
+尚未读取。
+
+## Validation Stop Evidence
+
+OneStep 首跑使用 Validation `[30000,30255]`、`256` roots、双座位、
+`--root-batch-size 1 --workers 1`，于 `5,149.7 s` 完成。结果为
+`282/4/226`、paired score `0.5546875`、95% CI
+`[0.513671875,0.5947265625]`；seat 0/1 分别为
+`0.62109375/0.48828125`，因此 seat 1 未满足严格 `>0.50` 门槛。终局为
+民事/军事/科学/政治/平局 `303/52/115/38/4`。
+
+canonical result SHA256 为
+`ef1488a2f1ac425ef7576c7ca8c4330c4c866ca4699788d55ebe1b29cfe589ab`，
+原始报告 SHA256 为
+`e50e3a354d559de987f68c54003bc32399e908cc4c31c6db46148365d0661734`；
+256 个 root 分片均完整提交。按 Recovery Boundaries 立即停止，未运行
+OneStep 复跑及 Greedy、50M PPO、Uniform Validation，未读取 Test roots，
+也未分析 Validation 单局或据此调整 V19。
 
 ## Completion Evidence
 
