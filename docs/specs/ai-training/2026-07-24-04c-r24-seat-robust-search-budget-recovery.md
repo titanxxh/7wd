@@ -1,6 +1,6 @@
 # 阶段 4C-R24：双座稳健搜索预算恢复
 
-状态：已预注册，尚未实现或读取新 calibration roots（2026-07-24）
+状态：聚焦 trap 门禁失败，已停止（2026-07-24）
 
 ## Problem Statement
 
@@ -106,6 +106,19 @@ selector 先最大化 `min(seat_0, seat_1)`，再最大化 paired score；精确
 - 未通过 Holdout 和全部 final 门禁前不得注册 final 或读取 Validation V20；
 - Validation V20 任一发布门禁失败即停止，不继续其他对手或复跑；
 - Test roots 始终禁止读取。
+
+## Stop Evidence
+
+RED/GREEN 聚焦测试在读取任何 R24 calibration root 前执行。L1 的 288 次与 L2
+的 320 次搜索均选择预期 building 35；L3 的 352 次搜索却保留 OneStep guidance
+divinity 15。该状态下 building 35/action 52 与 divinity 15/action 2070 的
+search mean 分别为 `-0.05915447419371777` 与
+`-0.06250249081619795`，差值小于固定 `1/256` margin，因此 L3 违反既有
+“正确动作获胜、guidance 动作失败”trap。
+
+按 Recovery Boundaries 立即停止，没有运行 preliminary、Development、Tune、
+Holdout、Validation 或 Test，也没有将失败 L3 静默删出 R24。分配给 R24 的
+calibration 与 Validation roots 均保持未读并永久封存。
 
 ## Completion Evidence
 
