@@ -26,6 +26,7 @@ struct IsmctsConfig {
   std::uint64_t root_sample_rounds;
   double root_override_margin;
   double uct_exploration;
+  double leaf_scale;
 
   friend constexpr bool operator==(const IsmctsConfig&,
                                    const IsmctsConfig&) = default;

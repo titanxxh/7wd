@@ -988,17 +988,17 @@ std::string OneStepCanonicalBytes() {
 }
 
 constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
-    {"ismcts:l0", 0, 8, 256, 1, 0, 0, 0},
-    {"ismcts:l1", 288, 8, 256, 2, 144, 1.0 / 256.0, 1.0 / 8.0},
-    {"ismcts:l2", 304, 8, 256, 2, 152, 1.0 / 256.0, 1.0 / 8.0},
-    {"ismcts:l3", 320, 8, 256, 2, 160, 1.0 / 256.0, 1.0 / 8.0},
+    {"ismcts:l0", 0, 8, 256, 1, 0, 0, 0, 8192},
+    {"ismcts:l1", 256, 8, 256, 2, 128, 1.0 / 256.0, 1.0 / 8.0, 8192},
+    {"ismcts:l2", 256, 8, 256, 2, 128, 1.0 / 256.0, 1.0 / 8.0, 7168},
+    {"ismcts:l3", 256, 8, 256, 2, 128, 1.0 / 256.0, 1.0 / 8.0, 6144},
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "aebadc732acd2d82dfc0cdb9cca070c2ea157ca93345eb89c9bcb16872c27555",
-    "20a10038485978d0f87e8865432ee98746f95ad8eb5080f4350dab5bdc63848c",
-    "9c168c7b5d914f4c5bf8c336f0437e7b676dabafbfc2a480184e9c6b8983050b",
-    "18d26dc43f045d95aff14c01eb56749ab6aae2e873e5261139b38aaa3637373e",
+    "46908ecc4a35137e69717f91df4a745dfe3deece2ebcda215aef120715220489",
+    "cf11748163f8378038ffbeaff4c19d7bf6538c9e56bc0fdf6645101ce776496b",
+    "a4080a20883121488cd6042022943a54106431bd2b79dc74c27d9cb4cb89c1e0",
+    "5c3bdda5804f50c56973cf9d299a76aba0cd05a2caada566c571a62004b0136d",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {
@@ -1023,6 +1023,16 @@ std::string UctExplorationCanonical(double value) {
   if (value == 1.0 / 2.0)
     return "1/2";
   throw std::logic_error("invalid ISMCTS UCT exploration");
+}
+
+std::string LeafScaleCanonical(double value) {
+  if (value == 8192)
+    return "8192";
+  if (value == 7168)
+    return "7168";
+  if (value == 6144)
+    return "6144";
+  throw std::logic_error("invalid ISMCTS leaf scale");
 }
 
 std::vector<std::pair<std::size_t, std::uint64_t>>
@@ -1608,10 +1618,12 @@ void AdvanceToChoiceBoundary(
 }
 
 std::array<double, 2> LeafValueFromTotals(double player_zero,
-                                          double player_one) {
+                                          double player_one,
+                                          double leaf_scale) {
   const double difference = player_zero - player_one;
-  const double value = std::tanh(difference / 8192.0);
+  const double value = std::tanh(difference / leaf_scale);
   if (!std::isfinite(player_zero) || !std::isfinite(player_one) ||
+      !std::isfinite(leaf_scale) || leaf_scale <= 0 ||
       !std::isfinite(difference) || !std::isfinite(value)) {
     throw std::runtime_error("ISMCTS leaf value is non-finite");
   }
@@ -1619,7 +1631,8 @@ std::array<double, 2> LeafValueFromTotals(double player_zero,
 }
 
 std::array<double, 2> SearchLeafValue(
-    const DuelState& state, const DuelHeuristic& heuristic) {
+    const DuelState& state, const DuelHeuristic& heuristic,
+    double leaf_scale) {
   if (state.IsTerminal()) {
     const std::vector<double> returns = state.Returns();
     if (returns.size() != 2 || !std::isfinite(returns[0]) ||
@@ -1633,7 +1646,7 @@ std::array<double, 2> SearchLeafValue(
   }
   return LeafValueFromTotals(
       heuristic.EvaluateState(state, 0).Total(),
-      heuristic.EvaluateState(state, 1).Total());
+      heuristic.EvaluateState(state, 1).Total(), leaf_scale);
 }
 
 std::size_t SelectSearchAction(SearchNode& node, double uct_exploration,
@@ -1793,7 +1806,7 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
         std::max(metrics.maximum_transition_count, transition_count);
     if (state->IsTerminal() || expanded ||
         choice_depth >= config.maximum_choice_depth) {
-      leaf = SearchLeafValue(*state, DuelHeuristic{});
+      leaf = SearchLeafValue(*state, DuelHeuristic{}, config.leaf_scale);
       break;
     }
   }
@@ -2058,6 +2071,7 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
       {"expanded_nodes", metrics.expanded_nodes},
       {"greedy_head_nodes", metrics.greedy_head_nodes},
       {"knowledge_hash", knowledge_hash},
+      {"leaf_scale", config.leaf_scale},
       {"maximum_chance_ordinal", metrics.maximum_chance_ordinal},
       {"maximum_choice_depth", metrics.maximum_choice_depth},
       {"maximum_transition_count", metrics.maximum_transition_count},
@@ -2182,7 +2196,7 @@ std::string IsmctsPreparedRootSignatureForTesting(const DuelState &state) {
 }
 
 void RejectIsmctsNonFiniteLeafForTesting() {
-  static_cast<void>(LeafValueFromTotals(std::nan(""), 0));
+  static_cast<void>(LeafValueFromTotals(std::nan(""), 0, 8192));
 }
 
 void RejectIsmctsLegalMismatchForTesting() {
@@ -2214,7 +2228,7 @@ const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
 
 std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
   const IsmctsConfig& config = GetIsmctsConfig(profile);
-  return std::string("ismcts:v21\nprofile=") + std::string(config.token) +
+  return std::string("ismcts:v23\nprofile=") + std::string(config.token) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -2251,7 +2265,9 @@ std::string IsmctsPolicyCanonicalBytes(IsmctsProfile profile) {
          "greedy-head-evaluation=parallel-indexed-caller-worker-v1\n"
          "root-expansion=preallocated-top-k-v1\n"
          "root-selection=paired-search-mean-minimum-advantage-v1\n"
-         "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
+         "leaf=player-zero-tanh-difference-v1\nleaf_scale=" +
+         LeafScaleCanonical(config.leaf_scale) +
+         "\n"
          "simulation-stream=splitmix64-ismcts-belief-v3\n"
          "chance-stream=splitmix64-ismcts-chance-v3\nstate=" +
          std::string(kStateSchemaSha256) +

@@ -1447,6 +1447,7 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
                                 "expanded_nodes",
                                 "greedy_head_nodes",
                                 "knowledge_hash",
+                                "leaf_scale",
                                 "maximum_chance_ordinal",
                                 "maximum_choice_depth",
                                 "maximum_transition_count",
@@ -1486,6 +1487,8 @@ nlohmann::json CheckSearchResult(const duel::DuelState &state,
         duel::GetIsmctsConfig(profile).root_override_margin);
   Check(detail.at("uct_exploration") ==
         duel::GetIsmctsConfig(profile).uct_exploration);
+  Check(detail.at("leaf_scale") ==
+        duel::GetIsmctsConfig(profile).leaf_scale);
   for (const char *key : {
            "belief_hash",
            "binary_greedy_head_nodes",
@@ -1818,9 +1821,9 @@ void CheckIsmctsChoiceDepth(
             detail.at("ternary_greedy_head_nodes").get<std::uint64_t>());
   Check(detail.at("greedy_head_nodes") ==
         detail.at("expanded_nodes").get<std::uint64_t>() - 1);
-  Check(detail.at("simulations") == 288);
+  Check(detail.at("simulations") == 256);
   std::uint64_t search_visits = 0;
-  std::uint64_t minimum_visits = 288;
+  std::uint64_t minimum_visits = 256;
   std::uint64_t maximum_visits = 0;
   std::size_t retained = 0;
   for (const nlohmann::json &action : detail.at("root_actions")) {
@@ -1835,11 +1838,11 @@ void CheckIsmctsChoiceDepth(
       Check(visits == 0);
     }
   }
-  Check(search_visits == 288);
+  Check(search_visits == 256);
   Check(retained == 2);
-  Check(minimum_visits == 144);
-  Check(maximum_visits == 144);
-  Check(detail.at("root_sample_rounds") == 144);
+  Check(minimum_visits == 128);
+  Check(maximum_visits == 128);
+  Check(detail.at("root_sample_rounds") == 128);
   Check(detail.at("root_retained_actions").size() == retained);
 
   const std::unique_ptr<duel::DuelState> single =
@@ -1944,21 +1947,21 @@ void CheckIsmctsChanceCoverage(
   Check(detail.at("maximum_choice_depth").get<std::uint64_t>() <= 8);
   Check(detail.at("maximum_transition_count").get<std::uint64_t>() > 0);
   Check(detail.at("root_retained_actions").size() == 2);
-  Check(detail.at("root_sample_rounds") == 160);
-  Check(detail.at("simulations") == 320);
+  Check(detail.at("root_sample_rounds") == 128);
+  Check(detail.at("simulations") == 256);
 }
 
 void CheckIsmctsPairedRootComparison() {
-  const auto l1 = testing::IsmctsRootScheduleForTesting(2, 144);
-  Check(l1.size() == 288);
+  const auto l1 = testing::IsmctsRootScheduleForTesting(2, 128);
+  Check(l1.size() == 256);
   for (std::size_t index = 0; index < l1.size(); ++index) {
     Check(l1[index] ==
           std::pair<std::size_t, std::uint64_t>{index % 2, index / 2});
   }
-  const auto l2 = testing::IsmctsRootScheduleForTesting(2, 152);
-  const auto l3 = testing::IsmctsRootScheduleForTesting(2, 160);
-  Check(std::equal(l1.begin(), l1.end(), l2.begin()));
-  Check(std::equal(l2.begin(), l2.end(), l3.begin()));
+  const auto l2 = testing::IsmctsRootScheduleForTesting(2, 128);
+  const auto l3 = testing::IsmctsRootScheduleForTesting(2, 128);
+  Check(l1 == l2);
+  Check(l2 == l3);
   Check(testing::SelectIsmctsRootIndexForTesting({0.1, 0.09}, 0) == 0);
   Check(testing::SelectIsmctsRootIndexForTesting(
             {0.1, 0.1 + 1.0 / 256.0}, 1.0 / 256.0) ==
@@ -2304,9 +2307,9 @@ void CheckIsmctsTrap(
   Check(one_step_action ==
         Action(generated::ActionKind::kActivateDivinity, {15}));
   const std::array<std::pair<duel::IsmctsProfile, std::uint64_t>, 3> profiles{{
-      {duel::IsmctsProfile::kL1, 144},
-      {duel::IsmctsProfile::kL2, 152},
-      {duel::IsmctsProfile::kL3, 160},
+      {duel::IsmctsProfile::kL1, 128},
+      {duel::IsmctsProfile::kL2, 128},
+      {duel::IsmctsProfile::kL3, 128},
   }};
   std::array<std::vector<double>, 3> search_means;
   for (std::size_t profile_index = 0; profile_index < profiles.size();

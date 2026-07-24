@@ -82,7 +82,7 @@ def policies(extra=None):
         result[token] = policy(
             token,
             "builtin_deterministic",
-            canonical_bytes=f"ismcts:v21\nprofile={token}\nfixture=v21",
+            canonical_bytes=f"ismcts:v23\nprofile={token}\nfixture=v23",
         )
     if extra:
         result.update(extra)
@@ -431,21 +431,21 @@ def calibration_input():
             candidate_token=token,
             opponent_token="one_step:v1",
             evaluation_set="tune",
-            root_start=23584,
+            root_start=24352,
             root_count=128,
         )
         raw["games"] = [
             game(
                 root_seed,
                 seat,
-                1.0 if root_seed < 23660 else 0.0,
+                1.0 if root_seed < 24428 else 0.0,
                 ("military", "science", "political", "civilian")[
                     (root_seed + seat) % 4
                 ],
                 candidate,
                 opponent,
             )
-            for root_seed in range(23584, 23712)
+            for root_seed in range(24352, 24480)
             for seat in (0, 1)
         ]
         raw["candidate_artifact_sha256"] = None
@@ -481,7 +481,7 @@ def calibration_input():
                 **PROTOCOL,
                 "peak_rss_kb": 1234,
             },
-            "evaluation_roots": [23584, 23711],
+            "evaluation_roots": [24352, 24479],
             "summary": summarize_runner_output(raw),
             "games": raw["games"],
         }
@@ -529,7 +529,7 @@ def tune_summary(report):
     raw.update(
         {
             "evaluation_set": "tune",
-            "root_start": 23584,
+            "root_start": 24352,
             "root_count": 128,
             "peak_rss_kb": report["runner"]["peak_rss_kb"],
             "games": report["games"],
@@ -551,7 +551,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "uniform",
                 None,
                 evaluation_set="development",
-                root_start=23456,
+                root_start=24224,
                 root_count=1,
                 root_batch_size=1,
                 scratch_dir=root / "scratch",
@@ -620,6 +620,54 @@ class AgentEvaluationTest(unittest.TestCase):
                         "root_start": 30000,
                     },
                     "Development/Tune/Holdout",
+                ),
+                (
+                    {
+                        "evaluation_set": "development",
+                        "candidate": "ismcts:l0",
+                        "root_start": 23840,
+                    },
+                    "root domain",
+                ),
+                (
+                    {
+                        "evaluation_set": "tune",
+                        "candidate": "ismcts:l0",
+                        "root_start": 23968,
+                    },
+                    "root domain",
+                ),
+                (
+                    {
+                        "evaluation_set": "holdout",
+                        "candidate": "ismcts:l0",
+                        "root_start": 24096,
+                    },
+                    "root domain",
+                ),
+                (
+                    {
+                        "evaluation_set": "development",
+                        "candidate": "ismcts:l0",
+                        "root_start": 23456,
+                    },
+                    "root domain",
+                ),
+                (
+                    {
+                        "evaluation_set": "tune",
+                        "candidate": "ismcts:l0",
+                        "root_start": 23584,
+                    },
+                    "root domain",
+                ),
+                (
+                    {
+                        "evaluation_set": "holdout",
+                        "candidate": "ismcts:l0",
+                        "root_start": 23712,
+                    },
+                    "root domain",
                 ),
                 (
                     {
@@ -905,7 +953,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 runner_config(
                     counter_path=str(counter),
                     delay_seconds=0.003,
-                    reverse_delay_stop=23481,
+                    reverse_delay_stop=24249,
                     reverse_games=True,
                     required_manifest=str(scratch / "manifest.json"),
                 ),
@@ -917,7 +965,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "uniform",
                 None,
                 evaluation_set="development",
-                root_start=23456,
+                root_start=24224,
                 root_count=25,
                 root_batch_size=1,
                 workers=24,
@@ -929,7 +977,7 @@ class AgentEvaluationTest(unittest.TestCase):
         self.assertLessEqual(counter_value["maximum"], 24)
         self.assertEqual(
             [(item["root_seed"], item["candidate_seat"]) for item in report["games"]],
-            [(root_seed, seat) for root_seed in range(23456, 23481) for seat in (0, 1)],
+            [(root_seed, seat) for root_seed in range(24224, 24249) for seat in (0, 1)],
         )
         self.assertEqual(manifest["root_batch_size"], 1)
         self.assertEqual(manifest["workers_limit"], 24)
@@ -941,7 +989,7 @@ class AgentEvaluationTest(unittest.TestCase):
             scratch = root / "scratch"
             log = root / "invocations"
             config = runner_config(
-                invocation_log=str(log), fail_roots=[23458, 23459]
+                invocation_log=str(log), fail_roots=[24226, 24227]
             )
             write_protocol_runner(runner, config)
             arguments = {
@@ -951,7 +999,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "opponent": "uniform",
                 "opponent_id": None,
                 "evaluation_set": "development",
-                "root_start": 23456,
+                "root_start": 24224,
                 "root_count": 4,
                 "root_batch_size": 1,
                 "workers": 1,
@@ -972,7 +1020,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 for value in log.read_text().splitlines()
                 if value != "describe"
             }
-        self.assertEqual(invoked, set(range(23456, 23460)) - completed)
+        self.assertEqual(invoked, set(range(24224, 24228)) - completed)
         self.assertEqual(report["summary"]["pair_count"], 4)
 
     def test_sequential_parallel_and_resumed_hashes_match(self):
@@ -990,7 +1038,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "opponent": "uniform",
                 "opponent_id": None,
                 "evaluation_set": "development",
-                "root_start": 23456,
+                "root_start": 24224,
                 "root_count": 4,
                 "root_batch_size": 1,
             }
@@ -1107,7 +1155,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "opponent": "uniform",
                 "opponent_id": None,
                 "evaluation_set": "development",
-                "root_start": 23456,
+                "root_start": 24224,
                 "root_count": 1,
                 "root_batch_size": 1,
                 "workers": 1,
@@ -1177,7 +1225,7 @@ class AgentEvaluationTest(unittest.TestCase):
                 "uniform",
                 output,
                 evaluation_set="tune",
-                root_start=23584,
+                root_start=24352,
                 root_count=1,
                 root_batch_size=1,
                 workers=1,
@@ -1185,7 +1233,7 @@ class AgentEvaluationTest(unittest.TestCase):
             )
             self.assertEqual(json.loads(output.read_text()), report)
         self.assertEqual(report["evaluation_set"], "Tune")
-        self.assertEqual(report["evaluation_roots"], [23584, 23584])
+        self.assertEqual(report["evaluation_roots"], [24352, 24352])
         self.assertEqual(report["candidate"]["kind"], "builtin_deterministic")
 
     def test_select_search_profile_prefers_worst_seat_then_score_and_ties(self):
@@ -1310,7 +1358,7 @@ class AgentEvaluationTest(unittest.TestCase):
         value = calibration_input()
         report = value["profiles"][0]["tune_report"]
         for record in report["games"]:
-            score = 1.0 if record["root_seed"] < 23654 else 0.0
+            score = 1.0 if record["root_seed"] < 24422 else 0.0
             seat = record["candidate_seat"]
             record["candidate_score"] = score
             record["returns"] = (

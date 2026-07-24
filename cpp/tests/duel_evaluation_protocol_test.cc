@@ -27,8 +27,9 @@ std::string ExpectedIsmctsCanonicalBytes(
     std::uint64_t maximum_choice_depth,
     std::uint64_t proof_transitions_per_root_action,
     std::uint64_t root_action_limit, std::uint64_t root_sample_rounds,
-    std::string_view root_override_margin, std::string_view uct_exploration) {
-  return std::string("ismcts:v21\nprofile=") + std::string(profile) +
+    std::string_view root_override_margin, std::string_view uct_exploration,
+    std::string_view leaf_scale) {
+  return std::string("ismcts:v23\nprofile=") + std::string(profile) +
          "\nbelief=observation-closed-v1\nbelief-worlds=16\n"
          "world-id=full-synthetic-state-v3\n"
          "knowledge=canonical-information-state-v1\n"
@@ -63,7 +64,9 @@ std::string ExpectedIsmctsCanonicalBytes(
          "greedy-head-evaluation=parallel-indexed-caller-worker-v1\n"
          "root-expansion=preallocated-top-k-v1\n"
          "root-selection=paired-search-mean-minimum-advantage-v1\n"
-         "leaf=player-zero-tanh-difference-v1\nleaf_scale=8192\n"
+         "leaf=player-zero-tanh-difference-v1\nleaf_scale=" +
+         std::string(leaf_scale) +
+         "\n"
          "simulation-stream=splitmix64-ismcts-belief-v3\n"
          "chance-stream=splitmix64-ismcts-chance-v3\n"
          "state="
@@ -132,31 +135,39 @@ int main() {
         duel::evaluation::PolicyRuntime{"torchscript_stochastic", true, false,
                                         true});
   Check(EvaluationRootDomain(EvaluationSet::kDevelopment) ==
-        duel::evaluation::RootDomain{23456, 23584});
+        duel::evaluation::RootDomain{24224, 24352});
   Check(EvaluationRootDomain(EvaluationSet::kTune) ==
-        duel::evaluation::RootDomain{23584, 23712});
+        duel::evaluation::RootDomain{24352, 24480});
   Check(EvaluationRootDomain(EvaluationSet::kHoldout) ==
-        duel::evaluation::RootDomain{23712, 23840});
+        duel::evaluation::RootDomain{24480, 24608});
   Check(EvaluationRootDomain(EvaluationSet::kValidation) ==
-        duel::evaluation::RootDomain{30000, 30768});
+        duel::evaluation::RootDomain{30000, 31280});
   Check(duel::evaluation::kLegacyValidationRootDomain ==
         duel::evaluation::RootDomain{30000, 30256});
-  Check(duel::evaluation::kIsmctsV21ValidationRootDomain ==
-        duel::evaluation::RootDomain{30512, 30768});
-  Check(IsRootRangeInDomain(EvaluationSet::kDevelopment, 23456, 128));
-  Check(IsRootRangeInDomain(EvaluationSet::kTune, 23584, 128));
-  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 23712, 128));
+  Check(duel::evaluation::kIsmctsV23ValidationRootDomain ==
+        duel::evaluation::RootDomain{31024, 31280});
+  Check(IsRootRangeInDomain(EvaluationSet::kDevelopment, 24224, 128));
+  Check(IsRootRangeInDomain(EvaluationSet::kTune, 24352, 128));
+  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 24480, 128));
   Check(IsRootRangeInDomain(EvaluationSet::kValidation, 30000, 256));
-  Check(IsRootRangeInDomain(EvaluationSet::kValidation, 30512, 256));
+  Check(IsRootRangeInDomain(EvaluationSet::kValidation, 31024, 256));
   Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 30255, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 30511, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 23456, 0));
-  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 23583, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 23584, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 23583, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 23711, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 23711, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 23839, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 30512, 256));
+  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 30768, 256));
+  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 31023, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24224, 0));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24351, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24352, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 24351, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 24479, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24479, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24607, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 23840, 128));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 23968, 128));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24096, 128));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 23456, 128));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 23584, 128));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 23712, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 23072, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 23200, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 23328, 128));
@@ -261,31 +272,33 @@ int main() {
   using open_spiel::seven_wonders_duel::IsmctsPolicyId;
   using open_spiel::seven_wonders_duel::IsmctsProfile;
   Check(GetIsmctsConfig(IsmctsProfile::kL0) ==
-        IsmctsConfig{"ismcts:l0", 0, 8, 256, 1, 0, 0, 0});
+        IsmctsConfig{"ismcts:l0", 0, 8, 256, 1, 0, 0, 0, 8192});
   Check(GetIsmctsConfig(IsmctsProfile::kL1) ==
-        IsmctsConfig{"ismcts:l1", 288, 8, 256, 2, 144, 1.0 / 256.0,
-                     1.0 / 8.0});
+        IsmctsConfig{"ismcts:l1", 256, 8, 256, 2, 128, 1.0 / 256.0,
+                     1.0 / 8.0, 8192});
   Check(GetIsmctsConfig(IsmctsProfile::kL2) ==
-        IsmctsConfig{"ismcts:l2", 304, 8, 256, 2, 152, 1.0 / 256.0,
-                     1.0 / 8.0});
+        IsmctsConfig{"ismcts:l2", 256, 8, 256, 2, 128, 1.0 / 256.0,
+                     1.0 / 8.0, 7168});
   Check(GetIsmctsConfig(IsmctsProfile::kL3) ==
-        IsmctsConfig{"ismcts:l3", 320, 8, 256, 2, 160, 1.0 / 256.0,
-                     1.0 / 8.0});
+        IsmctsConfig{"ismcts:l3", 256, 8, 256, 2, 128, 1.0 / 256.0,
+                     1.0 / 8.0, 6144});
   const std::array<IsmctsProfile, 4> profiles{
       IsmctsProfile::kL0, IsmctsProfile::kL1,
       IsmctsProfile::kL2, IsmctsProfile::kL3};
   const std::array<std::string_view, 4> hashes{
-      "aebadc732acd2d82dfc0cdb9cca070c2ea157ca93345eb89c9bcb16872c27555",
-      "20a10038485978d0f87e8865432ee98746f95ad8eb5080f4350dab5bdc63848c",
-      "9c168c7b5d914f4c5bf8c336f0437e7b676dabafbfc2a480184e9c6b8983050b",
-      "18d26dc43f045d95aff14c01eb56749ab6aae2e873e5261139b38aaa3637373e"};
+      "46908ecc4a35137e69717f91df4a745dfe3deece2ebcda215aef120715220489",
+      "cf11748163f8378038ffbeaff4c19d7bf6538c9e56bc0fdf6645101ce776496b",
+      "a4080a20883121488cd6042022943a54106431bd2b79dc74c27d9cb4cb89c1e0",
+      "5c3bdda5804f50c56973cf9d299a76aba0cd05a2caada566c571a62004b0136d"};
   const std::array<std::uint64_t, 4> ids{
-      0xAEBADC732ACD2D82ULL, 0x20A10038485978D0ULL,
-      0x9C168C7B5D914F4CULL, 0x18D26DC43F045D95ULL};
+      0x46908ECC4A35137EULL, 0xCF11748163F83780ULL,
+      0xA4080A2088312148ULL, 0x5C3BDDA5804F50C5ULL};
   const std::array<std::string_view, 4> margins{
       "0", "1/256", "1/256", "1/256"};
   const std::array<std::string_view, 4> uct_explorations{
       "0", "1/8", "1/8", "1/8"};
+  const std::array<std::string_view, 4> leaf_scales{
+      "8192", "8192", "7168", "6144"};
   for (std::size_t index = 0; index < profiles.size(); ++index) {
     const IsmctsConfig& config = GetIsmctsConfig(profiles[index]);
     Check(IsmctsPolicyCanonicalBytes(profiles[index]) ==
@@ -293,7 +306,8 @@ int main() {
               config.token, config.simulations, config.maximum_choice_depth,
               config.proof_transitions_per_root_action,
               config.root_action_limit, config.root_sample_rounds,
-              margins[index], uct_explorations[index]));
+              margins[index], uct_explorations[index],
+              leaf_scales[index]));
     Check(IsmctsPolicyContractSha256(profiles[index]) == hashes[index]);
     Check(IsmctsPolicyId(profiles[index]) == ids[index]);
     for (std::size_t other = 0; other < index; ++other) {
