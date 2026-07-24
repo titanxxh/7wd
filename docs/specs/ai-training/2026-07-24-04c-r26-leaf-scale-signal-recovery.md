@@ -1,6 +1,6 @@
 # 阶段 4C-R26：叶值信号尺度恢复
 
-状态：已预注册，尚未实现或读取新 calibration roots（2026-07-24）
+状态：聚焦 trap 门禁失败，已停止（2026-07-24）
 
 ## Problem Statement
 
@@ -86,6 +86,19 @@ selector 依次最大化 `min(seat_0, seat_1)`、paired score，再最小化 med
 所有重 CPU 命令固定 `taskset -c 0-23`，构建最多 24 路。OneStep/Greedy 使用
 `--workers 1`，PPO/Uniform 使用 `--workers 24`，正式评测
 `--root-batch-size 1`。固定 seed，base + Pantheon + Agora 始终启用。
+
+## Stop Evidence
+
+RED 证明 V21 缺少 leaf scale 和 R26 根域。最小 V22 实现后 protocol 测试通过，
+L1/L2 通过既有多步 trap，但 L3/scale 4096 选择了失败的 OneStep guidance
+divinity 15，而不是可获胜的 building 35。两者 search mean 分别为
+`-0.11642939964841215` 与 `-0.11419223551141006`，正确动作优势
+`0.00223716413700209` 小于固定 `1/256` margin。
+
+失败日志 SHA256 为
+`58d22f7b3a2424669a3e6712aa70f0651753087c70961abc8d2684594ba8652b`。
+未通过实现撤销；没有运行 preliminary、Development、Tune、Holdout、
+Validation 或 Test。R26 已分配的 calibration 与 Validation 根域永久封存。
 
 ## Recovery Boundaries
 
