@@ -47,7 +47,8 @@ canonical bytes 仅升级版本并记录上述固定预算。参数仍为编译�
 | Test | `[40000,48191]` | 阶段 4C 禁止读取 |
 
 校准 token 只接受新 Development、Tune、Holdout。final `ismcts:v20` 只接受
-Validation V20。V19 final 仍只能重放旧 Validation，不能进入任何 R24 根域。
+Validation V20。当前 runner 升级到 V20 calibration 后不再暴露 V19 final；
+V19 只能由已冻结的 runner 与 artifact 重放，不能进入任何 R24 根域。
 
 ## Selection Contract V4
 
