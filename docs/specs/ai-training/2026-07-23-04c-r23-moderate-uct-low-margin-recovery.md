@@ -1,6 +1,6 @@
 # 阶段 4C-R23：中等 UCT 与低 Margin 恢复
 
-状态：已预注册，待执行（2026-07-23）
+状态：已通过 Validation 前全部门禁，待执行 Validation（2026-07-23）
 
 ## Problem Statement
 
@@ -100,6 +100,37 @@ seat 均 `>0.50`；最高 Tune paired score 获选，`0.01` 内依次选择 medi
   始终禁止读取。
 - 任一门禁失败即保留 ignored artifacts、提交停止证据并预注册下一恢复；不得
   放宽门槛、选择 schedule seed、复用旧 calibration roots 或分析失败校准单局。
+
+## Pre-Validation Evidence
+
+实现提交为 `e77b23d`，final token 提交为 `7c6c7a3`。L0-L3 Development
+score 分别为 `0.5000000`、`0.5644531`、`0.5546875`、`0.4960938`；只有
+L1、L2 同时通过总分和双座门槛。L1/L2 五轮性能的 median/max P95 分别为
+`309.949765/429.815469 ms`、`307.315731/411.862728 ms`，最大 RSS 分别为
+`76,615,680`、`75,763,712` bytes，checksum 稳定且非法/非有限计数为零。
+
+两次校准前及两次 final 4C-0B 均逐字节得到
+`6f9d705591558c97e1d611192884ff1c6248c8297f22574472137123aeda09a2`：
+512 局、59,036 roots、944,583 counterfactual pairs、41 类动作、W01-W16、
+10 个 cross-wonder contract、双 viewer/seat 且零反例。
+
+合法 single-worker Tune 中，L1 为 `71/0/57`、score `0.5546875`、双座
+`0.5625/0.546875`；L2 为 `66/0/62`、score `0.515625`、双座
+`0.484375/0.546875`。Selection Contract V3 输入 SHA 为
+`aec0b49f1d777681f8def92c9be966861bc3951d8588e62db396b6d8eb74f436`，
+唯一选择 L1。single-worker Holdout 为 `77/0/51`、score `0.6015625`、双座
+`0.625/0.578125`。曾误用 24 workers 的三次校准保留在 ignored
+`invalid-workers24/`，不作为证据；纠正后的 canonical result hashes 与误跑
+逐项一致。
+
+final `ismcts:v19` 精确复用 L1 contract
+`38d19912e2c9a480d3cd8970c8c737add52202493da05d9f92917a65a33546c0`
+和 ID `0x38d19912e2c9a480`，只接受 Validation；Clang runner SHA 为
+`ef305dad9d3fc62ee8ea005c0c9878fda4dc24638efcda772f4a315148448abf`。
+冻结后 31/31 enabled CTest、244/244 Python AI、generator、512/512 PHP/C++
+差分及 177/177 Node 测试通过。server/browser smoke 均固定 95 步到
+`gameEnd`，Pantheon、Agora、10/10 扩展机制、双 viewer、刷新恢复、
+fit-to-screen 和背景检查通过。Validation/Test roots 尚未读取。
 
 ## Completion Evidence
 
