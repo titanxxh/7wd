@@ -27,10 +27,19 @@ L1-L3 使用相同 policy-independent schedule，差异只有非终局 search le
 固定 scale。终局直接返回 `+1/0/-1`。OneStep guidance、完整 Greedy head、
 choice depth 8、proof transitions/root action 256、belief/chance 配对、
 根证明、Top-2、动作排序、规则和 schema/hash 保持 V19 不变。L1 的搜索结果和
-benchmark checksum 必须与 V19 L1 一致。
+去除版本化身份字段后的 benchmark checksum 必须与 V19 L1 一致。
 
 `IsmctsConfig`、`StepVerbose` 和 canonical bytes 公开 `leaf_scale`。不增加
 运行时参数、依赖、缓存、先验或 shortcut。
+
+## Pre-Calibration Contract Clarification
+
+在读取任何 R27 calibration root 前发现，raw benchmark checksum 会哈希完整
+`StepVerbose`，因此 V23 必然因新的 policy contract/ID 和 `leaf_scale` 字段而
+不同于 V19。临时未提交诊断仅移除 `leaf_scale`、将 contract/ID 归一为 V19，
+125-state L1 checksum 得到 `f6c4844294201623`，与 R23 五轮完全一致；正式源码
+随即恢复并重建。V23 raw checksum 为 `8788e50be333d81c`，后续只要求其在 V23
+轮次内稳定。该澄清不改变搜索配置、强度门槛、根域或执行顺序。
 
 ## Root Domains
 
