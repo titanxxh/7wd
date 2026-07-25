@@ -18,10 +18,12 @@ if (requestedTableIds?.length === 0 || requestedTableIds?.some(tableId => !/^\d+
   throw new Error('Tables file must contain one numeric table ID per line');
 }
 const accountSlot = process.env.BGA_ACCOUNT_SLOT ?? '1';
-if (accountSlot !== '1' && accountSlot !== '2') throw new Error('BGA_ACCOUNT_SLOT must be 1 or 2');
-const statePath = accountSlot === '2'
-  ? '.scratch/bga-storage-state-account2.json'
-  : '.scratch/bga-storage-state.json';
+if (!/^[123]$/.test(accountSlot)) throw new Error('BGA_ACCOUNT_SLOT must be 1, 2, or 3');
+const stopOnUnknownError = process.env.BGA_STOP_ON_UNKNOWN_ERROR === '1';
+const accountSuffix = accountSlot === '1' ? '' : accountSlot;
+const statePath = accountSlot === '1'
+  ? '.scratch/bga-storage-state.json'
+  : `.scratch/bga-storage-state-account${accountSlot}.json`;
 const historyPath = `.scratch/bga-sevenwondersduel-history-${historyPlayerId}.json`;
 const manifestPath = requestedTablesPath !== null
   ? `training-games/bga/manifest-${path.basename(requestedTablesPath, path.extname(requestedTablesPath)).replaceAll(/[^A-Za-z0-9_-]/g, '-')}.json`
@@ -103,8 +105,8 @@ async function openSession(browser) {
   await page.goto(playerUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
   if (page.url().includes('/account')) {
     const env = readEnv();
-    const account = env[`BGA_ACCOUNT${accountSlot === '2' ? '2' : ''}`];
-    const passwordValue = env[`BGA_PASSWORD${accountSlot === '2' ? '2' : ''}`];
+    const account = env[`BGA_ACCOUNT${accountSuffix}`];
+    const passwordValue = env[`BGA_PASSWORD${accountSuffix}`];
     if (!account || !passwordValue) throw new Error(`BGA account ${accountSlot} credentials are missing`);
     const form = page.locator('form').filter({
       has: page.getByRole('link', { name: 'Next', exact: true }),
@@ -521,10 +523,15 @@ async function main() {
       } catch (error) {
         manifest.games.push({
           ...historyGame,
-          status: 'skipped_table_info',
+          status: stopOnUnknownError ? 'stopped_unknown_error' : 'skipped_table_info',
           error: error.message,
         });
+        if (stopOnUnknownError) manifest.stopped_at = new Date().toISOString();
         writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
+        if (stopOnUnknownError) {
+          console.log(`[stop] table=${tableId} table info unavailable: ${error.message}`);
+          break;
+        }
         console.log(`[skip] table=${tableId} table info unavailable: ${error.message}`);
         continue;
       }
@@ -604,6 +611,17 @@ async function main() {
           manifest.stopped_at = new Date().toISOString();
           writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
           console.log(`[stop] table=${tableId} ${error.message}`);
+          break;
+        }
+        if (stopOnUnknownError && error.message !== 'Terminal game state is missing') {
+          manifest.games.push({
+            ...game,
+            status: 'stopped_unknown_error',
+            error: error.message,
+          });
+          manifest.stopped_at = new Date().toISOString();
+          writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
+          console.log(`[stop] table=${tableId} replay capture failed: ${error.message}`);
           break;
         }
         manifest.games.push({
