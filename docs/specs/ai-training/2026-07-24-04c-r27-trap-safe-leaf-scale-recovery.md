@@ -1,6 +1,6 @@
 # 阶段 4C-R27：Trap-Safe 叶值尺度恢复
 
-状态：已预注册，尚未实现或读取新 calibration roots（2026-07-24）
+状态：已在 Development 停止（2026-07-25）
 
 ## Problem Statement
 
@@ -88,6 +88,50 @@ selector 依次最大化 `min(seat_0, seat_1)`、paired score，再最小化 med
 所有重 CPU 命令固定 `taskset -c 0-23`，构建最多 24 路。OneStep/Greedy 使用
 `--workers 1`，PPO/Uniform 使用 `--workers 24`，正式评测
 `--root-batch-size 1`。固定 seed，base + Pantheon + Agora 始终启用。
+
+## Stop Evidence
+
+实现提交为 `2c75d79`，benchmark identity 澄清提交为 `2c2d35e`。执行分支
+`ai/stage4c-r27-completion` 从 `072639b` 建立。Clang 17 fresh Release 构建后，
+聚焦 bot、evaluation protocol、Python evaluation 与 runner policy-contract
+检查全部通过。runner SHA256 为
+`2f83c894f9369007dc8d07beca8510de634229a315b02c376ea4a02b1fe0ac33`，
+benchmark SHA256 为
+`d4c88886fdbf0812cfcd3e3ec09df629d5cb05d85b80c43c375de1e240cfc0fe`。
+
+四档 fresh preliminary 均满足 P95 `<=500 ms`、RSS `<4 GiB`、checksum 合法，
+且非法动作和非有限输出为零：
+
+| Profile | P95 ms | Peak RSS bytes | Checksum |
+| --- | ---: | ---: | --- |
+| L0 | 70.153341 | 146,067,456 | `5c3d6fa91527f84f` |
+| L1 | 301.859201 | 142,147,584 | `8788e50be333d81c` |
+| L2 | 302.574480 | 145,960,960 | `8efbbcecee980ca6` |
+| L3 | 387.963995 | 146,079,744 | `4675403a9b31c135` |
+
+V23 L0-L3 policy contract SHA256 依次为
+`46908ecc4a35137e69717f91df4a745dfe3deece2ebcda215aef120715220489`、
+`cf11748163f8378038ffbeaff4c19d7bf6538c9e56bc0fdf6645101ce776496b`、
+`a4080a20883121488cd6042022943a54106431bd2b79dc74c27d9cb4cb89c1e0`
+和 `5c3bdda5804f50c56973cf9d299a76aba0cd05a2caada566c571a62004b0136d`。
+对应 policy ID 为各 SHA 的前 16 个十六进制字符。
+
+四档随后在 Development V23 `[24224,24351]` 上各以 single-worker、双座位对战
+OneStep；profile 之间可并行，但不把受载时延作为性能证据：
+
+| Profile | W/D/L | Paired | 95% CI | Seat 0 | Seat 1 | Canonical SHA256 |
+| --- | ---: | ---: | --- | ---: | ---: | --- |
+| L0 | 127/2/127 | 0.500000000 | [0.500000000, 0.500000000] | 0.542968750 | 0.457031250 | `db0eccf5b21fa8dbb6f9d4df33204e6659f1d27abf18785d75715fc12eab5317` |
+| L1 | 136/1/119 | 0.533203125 | [0.474609375, 0.591796875] | 0.625000000 | 0.441406250 | `8156758cbd3b340df86d17334eab0d23f5d3b2ec64b82fa3fd8d22b61626e8e7` |
+| L2 | 138/0/118 | 0.539062500 | [0.480468750, 0.597656250] | 0.632812500 | 0.445312500 | `74a620f3a39c1d13a8888f36b639eb814b40ab589c40d8d9c0f574cee807f0cb` |
+| L3 | 139/2/115 | 0.546875000 | [0.490234375, 0.603515625] | 0.601562500 | 0.492187500 | `07bd2216cb8ec41ef60fcf02dbfc20ba7ba067e23da03c528f9603d185300f61` |
+
+机械 V4 检查确认合格档数量为零；最高分 L3 仍同时未满足 paired `>=0.57`、
+CI 下界 `>0.50` 和 seat 1 `>=0.55`。按 Recovery Boundaries 立即停止，没有
+运行五轮性能、4C-0B、完整 CTest、Tune、Holdout、Validation 或 Test，也没有
+读取或分析 Development 单局。Development V23 根域永久封存；Tune、Holdout、
+Validation 和 Test 根域保持未读。没有执行 selector 或注册 final
+`ismcts:v23`。
 
 ## Recovery Boundaries
 
