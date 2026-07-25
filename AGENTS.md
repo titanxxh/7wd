@@ -52,3 +52,17 @@ Stop after each stage at a reviewable checkpoint. Commit, merge, or create a wor
 ## Commit & Pull Request Guidelines
 
 History follows Conventional Commit subjects such as `feat:`, `fix:`, `test:`, `docs:`, `build:`, and `refactor:`. Keep commits narrowly scoped. Pull requests should describe the rule or behavior changed, list exact verification commands, cite the applicable rule/spec, and include screenshots for visible UI changes. Never commit secrets, local caches, build directories, or unlicensed assets.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and PRDs are tracked in GitHub Issues via `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The default canonical triage labels are used unchanged. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+This is a single-context repo. See `docs/agents/domain.md`.
