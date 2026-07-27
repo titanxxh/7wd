@@ -258,6 +258,7 @@ def collect_runtime(root, build_dir):
                 (
                     "requirements-ai.lock",
                     "tools/ai/ppo/*.py",
+                    "tools/ai/train_bc.py",
                     "tools/ai/train_ppo.py",
                     "tools/ai/evaluate_ppo.py",
                     "docs/specs/ai-training/2026-07-15-04a-masked-ppo-single-machine-training.md",

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.ai.ppo.contract import (
     STREAM_TAGS,
@@ -170,6 +171,23 @@ class PpoContractTest(unittest.TestCase):
             output = Path(directory) / "preflight.json"
             write_preflight(runtime, output)
             self.assertEqual(json.loads(output.read_text()), runtime)
+
+    def test_training_source_contract_binds_bc_loader(self):
+        baseline = collect_runtime(ROOT, BUILD_DIR)
+        target = (ROOT / "tools/ai/train_bc.py").resolve()
+        read_bytes = Path.read_bytes
+
+        def changed_read_bytes(path):
+            contents = read_bytes(path)
+            return contents + b"\n" if path.resolve() == target else contents
+
+        with patch.object(Path, "read_bytes", changed_read_bytes):
+            changed = collect_runtime(ROOT, BUILD_DIR)
+
+        self.assertNotEqual(
+            baseline["source"]["training_source_sha256"],
+            changed["source"]["training_source_sha256"],
+        )
 
 
 if __name__ == "__main__":

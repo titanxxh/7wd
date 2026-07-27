@@ -202,6 +202,7 @@ def _checkpoint_payload(learner, history_pool, rollout_manifest):
         "current_policy_decisions": learner.current_policy_decisions,
         "master_seed": learner.master_seed,
         "torch_threads": learner.torch_threads,
+        "parent_bc_checkpoint_id": learner.parent_bc_checkpoint_id,
         "torch_rng_state": torch.get_rng_state(),
         "python_rng_state": random.getstate(),
         "history_pool": history_pool,
@@ -216,6 +217,14 @@ def _manifest(learner, runtime, payload, files):
         "update": learner.update_index,
         "complete_games": learner.complete_games,
         "current_policy_decisions": learner.current_policy_decisions,
+        "initialization": (
+            {
+                "kind": "behavior_cloning",
+                "parent_checkpoint_id": learner.parent_bc_checkpoint_id,
+            }
+            if learner.parent_bc_checkpoint_id is not None
+            else {"kind": "random"}
+        ),
         "config": {
             "hidden_layers": [256, 256],
             "input_preprocessing": INPUT_PREPROCESSING_VERSION,
@@ -335,6 +344,7 @@ def load_checkpoint(checkpoint, runtime):
         SharedActorCritic(),
         master_seed=payload["master_seed"],
         torch_threads=payload.get("torch_threads", 1),
+        parent_bc_checkpoint_id=payload.get("parent_bc_checkpoint_id"),
     )
     learner.model.load_state_dict(payload["model"])
     learner.optimizer.load_state_dict(payload["optimizer"])
@@ -352,6 +362,16 @@ def load_checkpoint(checkpoint, runtime):
         raise CheckpointError("checkpoint rollout manifest does not match")
     learner.history_pool_manifest = payload_pool
     learner.last_rollout_manifest = payload_rollout
+    expected_initialization = (
+        {
+            "kind": "behavior_cloning",
+            "parent_checkpoint_id": learner.parent_bc_checkpoint_id,
+        }
+        if learner.parent_bc_checkpoint_id is not None
+        else {"kind": "random"}
+    )
+    if manifest.get("initialization", {"kind": "random"}) != expected_initialization:
+        raise CheckpointError("checkpoint initialization does not match payload")
     torch.set_rng_state(payload["torch_rng_state"])
     random.setstate(payload["python_rng_state"])
     if (

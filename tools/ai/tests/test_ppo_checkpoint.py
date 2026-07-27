@@ -311,7 +311,7 @@ class PpoCheckpointTest(unittest.TestCase):
                                 "schemas"
                             ]["chance_scope_registry_sha256"]
                         },
-                        "validation_roots": [30000, 30255],
+                        "validation_roots": [31664, 31919],
                         "summary": {
                             "pair_count": 256,
                             "game_count": 512,
@@ -403,7 +403,7 @@ class PpoCheckpointTest(unittest.TestCase):
             self.assertEqual(report["candidate"]["checkpoint_id"], manifest["checkpoint_id"])
             self.assertEqual(report["candidate"]["policy_sha256"], manifest["files"]["policy.ts"])
             self.assertEqual(report["opponent"]["kind"], "uniform_random")
-            self.assertEqual(report["validation_roots"], [30000, 30000])
+            self.assertEqual(report["validation_roots"], [31664, 31664])
             self.assertEqual(report["summary"]["pair_count"], 1)
             self.assertEqual(len(report["games"]), 2)
             self.assertGreater(report["runner"]["peak_rss_kb"], 0)
