@@ -135,19 +135,16 @@ struct RootDomain {
                                    const RootDomain&) = default;
 };
 
-inline constexpr RootDomain kLegacyValidationRootDomain{30000, 30256};
-inline constexpr RootDomain kIsmctsV23ValidationRootDomain{31024, 31280};
-
 inline constexpr RootDomain EvaluationRootDomain(EvaluationSet set) {
   switch (set) {
   case EvaluationSet::kDevelopment:
-    return {24224, 24352};
+    return {31280, 31408};
   case EvaluationSet::kTune:
-    return {24352, 24480};
+    return {31408, 31536};
   case EvaluationSet::kHoldout:
-    return {24480, 24608};
+    return {31536, 31664};
   case EvaluationSet::kValidation:
-    return {30000, 31280};
+    return {31664, 31920};
   }
   throw std::invalid_argument("unknown evaluation set");
 }
@@ -162,12 +159,6 @@ inline constexpr bool IsRootRangeInDomain(RootDomain domain,
 inline constexpr bool IsRootRangeInDomain(EvaluationSet set,
                                           std::uint64_t root_start,
                                           std::uint64_t root_count) {
-  if (set == EvaluationSet::kValidation) {
-    return IsRootRangeInDomain(kLegacyValidationRootDomain, root_start,
-                               root_count) ||
-           IsRootRangeInDomain(kIsmctsV23ValidationRootDomain, root_start,
-                               root_count);
-  }
   return IsRootRangeInDomain(EvaluationRootDomain(set), root_start,
                              root_count);
 }

@@ -135,33 +135,29 @@ int main() {
         duel::evaluation::PolicyRuntime{"torchscript_stochastic", true, false,
                                         true});
   Check(EvaluationRootDomain(EvaluationSet::kDevelopment) ==
-        duel::evaluation::RootDomain{24224, 24352});
+        duel::evaluation::RootDomain{31280, 31408});
   Check(EvaluationRootDomain(EvaluationSet::kTune) ==
-        duel::evaluation::RootDomain{24352, 24480});
+        duel::evaluation::RootDomain{31408, 31536});
   Check(EvaluationRootDomain(EvaluationSet::kHoldout) ==
-        duel::evaluation::RootDomain{24480, 24608});
+        duel::evaluation::RootDomain{31536, 31664});
   Check(EvaluationRootDomain(EvaluationSet::kValidation) ==
-        duel::evaluation::RootDomain{30000, 31280});
-  Check(duel::evaluation::kLegacyValidationRootDomain ==
-        duel::evaluation::RootDomain{30000, 30256});
-  Check(duel::evaluation::kIsmctsV23ValidationRootDomain ==
-        duel::evaluation::RootDomain{31024, 31280});
-  Check(IsRootRangeInDomain(EvaluationSet::kDevelopment, 24224, 128));
-  Check(IsRootRangeInDomain(EvaluationSet::kTune, 24352, 128));
-  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 24480, 128));
-  Check(IsRootRangeInDomain(EvaluationSet::kValidation, 30000, 256));
-  Check(IsRootRangeInDomain(EvaluationSet::kValidation, 31024, 256));
-  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 30255, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 30512, 256));
-  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 30768, 256));
-  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 31023, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24224, 0));
-  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24351, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24352, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 24351, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 24479, 2));
-  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24479, 1));
-  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24607, 2));
+        duel::evaluation::RootDomain{31664, 31920});
+  Check(IsRootRangeInDomain(EvaluationSet::kDevelopment, 31280, 128));
+  Check(IsRootRangeInDomain(EvaluationSet::kTune, 31408, 128));
+  Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 31536, 128));
+  Check(IsRootRangeInDomain(EvaluationSet::kValidation, 31664, 256));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24224, 128));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 24352, 128));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24480, 128));
+  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 30000, 256));
+  Check(!IsRootRangeInDomain(EvaluationSet::kValidation, 31024, 256));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 31280, 0));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 31407, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 31408, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 31407, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kTune, 31535, 2));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 31535, 1));
+  Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 31663, 2));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 23840, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 23968, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24096, 128));

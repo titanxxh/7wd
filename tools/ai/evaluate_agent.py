@@ -719,7 +719,7 @@ def evaluate_agent(
     output,
     candidate_id=None,
     opponent_id=None,
-    root_start=30000,
+    root_start=None,
     root_count=256,
     root_batch_size=None,
     progress=None,
@@ -727,6 +727,7 @@ def evaluate_agent(
     workers=1,
     scratch_dir=None,
 ):
+    root_start = ROOT_DOMAINS[evaluation_set][0] if root_start is None else root_start
     result = run_validation(
         runner,
         candidate,

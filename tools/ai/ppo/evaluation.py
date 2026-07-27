@@ -12,10 +12,10 @@ from tools.ai.ppo.contract import MASK64, STREAM_TAGS, splitmix64
 
 
 ROOT_DOMAINS = {
-    "development": (24224, 24352),
-    "tune": (24352, 24480),
-    "holdout": (24480, 24608),
-    "validation": (30000, 30256),
+    "development": (31280, 31408),
+    "tune": (31408, 31536),
+    "holdout": (31536, 31664),
+    "validation": (31664, 31920),
 }
 VALIDATION_START, VALIDATION_STOP = ROOT_DOMAINS["validation"]
 CALIBRATION_TOKENS = frozenset(

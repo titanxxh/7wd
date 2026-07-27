@@ -19,6 +19,40 @@ from tools.ai.tests.test_agent_evaluation import (
 
 
 class PpoEvaluationTest(unittest.TestCase):
+    def test_bc_ppo_v1_root_domains_replace_sealed_domains(self):
+        for evaluation_set, root_start in (
+            ("development", 31280),
+            ("tune", 31408),
+            ("holdout", 31536),
+            ("validation", 31664),
+        ):
+            with self.subTest(evaluation_set=evaluation_set):
+                summarize_runner_output(
+                    payload(
+                        evaluation_set=evaluation_set,
+                        root_start=root_start,
+                    )
+                )
+
+        for evaluation_set, root_start in (
+            ("development", 24224),
+            ("tune", 24352),
+            ("holdout", 24480),
+            ("validation", 30000),
+            ("validation", 31024),
+        ):
+            with self.subTest(
+                evaluation_set=evaluation_set,
+                sealed_root_start=root_start,
+            ):
+                with self.assertRaisesRegex(EvaluationError, "root domain"):
+                    summarize_runner_output(
+                        payload(
+                            evaluation_set=evaluation_set,
+                            root_start=root_start,
+                        )
+                    )
+
     def test_derives_stable_policy_id_from_checkpoint(self):
         checkpoint_id = "0123456789abcdef" + "a" * 48
         self.assertEqual(policy_id_from_checkpoint(checkpoint_id), 0x0123456789ABCDEF)
@@ -41,7 +75,7 @@ class PpoEvaluationTest(unittest.TestCase):
                 "uniform",
                 0x554E49464F524D01,
                 evaluation_set="validation",
-                root_start=30000,
+                root_start=31664,
                 root_count=3,
                 root_batch_size=1,
                 workers=2,
@@ -65,7 +99,7 @@ class PpoEvaluationTest(unittest.TestCase):
                     "uniform",
                     0x554E49464F524D01,
                     evaluation_set="validation",
-                    root_start=30000,
+                    root_start=31664,
                     root_count=3,
                     root_batch_size=1,
                     expected_scope_registry_sha256="b" * 64,
