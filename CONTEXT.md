@@ -47,3 +47,35 @@ _Avoid_: AI 完成、候选晋级
 **实用基线**:
 冻结实现、玩家可见输入和 deterministic tie-break 的 OneStepBot；完整游戏发布候选必须在固定双座位协议下达到相对它的 2 个百分点非劣门槛。
 _Avoid_: 训练教师、Deep CFR baseline
+
+**BGA 高水平玩家示范语料**:
+双方赛前 Elo 严格大于 1800、同时启用基础游戏、Pantheon 与 Agora、且以民事、军事、科学、政治或平局规则终局结束的 BGA 双视角私有回放；原始回放只作来源证据，转换后的 canonical 样本才能进入训练。
+_Avoid_: 高分对局、认输局、专家完整状态、PPO replay
+
+**示范划分组**:
+同一无序玩家对阵的全部来源对局，以及每局的所有视角、兼容隐藏世界和派生决策样本；训练集与 held-out 集只能按该单位整体划分。
+_Avoid_: 单桌随机划分、单视角划分、决策行随机划分
+
+**已消费监督 held-out**:
+已经参与行为克隆选模或 go/no-go 且结果已被读取的固定示范划分组；它只能保留为历史证据，训练方案据此修改后不能再次承担候选验收。
+_Avoid_: 可复用 held-out、二次 held-out、调参集
+
+**恢复监督 held-out**:
+前一路线 no-go 后，在新语料版本中从此前未进入训练、选模或诊断的示范划分组预先冻结的评估集合；恢复训练合同和预算冻结前必须保持未读。
+_Avoid_: 重置 held-out、换 seed held-out、复用旧 held-out
+
+**训练轨迹等价**:
+一局 BGA 双视角回放的全部兼容隐藏世界，在每个专家决策产生相同的行动玩家 information-state tensor、legal-action mask 和唯一 canonical action ID，并到达同一规则终局；不要求 chance tape 或隐藏世界唯一。
+_Avoid_: 精确回放、唯一隐藏世界、随机补全
+
+**专家 Policy+Value warm-start**:
+先从冻结示范训练分区学习专家合法动作分布，再以冻结策略的完整游戏自博弈回报学习行动玩家价值，并只向 Masked PPO 交接模型权重的初始化；两阶段训练状态都不进入 PPO，拟合指标也不构成强度结论。
+_Avoid_: Joint BC、赢家模仿、PPO resume、BC 发布候选
+
+**冻结 Policy 独立 Value 适配**:
+保持专家 Policy 的决策函数不变，让与 Policy 解耦的 Value 表征只从该 Policy 的完整游戏自博弈回报学习；Value 拟合指标不构成策略强度结论。
+_Avoid_: 共享表征解冻、Joint Policy+Value、新 Policy、PPO resume
+
+**OneStep 严格优胜候选**:
+在封存的 8192-root 双座位 Test 中，对 `one_step:v1` 的 paired 95% CI 下界严格大于 0.50，且两个座位 point estimate 均严格大于 0.50 的完整游戏策略。
+_Avoid_: OneStep 非劣候选、Validation 胜者、总分胜者
