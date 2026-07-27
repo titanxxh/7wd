@@ -161,15 +161,31 @@ def build_training_batch(trajectories):
 
 
 class PpoLearner:
-    def __init__(self, model, master_seed=MASTER_SEED, torch_threads=1):
+    def __init__(
+        self,
+        model,
+        master_seed=MASTER_SEED,
+        torch_threads=1,
+        parent_bc_checkpoint_id=None,
+    ):
         if torch_threads <= 0:
             raise LearnerError("Torch thread count must be positive")
+        if parent_bc_checkpoint_id is not None and (
+            not isinstance(parent_bc_checkpoint_id, str)
+            or len(parent_bc_checkpoint_id) != 64
+            or any(
+                value not in "0123456789abcdef"
+                for value in parent_bc_checkpoint_id
+            )
+        ):
+            raise LearnerError("parent BC checkpoint ID must be a SHA-256 digest")
         torch.use_deterministic_algorithms(True)
         torch.set_num_threads(torch_threads)
         self.model = model.cpu().train()
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=LEARNING_RATE)
         self.master_seed = master_seed
         self.torch_threads = torch_threads
+        self.parent_bc_checkpoint_id = parent_bc_checkpoint_id
         self.update_index = 0
         self.complete_games = 0
         self.current_policy_decisions = 0
@@ -196,7 +212,9 @@ class PpoLearner:
             advantages[list(indices)],
         )
 
-    def update(self, trajectories):
+    def update(self, trajectories, value_only=False):
+        if not isinstance(value_only, bool):
+            raise LearnerError("value-only flag must be boolean")
         torch.set_num_threads(self.torch_threads)
         batch = build_training_batch(trajectories)
         decisions = batch.decisions
@@ -216,6 +234,29 @@ class PpoLearner:
             self.complete_games,
             self.current_policy_decisions,
         )
+        policy_before = {
+            name: value.detach().clone()
+            for name, value in self.model.state_dict().items()
+            if value_only and not name.startswith("value_head.")
+        }
+        if value_only:
+            for name, parameter in self.model.named_parameters():
+                parameter.requires_grad_(name.startswith("value_head."))
+        trainable_parameters = sum(
+            parameter.numel()
+            for parameter in self.model.parameters()
+            if parameter.requires_grad
+        )
+        expected_value_parameters = sum(
+            parameter.numel()
+            for parameter in self.model.value_head.parameters()
+        )
+        if value_only and (
+            expected_value_parameters <= 0
+            or trainable_parameters != expected_value_parameters
+        ):
+            self.model.requires_grad_(True)
+            raise LearnerError("value-only trainable parameter contract failed")
         totals = Counter()
         optimizer_steps = 0
         maximum_gradient_norm = 0.0
@@ -292,6 +333,11 @@ class PpoLearner:
                         float(losses.clip_fraction.item()) * weight
                     )
                     optimizer_steps += 1
+            if value_only and any(
+                not torch.equal(value, self.model.state_dict()[name])
+                for name, value in policy_before.items()
+            ):
+                raise LearnerError("value-only update changed frozen policy weights")
         except Exception as error:
             self.model.load_state_dict(model_before)
             self.optimizer.load_state_dict(optimizer_before)
@@ -303,12 +349,15 @@ class PpoLearner:
             if isinstance(error, LearnerError):
                 raise
             raise LearnerError(f"PPO update failed atomically: {error}") from error
+        finally:
+            if value_only:
+                self.model.requires_grad_(True)
 
         self.update_index += 1
         self.complete_games += batch.game_count
         self.current_policy_decisions += len(decisions)
         denominator = totals["weight"]
-        return {
+        metric = {
             "update": self.update_index,
             "complete_games": self.complete_games,
             "current_policy_decisions": self.current_policy_decisions,
@@ -339,3 +388,12 @@ class PpoLearner:
                 Counter(decision.acting_player for decision in decisions)
             ),
         }
+        if value_only:
+            metric.update(
+                {
+                    "objective": "value_only",
+                    "policy_weights_unchanged": True,
+                    "trainable_parameters": trainable_parameters,
+                }
+            )
+        return metric

@@ -4,7 +4,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from tools.ai.ppo.contract import STREAM_TAGS, derive_seed
-from tools.ai.ppo.evaluation import policy_id_from_checkpoint
+from tools.ai.ppo.evaluation import (
+    VALIDATION_START,
+    VALIDATION_STOP,
+    policy_id_from_checkpoint,
+)
 from tools.ai.ppo.rollout import (
     PolicyAssignment,
     RolloutTask,
@@ -38,7 +42,8 @@ def evaluated_history_policy(
     if (
         report.get("report_version") != 1
         or report.get("evaluation_set") != "Validation"
-        or report.get("validation_roots") != [30000, 30255]
+        or report.get("validation_roots")
+        != [VALIDATION_START, VALIDATION_STOP - 1]
         or summary.get("pair_count") != 256
         or summary.get("game_count") != 512
     ):

@@ -150,6 +150,43 @@ class PpoLearnerTest(unittest.TestCase):
         )
         self.assertLessEqual(gradient_norm.item(), 0.500001)
 
+    def test_value_only_update_keeps_policy_weights_exact(self):
+        trajectories = (
+            make_trajectory(0, [make_decision(0), make_decision(1)]),
+            make_trajectory(1, [make_decision(2), make_decision(3)]),
+        )
+        torch.manual_seed(20260714)
+        learner = PpoLearner(SharedActorCritic())
+        with torch.no_grad():
+            learner.model.value_head.weight.zero_()
+            learner.model.value_head.bias.zero_()
+        policy_before = {
+            name: value.detach().clone()
+            for name, value in learner.model.state_dict().items()
+            if not name.startswith("value_head.")
+        }
+        value_before = {
+            name: value.detach().clone()
+            for name, value in learner.model.value_head.state_dict().items()
+        }
+
+        metrics = learner.update(trajectories, value_only=True)
+
+        self.assertEqual(metrics["objective"], "value_only")
+        self.assertEqual(metrics["trainable_parameters"], 257)
+        for name, value in learner.model.state_dict().items():
+            if name in policy_before:
+                self.assertTrue(torch.equal(value, policy_before[name]))
+        self.assertTrue(
+            any(
+                not torch.equal(value, value_before[name])
+                for name, value in learner.model.value_head.state_dict().items()
+            )
+        )
+        self.assertTrue(
+            all(parameter.requires_grad for parameter in learner.model.parameters())
+        )
+
     def test_invalid_update_leaves_model_optimizer_and_counters_unchanged(self):
         learner = PpoLearner(SharedActorCritic())
         valid = (

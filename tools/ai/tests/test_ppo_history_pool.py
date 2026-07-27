@@ -168,7 +168,7 @@ class PpoHistoryPoolTest(unittest.TestCase):
                 "runner": {
                     "chance_scope_registry_sha256": "2" * 64,
                 },
-                "validation_roots": [30000, 30255],
+                "validation_roots": [31664, 31919],
                 "summary": {
                     "pair_count": 256,
                     "game_count": 512,
@@ -188,7 +188,7 @@ class PpoHistoryPoolTest(unittest.TestCase):
             self.assertEqual(policy.checkpoint_id, checkpoint_id)
             self.assertEqual(policy.relative_checkpoint, "checkpoints/update-000004")
             self.assertEqual(policy.policy, b"evaluated-policy")
-            report["validation_roots"] = [30000, 30000]
+            report["validation_roots"] = [30000, 30255]
             report_path.write_text(json.dumps(report))
             with self.assertRaisesRegex(RuntimeError, "fixed Validation"):
                 evaluated_history_policy(checkpoint, report_path, root)

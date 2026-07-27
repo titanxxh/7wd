@@ -3,9 +3,11 @@ import math
 import os
 import statistics
 import sys
+import tempfile
 import unittest
 from itertools import islice
 from pathlib import Path
+from unittest.mock import patch
 
 import torch
 
@@ -16,7 +18,10 @@ sys.path.insert(0, str(BUILD_DIR / "open_spiel-build/python"))
 
 import pyspiel
 
+import tools.ai.train_ppo as train_ppo_module
 from tools.ai.ppo.rollout import (
+    Decision,
+    GameTrajectory,
     PolicyAssignment,
     RolloutTask,
     TorchPolicy,
@@ -27,6 +32,7 @@ from tools.ai.ppo.rollout import (
     sample_categorical,
 )
 from tools.ai.ppo.model import SharedActorCritic
+from tools.ai.train_ppo import run_self_play_value_probe
 
 
 class PpoRolloutTest(unittest.TestCase):
@@ -141,6 +147,315 @@ class PpoRolloutTest(unittest.TestCase):
         self.assertTrue(all(probability > 0.0 for probability in before.probabilities))
         self.assertGreaterEqual(before.value, -1.0)
         self.assertLessEqual(before.value, 1.0)
+
+    def test_self_play_value_probe_writes_repeatable_frozen_policy_evidence(self):
+        torch.manual_seed(20260714)
+        model = SharedActorCritic()
+        with torch.no_grad():
+            model.value_head.weight.zero_()
+            model.value_head.bias.zero_()
+        parent = {
+            "algorithm_id": "behavior_cloning_policy_only_v1",
+            "checkpoint_id": "a" * 64,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "value-probe.json"
+
+            report = run_self_play_value_probe(
+                self.game,
+                model,
+                parent,
+                output,
+                game_count=2,
+                torch_threads=1,
+            )
+
+            self.assertEqual(report, json.loads(output.read_text()))
+            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(report["parent_bc_checkpoint_id"], "a" * 64)
+            self.assertEqual(report["train"]["games"], 2)
+            self.assertEqual(report["eval"]["games"], 2)
+            self.assertTrue(report["train_eval_task_ids_disjoint"])
+            self.assertTrue(report["repeat_exact"])
+            self.assertTrue(report["policy_weights_unchanged"])
+            self.assertEqual(report["trainable_value_parameters"], 257)
+            self.assertFalse(report["checkpoint_created"])
+
+    def test_self_play_value_budget_ladder_exhausts_fixed_rungs_when_train_baseline_is_zero(self):
+        torch.manual_seed(20260714)
+        model = SharedActorCritic()
+        with torch.no_grad():
+            model.value_head.weight.zero_()
+            model.value_head.bias.zero_()
+        parent = {
+            "algorithm_id": "behavior_cloning_policy_only_v1",
+            "checkpoint_id": "a" * 64,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            report = run_self_play_value_probe(
+                self.game,
+                model,
+                parent,
+                Path(directory) / "value-budget-ladder.json",
+                game_count=1,
+                torch_threads=1,
+                budget_ladder=True,
+            )
+
+        self.assertEqual(report["config"]["optimizer_epoch_ladder"], [4, 8, 16, 32])
+        self.assertEqual(report["config"]["train_update_namespace"], 900000)
+        self.assertEqual(report["config"]["eval_update_namespace"], 900002)
+        self.assertEqual(
+            [rung["optimizer_epochs"] for rung in report["rungs"]],
+            [4, 8, 16, 32],
+        )
+        self.assertEqual(report["status"], "no_go")
+        self.assertIsNone(report["selected_optimizer_epochs"])
+
+    def test_self_play_independent_value_encoder_keeps_policy_exact_on_fresh_eval(self):
+        torch.manual_seed(20260714)
+        model = SharedActorCritic()
+        with torch.no_grad():
+            model.value_head.weight.zero_()
+            model.value_head.bias.zero_()
+        parent = {
+            "algorithm_id": "behavior_cloning_policy_only_v1",
+            "checkpoint_id": "a" * 64,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            report = run_self_play_value_probe(
+                self.game,
+                model,
+                parent,
+                Path(directory) / "independent-value-encoder.json",
+                game_count=1,
+                torch_threads=1,
+                independent_value_encoder=True,
+            )
+
+        self.assertEqual(
+            report["kind"],
+            "frozen-bc-policy-independent-value-encoder-diagnostic",
+        )
+        self.assertEqual(report["config"]["eval_update_namespace"], 900003)
+        self.assertEqual(report["config"]["optimizer_epochs"], 4)
+        self.assertEqual(report["trainable_value_parameters"], 4_708_609)
+        self.assertTrue(report["policy_weights_unchanged"])
+        self.assertEqual(report["status"], "no_go")
+
+    def test_self_play_independent_value_train_scale_uses_fourfold_train_and_fresh_eval(self):
+        torch.manual_seed(20260714)
+        model = SharedActorCritic()
+        with torch.no_grad():
+            model.value_head.weight.zero_()
+            model.value_head.bias.zero_()
+        parent = {
+            "algorithm_id": "behavior_cloning_policy_only_v1",
+            "checkpoint_id": "a" * 64,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            report = run_self_play_value_probe(
+                self.game,
+                model,
+                parent,
+                Path(directory) / "independent-value-train-scale.json",
+                game_count=1,
+                torch_threads=1,
+                independent_value_train_scale=True,
+            )
+
+        self.assertEqual(
+            report["kind"],
+            "frozen-bc-policy-independent-value-train-scale-diagnostic",
+        )
+        self.assertEqual(report["config"]["train_game_scale"], 4)
+        self.assertEqual(report["config"]["train_games"], 4)
+        self.assertEqual(report["config"]["eval_games"], 1)
+        self.assertEqual(report["config"]["eval_update_namespace"], 900004)
+        self.assertEqual(report["train"]["games"], 4)
+        self.assertEqual(report["eval"]["games"], 1)
+        self.assertEqual(report["trainable_value_parameters"], 4_708_609)
+        self.assertTrue(report["policy_weights_unchanged"])
+        self.assertTrue(report["repeat_exact"])
+
+    def test_self_play_bottleneck_value_head_uses_fixed_capacity_and_fresh_eval(self):
+        torch.manual_seed(20260714)
+        model = SharedActorCritic()
+        with torch.no_grad():
+            model.value_head.weight.zero_()
+            model.value_head.bias.zero_()
+        rng_before = torch.get_rng_state().clone()
+        bottleneck = train_ppo_module._BottleneckValueActorCritic(model)
+        self.assertTrue(torch.equal(torch.get_rng_state(), rng_before))
+        self.assertEqual(
+            torch.count_nonzero(
+                bottleneck(torch.zeros((1, 18134)))[1]
+            ).item(),
+            0,
+        )
+        parent = {
+            "algorithm_id": "behavior_cloning_policy_only_v1",
+            "checkpoint_id": "a" * 64,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            report = run_self_play_value_probe(
+                self.game,
+                model,
+                parent,
+                Path(directory) / "bottleneck-value-head.json",
+                game_count=1,
+                torch_threads=1,
+                bottleneck_value_head=True,
+            )
+
+        self.assertEqual(
+            report["kind"],
+            "frozen-bc-policy-bottleneck-value-head-diagnostic",
+        )
+        self.assertEqual(report["config"]["train_game_scale"], 4)
+        self.assertEqual(report["config"]["train_games"], 4)
+        self.assertEqual(report["config"]["eval_games"], 1)
+        self.assertEqual(report["config"]["eval_update_namespace"], 900006)
+        self.assertEqual(
+            report["config"]["constant_baseline"],
+            "split_local_by_seat",
+        )
+        self.assertEqual(
+            report["config"]["value_head"]["hidden_layers"],
+            [64],
+        )
+        self.assertEqual(report["trainable_value_parameters"], 16_513)
+        self.assertTrue(report["policy_weights_unchanged"])
+        self.assertTrue(report["repeat_exact"])
+
+    def test_replay_value_loader_reads_only_parent_train_split(self):
+        train = (object(), object())
+        games = {"train": object(), "holdout": object()}
+        contract = {
+            "dataset_sha256": "d" * 64,
+            "holdout_game_ids": ("holdout",),
+            "manifest_sha256": "m" * 64,
+            "split_version": "v1",
+            "train_counts": {"games": 1, "groups": 1, "samples": 2},
+            "train_game_ids": ("train",),
+        }
+        parent = {
+            "dataset": {
+                "contracts": {"training_manifest_sha256": "m" * 64},
+                "train_counts": contract["train_counts"],
+                "train_game_ids": ["train"],
+            }
+        }
+        with (
+            patch.object(
+                train_ppo_module,
+                "_read_corpus_manifest",
+                return_value=({}, games, contract),
+            ),
+            patch.object(
+                train_ppo_module,
+                "_load_split",
+                return_value=train,
+            ) as load_split,
+            patch.object(
+                train_ppo_module,
+                "_replay_value_trajectories",
+                return_value=("trajectory",),
+            ),
+        ):
+            trajectories, loaded = (
+                train_ppo_module._load_replay_value_train(
+                    Path("corpus/manifest.json"),
+                    parent,
+                    7,
+                )
+            )
+
+        self.assertEqual(trajectories, ("trajectory",))
+        self.assertFalse(loaded["formal_heldout_samples_read"])
+        self.assertEqual(load_split.call_count, 1)
+        self.assertEqual(load_split.call_args.args[1], ("train",))
+
+    def test_replay_independent_value_pretraining_uses_fresh_self_play_gate(self):
+        torch.manual_seed(20260714)
+        model = SharedActorCritic()
+        with torch.no_grad():
+            model.value_head.weight.zero_()
+            model.value_head.bias.zero_()
+        parent = {
+            "algorithm_id": "behavior_cloning_policy_only_v1",
+            "checkpoint_id": "a" * 64,
+        }
+        state = torch.zeros(18134, dtype=torch.int16)
+        replay = (
+            GameTrajectory(
+                task_id=("replay", 0),
+                game_id=0,
+                decisions=tuple(
+                    Decision(
+                        information_state=state.clone(),
+                        legal_actions=(0, 1),
+                        action=seat,
+                        old_log_probability=0.0,
+                        old_value=0.0,
+                        acting_player=seat,
+                        phase=2,
+                        age=0,
+                        policy_id=0,
+                        game_id=0,
+                        decision_index=seat,
+                        target_return=1.0 if seat == 0 else -1.0,
+                    )
+                    for seat in (0, 1)
+                ),
+                returns=(1.0, -1.0),
+                terminal_reason="civilian",
+                transcript=(),
+                chance_count=0,
+                player_decision_count=2,
+            ),
+        )
+        corpus = {
+            "dataset_sha256": "d" * 64,
+            "formal_heldout_samples_read": False,
+            "games": 1,
+            "groups": 1,
+            "manifest_sha256": "m" * 64,
+            "samples": 2,
+            "split_version": "v1",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "replay-value.json"
+            with patch.object(
+                train_ppo_module,
+                "_load_replay_value_train",
+                return_value=(replay, corpus),
+            ):
+                report = train_ppo_module.run_replay_value_probe(
+                    self.game,
+                    model,
+                    parent,
+                    Path("corpus/manifest.json"),
+                    output,
+                    game_count=1,
+                    torch_threads=1,
+                )
+
+        self.assertEqual(
+            report["kind"],
+            "frozen-bc-policy-replay-independent-value-pretrain-diagnostic",
+        )
+        self.assertEqual(report["config"]["eval_update_namespace"], 900005)
+        self.assertEqual(
+            report["config"]["constant_baseline"],
+            "split_local_by_seat",
+        )
+        self.assertEqual(report["replay_train"]["games"], 1)
+        self.assertEqual(report["eval"]["games"], 1)
+        self.assertFalse(report["formal_replay_heldout_samples_read"])
+        self.assertEqual(report["trainable_value_parameters"], 4_708_609)
+        self.assertTrue(report["policy_weights_unchanged"])
+        self.assertTrue(report["repeat_exact"])
 
     def test_fresh_torch_policy_is_not_saturated_on_fixed_full_game_states(self):
         uniform = UniformPolicy()
