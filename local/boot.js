@@ -470,9 +470,8 @@ function updateReplayControls() {
     return;
   }
   replayControls.hidden = false;
-  replayPreviousButton.disabled = activeReplay.busy || activeReplay.cursor === 0;
-  replayNextButton.disabled =
-    activeReplay.busy || activeReplay.cursor === activeReplay.frames.length;
+  replayPreviousButton.disabled = activeReplay.cursor === 0;
+  replayNextButton.disabled = activeReplay.cursor === activeReplay.frames.length;
   replayPosition.textContent = `${activeReplay.cursor} / ${activeReplay.frames.length}`;
   const moveId = activeReplay.cursor === 0
     ? activeReplay.capture.replay.initial_move_id
@@ -724,16 +723,20 @@ replayFileInput.addEventListener('change', () => {
     return null;
   });
 });
-replayPreviousButton.addEventListener('click', () => {
-  if (activeReplay) {
-    window.localSevenWondersDuelReady = showReplayCursor(activeReplay.cursor - 1);
-  }
-});
-replayNextButton.addEventListener('click', () => {
-  if (activeReplay) {
-    window.localSevenWondersDuelReady = showReplayCursor(activeReplay.cursor + 1);
-  }
-});
+let replayStepQueue = Promise.resolve();
+function queueReplayStep(delta) {
+  const replay = activeReplay;
+  if (!replay) return;
+  replayStepQueue = replayStepQueue
+    .then(() => {
+      if (activeReplay !== replay) return undefined;
+      return showReplayCursor(activeReplay.cursor + delta);
+    })
+    .catch(error => showError(error));
+  window.localSevenWondersDuelReady = replayStepQueue;
+}
+replayPreviousButton.addEventListener('click', () => queueReplayStep(-1));
+replayNextButton.addEventListener('click', () => queueReplayStep(1));
 startButton.addEventListener('click', () => {
   window.localSevenWondersDuelReady = startNewMatch();
 });
