@@ -58,6 +58,7 @@ VALUE_INDEPENDENT_EVAL_UPDATE = 900003
 VALUE_INDEPENDENT_SCALE_EVAL_UPDATE = 900004
 VALUE_REPLAY_EVAL_UPDATE = 900005
 VALUE_BOTTLENECK_EVAL_UPDATE = 900006
+VALUE_SHRINKAGE_EVAL_UPDATE = 900008
 VALUE_EPOCH_LADDER = (4, 8, 16, 32)
 VALUE_TRAIN_SCALE = 4
 
@@ -294,9 +295,7 @@ def _seat_constant_means(trajectories):
     }
 
 
-def _value_metrics(model, trajectories, seat_constant_means):
-    batch = build_training_batch(trajectories)
-    decisions = batch.decisions
+def _predict_values(model, decisions, calibration=None):
     predictions = []
     model.eval()
     with torch.inference_mode():
@@ -307,10 +306,138 @@ def _value_metrics(model, trajectories, seat_constant_means):
             ).to(torch.float32)
             _, values = model(states)
             predictions.extend(float(value) for value in values.tolist())
+    if calibration is not None:
+        predictions = [
+            calibration["alpha"][decision.acting_player] * prediction
+            + calibration["beta"][decision.acting_player]
+            for prediction, decision in zip(predictions, decisions)
+        ]
     if len(predictions) != len(decisions) or not all(
         math.isfinite(value) for value in predictions
     ):
         raise ValueError("self-play Value predictions must be finite and complete")
+    return predictions
+
+
+def _fit_seat_affine_calibration(model, trajectories):
+    decisions = build_training_batch(trajectories).decisions
+    predictions = _predict_values(model, decisions)
+    calibration = {"alpha": {}, "beta": {}}
+    for seat in (0, 1):
+        pairs = [
+            (prediction, decision.target_return)
+            for prediction, decision in zip(predictions, decisions)
+            if decision.acting_player == seat
+        ]
+        if not pairs:
+            raise ValueError("shrinkage calibration requires both seats")
+        count = len(pairs)
+        mean_prediction = math.fsum(p for p, _ in pairs) / count
+        mean_target = math.fsum(t for _, t in pairs) / count
+        variance = math.fsum((p - mean_prediction) ** 2 for p, _ in pairs)
+        alpha = (
+            math.fsum(
+                (p - mean_prediction) * (t - mean_target) for p, t in pairs
+            )
+            / variance
+            if variance > 0.0
+            else 0.0
+        )
+        beta = mean_target - alpha * mean_prediction
+        if not math.isfinite(alpha) or not math.isfinite(beta):
+            raise ValueError("shrinkage calibration must be finite")
+        calibration["alpha"][seat] = alpha
+        calibration["beta"][seat] = beta
+    return calibration
+
+
+def _stratified_value_metrics(model, trajectories, calibration):
+    game_lengths = {
+        trajectory.game_id: len(trajectory.decisions)
+        for trajectory in trajectories
+    }
+    decisions = build_training_batch(trajectories).decisions
+    predictions = _predict_values(model, decisions, calibration)
+
+    def stratum(rows):
+        count = len(rows)
+        if not count:
+            return {"count": 0}
+        model_mse = (
+            math.fsum(
+                (prediction - decision.target_return) ** 2
+                for prediction, decision in rows
+            )
+            / count
+        )
+        seat_values = {
+            seat: [
+                decision.target_return
+                for _, decision in rows
+                if decision.acting_player == seat
+            ]
+            for seat in (0, 1)
+        }
+        local_means = {
+            seat: (math.fsum(values) / len(values) if values else 0.0)
+            for seat, values in seat_values.items()
+        }
+        local_constant_mse = (
+            math.fsum(
+                (local_means[decision.acting_player] - decision.target_return)
+                ** 2
+                for _, decision in rows
+            )
+            / count
+        )
+        mean_p = math.fsum(prediction for prediction, _ in rows) / count
+        mean_t = (
+            math.fsum(decision.target_return for _, decision in rows) / count
+        )
+        var_p = math.fsum(
+            (prediction - mean_p) ** 2 for prediction, _ in rows
+        )
+        var_t = math.fsum(
+            (decision.target_return - mean_t) ** 2 for _, decision in rows
+        )
+        pearson = (
+            math.fsum(
+                (prediction - mean_p) * (decision.target_return - mean_t)
+                for prediction, decision in rows
+            )
+            / math.sqrt(var_p * var_t)
+            if var_p > 0.0 and var_t > 0.0
+            else None
+        )
+        return {
+            "count": count,
+            "value_mse": model_mse,
+            "stratum_seat_constant_value_mse": local_constant_mse,
+            "pearson_r": pearson,
+        }
+
+    quartiles = {index: [] for index in range(4)}
+    ages = {}
+    for prediction, decision in zip(predictions, decisions):
+        total = game_lengths[decision.game_id]
+        progress = decision.decision_index / max(1, total - 1)
+        quartiles[min(3, int(progress * 4))].append((prediction, decision))
+        ages.setdefault(decision.age, []).append((prediction, decision))
+    return {
+        "by_progress_quartile": {
+            f"q{index + 1}": stratum(rows)
+            for index, rows in quartiles.items()
+        },
+        "by_age": {
+            str(age): stratum(rows) for age, rows in sorted(ages.items())
+        },
+    }
+
+
+def _value_metrics(model, trajectories, seat_constant_means, calibration=None):
+    batch = build_training_batch(trajectories)
+    decisions = batch.decisions
+    predictions = _predict_values(model, decisions, calibration)
     model_errors = [
         (prediction - decision.target_return) ** 2
         for prediction, decision in zip(predictions, decisions)
@@ -628,9 +755,12 @@ def _run_self_play_value_once(
     independent_value_encoder=False,
     independent_value_train_scale=False,
     bottleneck_value_head=False,
+    shrinkage_calibration=False,
 ):
     independent_value = (
-        independent_value_encoder or independent_value_train_scale
+        independent_value_encoder
+        or independent_value_train_scale
+        or shrinkage_calibration
     )
     model = (
         _BottleneckValueActorCritic(parent_model)
@@ -658,14 +788,18 @@ def _run_self_play_value_once(
         policy_id,
         history_pool,
         game_count * VALUE_TRAIN_SCALE
-        if independent_value_train_scale or bottleneck_value_head
+        if independent_value_train_scale
+        or bottleneck_value_head
+        or shrinkage_calibration
         else game_count,
     )
     eval_trajectories, eval_manifest = collect_planned_update(
         game,
         model,
         (
-            VALUE_BOTTLENECK_EVAL_UPDATE
+            VALUE_SHRINKAGE_EVAL_UPDATE
+            if shrinkage_calibration
+            else VALUE_BOTTLENECK_EVAL_UPDATE
             if bottleneck_value_head
             else VALUE_INDEPENDENT_SCALE_EVAL_UPDATE
             if independent_value_train_scale
@@ -719,9 +853,17 @@ def _run_self_play_value_once(
             for name, value in policy_before.items()
         ):
             raise ValueError("self-play Value update changed frozen policy weights")
+        calibration = (
+            _fit_seat_affine_calibration(learner.model, train_trajectories)
+            if shrinkage_calibration
+            else None
+        )
         train_metrics = {
             **_value_metrics(
-                learner.model, train_trajectories, seat_constant_means
+                learner.model,
+                train_trajectories,
+                seat_constant_means,
+                calibration,
             ),
             "rollout_manifest_sha256": _canonical_hash(train_manifest),
         }
@@ -730,6 +872,7 @@ def _run_self_play_value_once(
                 learner.model,
                 eval_trajectories,
                 eval_seat_constant_means,
+                calibration,
             ),
             "rollout_manifest_sha256": _canonical_hash(eval_manifest),
         }
@@ -775,6 +918,14 @@ def _run_self_play_value_once(
                 learner.model.state_dict()
             ),
         }
+        if shrinkage_calibration:
+            result["calibration"] = {
+                key: {str(seat): value for seat, value in values.items()}
+                for key, values in calibration.items()
+            }
+            result["eval_stratified"] = _stratified_value_metrics(
+                learner.model, eval_trajectories, calibration
+            )
         if budget_ladder:
             gate_passed = (
                 _passes_value_gate(train_metrics)
@@ -813,6 +964,7 @@ def run_self_play_value_probe(
     independent_value_encoder=False,
     independent_value_train_scale=False,
     bottleneck_value_head=False,
+    shrinkage_calibration=False,
 ):
     checkpoint_id = parent_manifest.get("checkpoint_id")
     if (
@@ -827,12 +979,14 @@ def run_self_play_value_probe(
         or not isinstance(independent_value_encoder, bool)
         or not isinstance(independent_value_train_scale, bool)
         or not isinstance(bottleneck_value_head, bool)
+        or not isinstance(shrinkage_calibration, bool)
         or sum(
             (
                 budget_ladder,
                 independent_value_encoder,
                 independent_value_train_scale,
                 bottleneck_value_head,
+                shrinkage_calibration,
             )
         )
         > 1
@@ -855,6 +1009,7 @@ def run_self_play_value_probe(
         independent_value_encoder,
         independent_value_train_scale,
         bottleneck_value_head,
+        shrinkage_calibration,
     )
     second_model, second = _run_self_play_value_once(
         game,
@@ -866,6 +1021,7 @@ def run_self_play_value_probe(
         independent_value_encoder,
         independent_value_train_scale,
         bottleneck_value_head,
+        shrinkage_calibration,
     )
     repeat_exact = (
         first == second
@@ -883,6 +1039,7 @@ def run_self_play_value_probe(
         independent_value_encoder
         or independent_value_train_scale
         or bottleneck_value_head
+        or shrinkage_calibration
     ):
         gate_passed = (
             _passes_value_gate(first["train"])
@@ -892,7 +1049,9 @@ def run_self_play_value_probe(
         gate_passed = _passes_value_gate(first["eval"])
     status = "go" if first["value_head_changed"] and gate_passed else "no_go"
     eval_update = (
-        VALUE_BOTTLENECK_EVAL_UPDATE
+        VALUE_SHRINKAGE_EVAL_UPDATE
+        if shrinkage_calibration
+        else VALUE_BOTTLENECK_EVAL_UPDATE
         if bottleneck_value_head
         else VALUE_INDEPENDENT_SCALE_EVAL_UPDATE
         if independent_value_train_scale
@@ -904,7 +1063,9 @@ def run_self_play_value_probe(
     )
     train_game_count = (
         game_count * VALUE_TRAIN_SCALE
-        if independent_value_train_scale or bottleneck_value_head
+        if independent_value_train_scale
+        or bottleneck_value_head
+        or shrinkage_calibration
         else game_count
     )
     config = {
@@ -917,7 +1078,11 @@ def run_self_play_value_probe(
     config[
         "optimizer_epoch_ladder" if budget_ladder else "optimizer_epochs"
     ] = list(VALUE_EPOCH_LADDER) if budget_ladder else OPTIMIZER_EPOCHS
-    if independent_value_encoder or independent_value_train_scale:
+    if (
+        independent_value_encoder
+        or independent_value_train_scale
+        or shrinkage_calibration
+    ):
         config["value_encoder"] = {
             "hidden_layers": [256, 256],
             "initialization": "copy_parent_hidden_zero_value_head",
@@ -930,15 +1095,23 @@ def run_self_play_value_probe(
             "initialization": "seeded_linear_zero_output",
             "input_features": "frozen_bc_hidden",
         }
-    if independent_value_train_scale or bottleneck_value_head:
+    if (
+        independent_value_train_scale
+        or bottleneck_value_head
+        or shrinkage_calibration
+    ):
         config["train_game_scale"] = VALUE_TRAIN_SCALE
+    if shrinkage_calibration:
+        config["calibration"] = "per_seat_affine_closed_form_train_only"
     report = {
         "candidate_use": "forbidden_diagnostic_only",
         "checkpoint_created": False,
         "config": config,
         "eval": first["eval"],
         "kind": (
-            "frozen-bc-policy-bottleneck-value-head-diagnostic"
+            "frozen-bc-policy-value-shrinkage-calibration-diagnostic"
+            if shrinkage_calibration
+            else "frozen-bc-policy-bottleneck-value-head-diagnostic"
             if bottleneck_value_head
             else "frozen-bc-policy-independent-value-train-scale-diagnostic"
             if independent_value_train_scale
@@ -976,6 +1149,13 @@ def run_self_play_value_probe(
                 "selected_optimizer_epochs": first[
                     "selected_optimizer_epochs"
                 ],
+            }
+        )
+    if shrinkage_calibration:
+        report.update(
+            {
+                "calibration": first["calibration"],
+                "eval_stratified": first["eval_stratified"],
             }
         )
     report["report_sha256"] = _canonical_hash(report)
@@ -1179,6 +1359,10 @@ def main():
         action="store_true",
     )
     parser.add_argument(
+        "--self-play-value-shrinkage-calibration",
+        action="store_true",
+    )
+    parser.add_argument(
         "--add-evaluated-milestone",
         action="append",
         default=[],
@@ -1197,6 +1381,7 @@ def main():
                 arguments.self_play_independent_value_train_scale,
                 arguments.replay_independent_value_pretrain,
                 arguments.self_play_bottleneck_value_head,
+                arguments.self_play_value_shrinkage_calibration,
             )
         ) > 1:
             parser.error("self-play Value diagnostic modes are mutually exclusive")
@@ -1240,6 +1425,9 @@ def main():
                 bottleneck_value_head=(
                     arguments.self_play_bottleneck_value_head
                 ),
+                shrinkage_calibration=(
+                    arguments.self_play_value_shrinkage_calibration
+                ),
             )
         return
     if (
@@ -1248,6 +1436,7 @@ def main():
         or arguments.self_play_independent_value_train_scale
         or arguments.replay_independent_value_pretrain
         or arguments.self_play_bottleneck_value_head
+        or arguments.self_play_value_shrinkage_calibration
     ):
         parser.error(
             "self-play Value diagnostic mode requires "

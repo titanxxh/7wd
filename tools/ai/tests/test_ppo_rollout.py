@@ -328,6 +328,75 @@ class PpoRolloutTest(unittest.TestCase):
         self.assertTrue(report["policy_weights_unchanged"])
         self.assertTrue(report["repeat_exact"])
 
+    def test_self_play_value_shrinkage_calibration_reports_per_seat_affine_and_strata(self):
+        torch.manual_seed(20260714)
+        model = SharedActorCritic()
+        with torch.no_grad():
+            model.value_head.weight.zero_()
+            model.value_head.bias.zero_()
+        parent = {
+            "algorithm_id": "behavior_cloning_policy_only_v1",
+            "checkpoint_id": "a" * 64,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            report = run_self_play_value_probe(
+                self.game,
+                model,
+                parent,
+                Path(directory) / "value-shrinkage-calibration.json",
+                game_count=1,
+                torch_threads=1,
+                shrinkage_calibration=True,
+            )
+
+        self.assertEqual(
+            report["kind"],
+            "frozen-bc-policy-value-shrinkage-calibration-diagnostic",
+        )
+        self.assertEqual(report["config"]["eval_update_namespace"], 900008)
+        self.assertEqual(report["config"]["train_game_scale"], 4)
+        self.assertEqual(report["config"]["train_games"], 4)
+        self.assertEqual(
+            report["config"]["calibration"],
+            "per_seat_affine_closed_form_train_only",
+        )
+        self.assertEqual(report["trainable_value_parameters"], 4_708_609)
+        calibration = report["calibration"]
+        for seat in ("0", "1"):
+            self.assertTrue(math.isfinite(calibration["alpha"][seat]))
+            self.assertTrue(math.isfinite(calibration["beta"][seat]))
+        strata = report["eval_stratified"]
+        self.assertEqual(
+            sorted(strata["by_progress_quartile"]),
+            ["q1", "q2", "q3", "q4"],
+        )
+        self.assertTrue(strata["by_age"])
+        for values in strata["by_progress_quartile"].values():
+            self.assertGreaterEqual(values["count"], 0)
+        self.assertTrue(report["policy_weights_unchanged"])
+        self.assertTrue(report["repeat_exact"])
+
+    def test_self_play_value_probe_rejects_combined_diagnostic_modes(self):
+        model = SharedActorCritic()
+        with torch.no_grad():
+            model.value_head.weight.zero_()
+            model.value_head.bias.zero_()
+        parent = {
+            "algorithm_id": "behavior_cloning_policy_only_v1",
+            "checkpoint_id": "a" * 64,
+        }
+        with self.assertRaises(ValueError):
+            run_self_play_value_probe(
+                self.game,
+                model,
+                parent,
+                Path("unused.json"),
+                game_count=1,
+                torch_threads=1,
+                shrinkage_calibration=True,
+                independent_value_train_scale=True,
+            )
+
     def test_replay_value_loader_reads_only_parent_train_split(self):
         train = (object(), object())
         games = {"train": object(), "holdout": object()}
