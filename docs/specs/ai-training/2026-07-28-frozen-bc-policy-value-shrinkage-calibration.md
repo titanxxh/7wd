@@ -1,6 +1,6 @@
 # 冻结 BC Policy 独立 Value 的 shrinkage 校准门禁
 
-状态：草稿（预注册待冻结，2026-07-28）
+状态：实测 No-Go（2026-07-28）
 
 ## 问题
 
@@ -119,6 +119,57 @@ systemd-run --user --scope --quiet --property=MemoryMax=40G \
 
 ## 新鲜证据
 
-（待运行后回填：两次运行一致性、alpha/beta、八项门禁表、分层对照表、
-report canonical/file SHA256、final weights logical SHA256、eval rollout
-manifest SHA256。）
+两次完整运行精确一致；train 为 1024 局、126,993 decisions（rollout manifest
+逐位命中 v4 冻结值），fresh eval `900008` 为 256 局、31,686 decisions。
+Policy 权重逐 tensor 不变，illegal probability mass 为 `0.0`，4 epochs 共
+500 optimizer steps。最终权重 logical SHA256 与 2026-07-27 phase 分层诊断的
+self-play 模型逐位一致，因此本票与该诊断评估的是同一个模型。
+
+闭式校准结果为 `alpha_0 = 1.1784`、`alpha_1 = 1.1535`、`beta_0 = -0.0801`、
+`beta_1 = -0.1495`——alpha 大于 1，train 分布内模型是欠幅度而非过度自信，
+"shrinkage"方向假设在 train 侧即被推翻。
+
+| split / metric | 校准后 Value MSE | seat-constant MSE | gate |
+|---|---:|---:|---|
+| train decision-micro | 0.720657 | 0.987981 | pass |
+| train game-macro | 0.726052 | 0.987706 | pass |
+| train seat 0 | 0.720014 | 0.989035 | pass |
+| train seat 1 | 0.721312 | 0.986910 | pass |
+| eval decision-micro | 1.244753 | 0.995435 | fail |
+| eval game-macro | 1.240622 | 0.994156 | fail |
+| eval seat 0 | 1.251703 | 0.996212 | fail |
+| eval seat 1 | 1.237718 | 0.994648 | fail |
+
+结论为 No-Go；不创建 checkpoint，不尝试其他校准族。
+
+分层对照（fresh eval `900008`，诊断性记录）：
+
+| 层 | n | 校准后 MSE | 层内 baseline | Pearson r |
+|---|---:|---:|---:|---:|
+| q1 | 7954 | 1.0497 | 0.9949 | 0.0276 |
+| q2 | 7827 | 1.2093 | 0.9950 | 0.0133 |
+| q3 | 7887 | 1.3200 | 0.9949 | 0.0268 |
+| q4 | 8018 | 1.3988 | 0.9945 | 0.0100 |
+| age 3 | 8085 | 1.4075 | 0.9959 | 0.0056 |
+
+同一模型在 2026-07-27 诊断的 eval `900007` 上曾呈现 q4 r `0.167`、age 3 r
+`0.175`；在本票的 fresh `900008` 上全层 r 坍缩至 `0.03` 以下。由于决策在
+局内共享终局标签，有效样本只有 256 局（局级 r 标准误约 `0.06`），加上分层
+选择效应，`900007` 的晚期方向信号应判定为单批评估的偶然相关，而非可靠泛化。
+"信号已过存在性检验、败在校准"的先前推断被本票证伪：离线训练的独立 Value
+对 fresh self-play 分布没有可靠方向信号，失败是纯记忆过拟合。
+
+后续在线流式 value warm-up 票必须吸取本教训：任何 Go 判定不得依赖单一
+fresh eval namespace 的相关性，应跨多个未读 namespace 或以多 update 滑动
+指标评估。
+
+- report canonical SHA256:
+  `32ba823aed905a6b255fcb42fc5889cbab0c55fbe37a5271339fc729d8d6c60d`
+- report file SHA256:
+  `36a403139704b43ab777fc69928f52f49bad64dd027a2c4523252d619b0696d7`
+- final weights logical SHA256:
+  `2f47b240ef6a39cad3c27089610d5941dc0295d8e6616eadcbb4ba19de317b16`
+- train rollout manifest SHA256:
+  `a0a4b15020e317487c1e9c671cf65c7796bb0b48e054bd5bbb97b89a9531ca5f`
+- eval rollout manifest SHA256:
+  `0b35b1f5cb7f55482aeb2d09b31530a649de91d612dfba2503cfba29550ccc85`
