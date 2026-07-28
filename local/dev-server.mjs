@@ -65,6 +65,11 @@ export function isAiActionPath(requestTarget) {
   return requestPath(requestTarget) === '/local/ai-action';
 }
 
+export function replayTableId(requestTarget) {
+  const match = requestPath(requestTarget)?.match(/^\/local\/replays\/(\d{1,12})\.json$/);
+  return match ? match[1] : null;
+}
+
 export function resolveStaticPath(requestTarget) {
   const pathname = requestPath(requestTarget);
   if (pathname === null || pathname.includes('\0') || pathname.split('/').includes('..')) {
@@ -403,6 +408,20 @@ export function createServer({
 
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       send(response, 405, 'Method Not Allowed', { allow: 'GET, HEAD' });
+      return;
+    }
+
+    const replayId = replayTableId(requestTarget);
+    if (replayId !== null) {
+      readFile(resolve(projectRoot, 'training-games/bga', `${replayId}.json`)).then(content => {
+        response.writeHead(200, {
+          'cache-control': 'no-store',
+          'content-type': 'application/json; charset=utf-8',
+        });
+        response.end(request.method === 'HEAD' ? undefined : content);
+      }).catch(() => {
+        send(response, 404, 'Not Found');
+      });
       return;
     }
 

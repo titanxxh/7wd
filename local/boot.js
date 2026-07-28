@@ -498,6 +498,8 @@ function applyReplayState(game, notification) {
   if (hidePrivateHandler) game[handlerName] = undefined;
   try {
     game.onEnteringState(state.name, { args: state.args });
+  } catch (error) {
+    console.warn(`Replay state handler failed for ${state.name}:`, error);
   } finally {
     if (hidePrivateHandler) delete game[handlerName];
   }
@@ -511,7 +513,7 @@ function applyReplayState(game, notification) {
 }
 
 async function applyReplayFrame(game, frame) {
-  await dispatchNotifications(game, frame.notifications, appendGameLog);
+  await dispatchNotifications(game, frame.notifications, appendGameLog, true);
   for (const state of frame.states) applyReplayState(game, state);
 }
 
@@ -548,10 +550,15 @@ async function showReplayCursor(cursor) {
       clearGameLog();
     }
     while (activeReplay.cursor < cursor) {
-      await applyReplayFrame(
-        activeReplay.game,
-        activeReplay.frames[activeReplay.cursor],
-      );
+      try {
+        await applyReplayFrame(
+          activeReplay.game,
+          activeReplay.frames[activeReplay.cursor],
+        );
+      } catch (error) {
+        activeReplay.game = null;
+        throw error;
+      }
       activeReplay.cursor += 1;
     }
     const moveId = activeReplay.cursor === 0
@@ -573,7 +580,11 @@ async function showReplayCursor(cursor) {
 
 async function openReplayFile(file) {
   if (file.size > 64 * 1024 * 1024) throw new Error('Replay file is larger than 64 MiB');
-  const capture = parseBgaReplay(await file.text());
+  return openReplayText(await file.text());
+}
+
+async function openReplayText(text) {
+  const capture = parseBgaReplay(text);
   const previousReplay = activeReplay;
   activeReplay = {
     capture,
@@ -726,5 +737,22 @@ replayNextButton.addEventListener('click', () => {
 startButton.addEventListener('click', () => {
   window.localSevenWondersDuelReady = startNewMatch();
 });
+async function openReplayFromQuery() {
+  const tableId = new URLSearchParams(window.location.search).get('replay');
+  if (!tableId || !/^\d{1,12}$/.test(tableId)) return null;
+  const response = await fetch(`/local/replays/${tableId}.json`);
+  if (!response.ok) {
+    throw new Error(`Replay ${tableId} is not available locally (HTTP ${response.status})`);
+  }
+  await openReplayText(await response.text());
+  return tableId;
+}
+
 updateReplayControls();
-window.localSevenWondersDuelReady = resumeStoredMatch();
+window.localSevenWondersDuelReady = openReplayFromQuery().then(tableId => {
+  if (tableId === null) return resumeStoredMatch();
+  return null;
+}).catch(error => {
+  showError(error);
+  return resumeStoredMatch();
+});
