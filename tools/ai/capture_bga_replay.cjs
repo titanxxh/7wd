@@ -102,7 +102,8 @@ async function openSession(browser) {
       historyResponse = response;
     }
   });
-  await page.goto(playerUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await retry('open player history page', () =>
+    page.goto(playerUrl, { waitUntil: 'domcontentloaded', timeout: 120000 }), 3);
   if (page.url().includes('/account')) {
     const env = readEnv();
     const account = env[`BGA_ACCOUNT${accountSuffix}`];
