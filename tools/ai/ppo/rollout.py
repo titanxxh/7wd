@@ -30,9 +30,16 @@ class UniformPolicy:
 
 
 class TorchPolicy:
-    def __init__(self, actor_critic):
+    def __init__(self, actor_critic, temperature=1.0):
+        if (
+            not isinstance(temperature, float)
+            or not math.isfinite(temperature)
+            or temperature <= 0.0
+        ):
+            raise RolloutError("policy temperature must be a positive finite float")
         self.actor_critic = copy.deepcopy(actor_critic).cpu().eval()
         self.actor_critic.requires_grad_(False)
+        self.temperature = temperature
 
     def evaluate(self, information_state, legal_actions):
         if information_state.shape != (INFORMATION_STATE_SIZE,):
@@ -45,6 +52,7 @@ class TorchPolicy:
             logits, values = self.actor_critic(
                 information_state.to(torch.float32).unsqueeze(0)
             )
+            logits = logits / self.temperature
             mask = torch.zeros((1, ACTION_COUNT), dtype=torch.bool)
             mask[0, list(legal_actions)] = True
             probabilities = masked_distribution(logits, mask).probabilities[

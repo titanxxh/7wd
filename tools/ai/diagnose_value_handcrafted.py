@@ -29,9 +29,8 @@ from tools.ai.train_ppo import (
     load_bc_checkpoint,
 )
 
-TRAIN_UPDATE = 999000
-EVAL_UPDATE = 999001
 HEADER_WIDTH = 42
+NAMESPACE_BASE = 999000
 
 
 def _progress(message):
@@ -117,7 +116,11 @@ def main():
     parser.add_argument(
         "--torch-threads", type=int, default=DEFAULT_TORCH_THREADS
     )
+    parser.add_argument("--temperature", type=float, default=1.0)
+    parser.add_argument("--namespace-offset", type=int, default=0)
     arguments = parser.parse_args()
+    train_update = NAMESPACE_BASE + arguments.namespace_offset
+    eval_update = train_update + 1
     output = Path(arguments.output)
     if output.exists():
         raise FileExistsError(f"diagnostic report already exists: {output}")
@@ -132,23 +135,31 @@ def main():
     checkpoint_id = parent_manifest["checkpoint_id"]
     policy_id = int(checkpoint_id[:16], 16)
 
-    _progress(f"rolling out train batch update={TRAIN_UPDATE} (256 games)")
+    _progress(
+        f"rolling out train batch update={train_update} "
+        f"temperature={arguments.temperature} (256 games)"
+    )
     train_trajectories, train_manifest = collect_planned_update(
         game,
         parent_model,
-        TRAIN_UPDATE,
+        train_update,
         policy_id,
         HistoryPool(),
         GAMES_PER_UPDATE,
+        temperature=arguments.temperature,
     )
-    _progress(f"rolling out eval batch update={EVAL_UPDATE} (256 games)")
+    _progress(
+        f"rolling out eval batch update={eval_update} "
+        f"temperature={arguments.temperature} (256 games)"
+    )
     eval_trajectories, eval_manifest = collect_planned_update(
         game,
         parent_model,
-        EVAL_UPDATE,
+        eval_update,
         policy_id,
         HistoryPool(),
         GAMES_PER_UPDATE,
+        temperature=arguments.temperature,
     )
 
     _progress("fitting per-seat linear regressions on 43 features")
@@ -190,8 +201,9 @@ def main():
         "parent_bc_checkpoint_id": checkpoint_id,
         "policy_id": policy_id,
         "feature_set": "observation_header_42_plus_bias_per_seat_ols",
-        "train_update_namespace": TRAIN_UPDATE,
-        "eval_update_namespace": EVAL_UPDATE,
+        "rollout_temperature": arguments.temperature,
+        "train_update_namespace": train_update,
+        "eval_update_namespace": eval_update,
         "train_rollout_manifest_sha256": _canonical_hash(train_manifest),
         "eval_rollout_manifest_sha256": _canonical_hash(eval_manifest),
         "train": {

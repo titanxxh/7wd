@@ -23,6 +23,7 @@ from tools.ai.ppo.rollout import (
     Decision,
     GameTrajectory,
     PolicyAssignment,
+    RolloutError,
     RolloutTask,
     TorchPolicy,
     UniformPolicy,
@@ -396,6 +397,30 @@ class PpoRolloutTest(unittest.TestCase):
                 shrinkage_calibration=True,
                 independent_value_train_scale=True,
             )
+
+    def test_torch_policy_temperature_sharpens_distribution(self):
+        torch.manual_seed(20260714)
+        model = SharedActorCritic()
+        information_state = torch.zeros(18134, dtype=torch.int16)
+        legal_actions = (0, 7, 4511)
+        default = TorchPolicy(model).evaluate(
+            information_state, legal_actions
+        )
+        explicit = TorchPolicy(model, temperature=1.0).evaluate(
+            information_state, legal_actions
+        )
+        cold = TorchPolicy(model, temperature=0.25).evaluate(
+            information_state, legal_actions
+        )
+
+        self.assertEqual(default, explicit)
+        self.assertGreater(
+            max(cold.probabilities), max(default.probabilities)
+        )
+        self.assertAlmostEqual(math.fsum(cold.probabilities), 1.0, places=6)
+        for invalid in (0.0, -1.0, float("nan"), float("inf")):
+            with self.assertRaises(RolloutError):
+                TorchPolicy(model, temperature=invalid)
 
     def test_streaming_value_warmup_contract_constants_are_frozen(self):
         self.assertEqual(train_ppo_module.STREAMING_TRAIN_UPDATE_BASE, 910000)

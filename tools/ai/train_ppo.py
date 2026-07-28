@@ -253,8 +253,9 @@ def collect_planned_update(
     policy_id,
     history_pool,
     game_count=GAMES_PER_UPDATE,
+    temperature=1.0,
 ):
-    policy = TorchPolicy(model)
+    policy = TorchPolicy(model, temperature=temperature)
     tasks, planned_games = plan_rollouts(
         update,
         policy_id,
