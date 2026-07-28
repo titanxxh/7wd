@@ -3063,6 +3063,7 @@ void ApplyMoveInfluence(DuelStateData& data, Action action,
     SPIEL_CHECK_GT(data.senate_influence[actor][source_index], 0);
     --data.senate_influence[actor][source_index];
     ++data.senate_influence[actor][destination_index];
+    RevealDecreesForPlace(data, actor, destination);
     if (ApplyDecreeNineTransition(data, old_controller)) return;
     if (ApplyImmediateTerminal(data)) return;
   }

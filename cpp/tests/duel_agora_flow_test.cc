@@ -220,7 +220,7 @@ void PlaceConstructedBuilding(testing::DuelFixtureBuilder& builder, int id,
               duel::MaterialFlag::kConstructed})});
 }
 
-void OnlyPlaceInfluenceRevealsEveryDecreeInChamber() {
+void PlaceAndMoveInfluenceRevealEveryDecreeInChamber() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   {
     auto builder =
@@ -248,9 +248,9 @@ void OnlyPlaceInfluenceRevealsEveryDecreeInChamber() {
     auto state = builder.Build();
     state->ApplyAction(Action(generated::ActionKind::kMoveInfluence, {2, 1}));
     Check(Placement(*state, duel::MaterialKind::kDecree, 1).known_to ==
-          duel::kKnownToNone);
-    Check(!HasFlag(Placement(*state, duel::MaterialKind::kDecree, 1),
-                   duel::MaterialFlag::kFaceUp));
+          duel::kKnownToBoth);
+    Check(HasFlag(Placement(*state, duel::MaterialKind::kDecree, 1),
+                  duel::MaterialFlag::kFaceUp));
   }
   {
     auto builder =
@@ -1187,7 +1187,7 @@ void DecreeNineResolvesMilitaryTokensAndImmediateVictoryInOrder() {
 }
 
 int main() {
-  OnlyPlaceInfluenceRevealsEveryDecreeInChamber();
+  PlaceAndMoveInfluenceRevealEveryDecreeInChamber();
   NormalPlaceCanSkipButForcedPlaceCannot();
   PoliticianRepeatsActionsWithinItsSection();
   DecreeTwelveFreezesThePoliticianActionCount();

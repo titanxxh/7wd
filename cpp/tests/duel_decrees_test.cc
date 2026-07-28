@@ -330,7 +330,38 @@ void DecreeFourteenResolvesBeforeInfluenceWithoutRetroactiveReward() {
   }
 }
 
+void MovingInfluenceIntoAChamberRevealsItsFaceDownDecree() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  testing::DuelFixtureBuilder builder(game);
+  builder.SetCurrent({duel::NodeKind::kMoveInfluence, 0,
+                      Source(duel::MaterialKind::kConspiracy, 1)})
+      .SetPendingTurn({0, false})
+      .SetTracks(Tracks(1))
+      .SetTerminal({duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
+      .SetCoins(0, 10)
+      .SetCoins(1, 10)
+      .SetSenate(0, {1, 0, 0, 0, 0, 0}, 11)
+      .SetSenate(1, {0, 0, 0, 0, 0, 0}, 12)
+      .SetPlacement({duel::MaterialKind::kConspiracy, 1},
+                    {duel::Zone::kPlayerArea, 1, 0, duel::kKnownToBoth,
+                     Flags({duel::MaterialFlag::kFaceUp,
+                            duel::MaterialFlag::kTriggered})})
+      .SetPlacement({duel::MaterialKind::kDecree, 1},
+                    {duel::Zone::kBoard, 21, -1, duel::kKnownToNone,
+                     duel::MaterialFlags{0}});
+  auto state = builder.Build();
+  state->ApplyAction(Action(generated::ActionKind::kMoveInfluence, {1, 2}));
+  const auto &data = testing::DuelFixtureBuilder::Data(*state);
+  const auto &decree =
+      data.materials[Material(duel::MaterialKind::kDecree, 1)];
+  Check(decree.known_to == duel::kKnownToBoth);
+  Check((decree.flags & Flags({duel::MaterialFlag::kFaceUp})) != 0);
+  Check(duel::rules::DecreeController(data, 1) ==
+        std::optional<open_spiel::Player>{0});
+}
+
 int main() {
+  MovingInfluenceIntoAChamberRevealsItsFaceDownDecree();
   DecreesOneThroughFourRewardTheControllerBeforeTerminalChecks();
   DecreeRewardsRequireFaceUpControlAndTheMatchingColor();
   DecreeThirteenOnlyRewardsTheNormalDiscardAction();
