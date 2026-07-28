@@ -397,6 +397,80 @@ class PpoRolloutTest(unittest.TestCase):
                 independent_value_train_scale=True,
             )
 
+    def test_streaming_value_warmup_contract_constants_are_frozen(self):
+        self.assertEqual(train_ppo_module.STREAMING_TRAIN_UPDATE_BASE, 910000)
+        self.assertEqual(
+            train_ppo_module.STREAMING_BUDGET_RUNGS, (8, 16, 32, 64)
+        )
+        self.assertEqual(
+            train_ppo_module.STREAMING_EVAL_UPDATES,
+            {
+                8: (919910, 919911),
+                16: (919920, 919921),
+                32: (919930, 919931),
+                64: (919940, 919941),
+            },
+        )
+
+    def test_streaming_value_warmup_runs_rungs_with_paired_eval_and_fresh_curve(self):
+        torch.manual_seed(20260714)
+        model = SharedActorCritic()
+        with torch.no_grad():
+            model.value_head.weight.zero_()
+            model.value_head.bias.zero_()
+        parent = {
+            "algorithm_id": "behavior_cloning_policy_only_v1",
+            "checkpoint_id": "a" * 64,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            report = train_ppo_module.run_streaming_value_warmup_probe(
+                self.game,
+                model,
+                parent,
+                Path(directory) / "streaming-value-warmup.json",
+                game_count=1,
+                torch_threads=1,
+                budget_rungs=(1, 2),
+                eval_updates={1: (919910, 919911), 2: (919920, 919921)},
+            )
+
+        self.assertEqual(
+            report["kind"],
+            "frozen-bc-policy-streaming-value-warmup-diagnostic",
+        )
+        self.assertEqual(report["config"]["train_update_base"], 910000)
+        self.assertEqual(report["config"]["optimizer_epochs_per_batch"], 1)
+        self.assertEqual(
+            report["config"]["constant_baseline"], "split_local_by_seat"
+        )
+        self.assertEqual(report["trainable_value_parameters"], 4_708_609)
+        self.assertEqual(len(report["fresh_curve"]), report["completed_updates"])
+        for point in report["fresh_curve"]:
+            self.assertTrue(math.isfinite(point["value_mse"]))
+            self.assertTrue(
+                math.isfinite(point["seat_constant_value_mse"])
+            )
+        for rung in report["rungs"]:
+            self.assertEqual(len(rung["evaluations"]), 2)
+            self.assertEqual(
+                rung["gate_passed"],
+                all(
+                    evaluation["gate_passed"]
+                    for evaluation in rung["evaluations"]
+                ),
+            )
+        if report["status"] == "go":
+            self.assertEqual(
+                report["selected_rung"],
+                report["rungs"][-1]["cumulative_updates"],
+            )
+        else:
+            self.assertIsNone(report["selected_rung"])
+        self.assertTrue(report["policy_weights_unchanged"])
+        self.assertTrue(report["train_eval_task_ids_disjoint"])
+        self.assertTrue(report["repeat_exact"])
+        self.assertFalse(report["checkpoint_created"])
+
     def test_replay_value_loader_reads_only_parent_train_split(self):
         train = (object(), object())
         games = {"train": object(), "holdout": object()}

@@ -150,6 +150,30 @@ class PpoLearnerTest(unittest.TestCase):
         )
         self.assertLessEqual(gradient_norm.item(), 0.500001)
 
+    def test_update_accepts_single_optimizer_epoch_for_streaming(self):
+        trajectories = (
+            make_trajectory(0, [make_decision(0), make_decision(1)]),
+            make_trajectory(1, [make_decision(2), make_decision(3)]),
+        )
+        torch.manual_seed(20260714)
+        learner = PpoLearner(SharedActorCritic())
+        with torch.no_grad():
+            learner.model.value_head.weight.zero_()
+            learner.model.value_head.bias.zero_()
+
+        metrics = learner.update(
+            trajectories, value_only=True, optimizer_epochs=1
+        )
+
+        self.assertEqual(metrics["optimizer_steps"], 1)
+        self.assertEqual(learner.update_index, 1)
+        for invalid in (0, -1, 1.5, "1"):
+            with self.assertRaises(LearnerError):
+                learner.update(
+                    trajectories, value_only=True, optimizer_epochs=invalid
+                )
+        self.assertEqual(learner.update_index, 1)
+
     def test_value_only_update_keeps_policy_weights_exact(self):
         trajectories = (
             make_trajectory(0, [make_decision(0), make_decision(1)]),

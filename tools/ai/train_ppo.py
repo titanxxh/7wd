@@ -61,6 +61,14 @@ VALUE_BOTTLENECK_EVAL_UPDATE = 900006
 VALUE_SHRINKAGE_EVAL_UPDATE = 900008
 VALUE_EPOCH_LADDER = (4, 8, 16, 32)
 VALUE_TRAIN_SCALE = 4
+STREAMING_TRAIN_UPDATE_BASE = 910000
+STREAMING_BUDGET_RUNGS = (8, 16, 32, 64)
+STREAMING_EVAL_UPDATES = {
+    8: (919910, 919911),
+    16: (919920, 919921),
+    32: (919930, 919931),
+    64: (919940, 919941),
+}
 
 
 class _IndependentValueActorCritic(torch.nn.Module):
@@ -1186,6 +1194,290 @@ def run_self_play_value_probe(
     return report
 
 
+def _run_streaming_value_warmup_once(
+    game,
+    parent_model,
+    parent_manifest,
+    game_count,
+    torch_threads,
+    budget_rungs,
+    eval_updates,
+):
+    model = _IndependentValueActorCritic(parent_model)
+    policy_before = {
+        name: value.detach().clone()
+        for name, value in model.state_dict().items()
+        if not name.startswith("value_head.")
+    }
+    checkpoint_id = parent_manifest["checkpoint_id"]
+    policy_id = int(checkpoint_id[:16], 16)
+    learner = PpoLearner(
+        model,
+        master_seed=MASTER_SEED,
+        torch_threads=torch_threads,
+        parent_bc_checkpoint_id=checkpoint_id,
+    )
+    history_pool = HistoryPool()
+    fresh_curve = []
+    train_task_ids = set()
+    train_manifest_hashes = []
+    rungs = []
+    cumulative_optimizer_steps = 0
+    maximum_gradient_norm = 0.0
+    value_loss = None
+    selected_rung = None
+    completed_updates = 0
+    for index in range(budget_rungs[-1]):
+        train_trajectories, train_manifest = collect_planned_update(
+            game,
+            model,
+            STREAMING_TRAIN_UPDATE_BASE + index,
+            policy_id,
+            history_pool,
+            game_count,
+        )
+        train_task_ids.update(
+            trajectory.task_id for trajectory in train_trajectories
+        )
+        train_manifest_hashes.append(_canonical_hash(train_manifest))
+        batch_means = _seat_constant_means(train_trajectories)
+        pre_update = _value_metrics(
+            learner.model, train_trajectories, batch_means
+        )
+        fresh_curve.append(
+            {
+                "seat_constant_value_mse": pre_update["decision_micro"][
+                    "seat_constant_value_mse"
+                ],
+                "update": STREAMING_TRAIN_UPDATE_BASE + index,
+                "value_mse": pre_update["decision_micro"]["value_mse"],
+            }
+        )
+        learner.model.train()
+        learner_metric = learner.update(
+            train_trajectories, value_only=True, optimizer_epochs=1
+        )
+        cumulative_optimizer_steps += learner_metric["optimizer_steps"]
+        maximum_gradient_norm = max(
+            maximum_gradient_norm,
+            learner_metric["maximum_gradient_norm_before_clip"],
+        )
+        value_loss = learner_metric["losses"]["value"]
+        completed_updates = index + 1
+        if completed_updates not in budget_rungs:
+            continue
+        if any(
+            not torch.equal(value, learner.model.state_dict()[name])
+            for name, value in policy_before.items()
+        ):
+            raise ValueError(
+                "streaming Value warm-up changed frozen policy weights"
+            )
+        evaluations = []
+        for eval_update in eval_updates[completed_updates]:
+            eval_trajectories, eval_manifest = collect_planned_update(
+                game,
+                model,
+                eval_update,
+                policy_id,
+                history_pool,
+                game_count,
+            )
+            eval_task_ids = {
+                trajectory.task_id for trajectory in eval_trajectories
+            }
+            if train_task_ids & eval_task_ids:
+                raise ValueError(
+                    "streaming Value train and eval tasks overlap"
+                )
+            eval_metrics = {
+                **_value_metrics(
+                    learner.model,
+                    eval_trajectories,
+                    _seat_constant_means(eval_trajectories),
+                ),
+                "rollout_manifest_sha256": _canonical_hash(eval_manifest),
+            }
+            evaluations.append(
+                {
+                    "eval_update_namespace": eval_update,
+                    "gate_passed": _passes_value_gate(eval_metrics),
+                    "metrics": eval_metrics,
+                }
+            )
+        gate_passed = all(
+            evaluation["gate_passed"] for evaluation in evaluations
+        )
+        rungs.append(
+            {
+                "cumulative_updates": completed_updates,
+                "evaluations": evaluations,
+                "gate_passed": gate_passed,
+            }
+        )
+        if gate_passed:
+            selected_rung = completed_updates
+            break
+    return learner.model.eval(), {
+        "completed_updates": completed_updates,
+        "fresh_curve": fresh_curve,
+        "learner": {
+            "maximum_gradient_norm_before_clip": maximum_gradient_norm,
+            "optimizer_steps": cumulative_optimizer_steps,
+            "value_loss": value_loss,
+        },
+        "policy_weights_logical_sha256": _logical_hash(policy_before),
+        "policy_weights_unchanged": True,
+        "rungs": rungs,
+        "selected_rung": selected_rung,
+        "train_eval_task_ids_disjoint": True,
+        "train_manifest_hashes": train_manifest_hashes,
+        "trainable_value_parameters": sum(
+            parameter.numel()
+            for parameter in learner.model.value_head.parameters()
+        ),
+        "value_head_changed": True,
+        "weights_logical_sha256": _logical_hash(learner.model.state_dict()),
+    }
+
+
+def run_streaming_value_warmup_probe(
+    game,
+    parent_model,
+    parent_manifest,
+    output,
+    game_count=GAMES_PER_UPDATE,
+    torch_threads=DEFAULT_TORCH_THREADS,
+    budget_rungs=STREAMING_BUDGET_RUNGS,
+    eval_updates=None,
+):
+    if eval_updates is None:
+        eval_updates = STREAMING_EVAL_UPDATES
+    checkpoint_id = parent_manifest.get("checkpoint_id")
+    if (
+        parent_manifest.get("algorithm_id")
+        != "behavior_cloning_policy_only_v1"
+        or not isinstance(checkpoint_id, str)
+        or len(checkpoint_id) != 64
+        or any(value not in "0123456789abcdef" for value in checkpoint_id)
+        or game_count <= 0
+        or torch_threads <= 0
+        or tuple(sorted(budget_rungs)) != tuple(budget_rungs)
+        or any(rung <= 0 for rung in budget_rungs)
+        or set(eval_updates) != set(budget_rungs)
+        or any(len(pair) != 2 for pair in eval_updates.values())
+        or any(
+            torch.count_nonzero(value).item()
+            for value in parent_model.value_head.state_dict().values()
+        )
+    ):
+        raise ValueError("streaming Value warm-up contract is invalid")
+    output = Path(output)
+    if output.exists():
+        raise FileExistsError(
+            f"streaming Value warm-up report already exists: {output}"
+        )
+    first_model, first = _run_streaming_value_warmup_once(
+        game,
+        parent_model,
+        parent_manifest,
+        game_count,
+        torch_threads,
+        budget_rungs,
+        eval_updates,
+    )
+    second_model, second = _run_streaming_value_warmup_once(
+        game,
+        parent_model,
+        parent_manifest,
+        game_count,
+        torch_threads,
+        budget_rungs,
+        eval_updates,
+    )
+    repeat_exact = (
+        first == second
+        and first_model.state_dict().keys() == second_model.state_dict().keys()
+        and all(
+            torch.equal(first_model.state_dict()[name], value)
+            for name, value in second_model.state_dict().items()
+        )
+    )
+    if not repeat_exact:
+        raise ValueError("streaming Value warm-up repeat mismatch")
+    status = (
+        "go"
+        if first["selected_rung"] is not None and first["value_head_changed"]
+        else "no_go"
+    )
+    report = {
+        "candidate_use": "forbidden_diagnostic_only",
+        "checkpoint_created": False,
+        "completed_updates": first["completed_updates"],
+        "config": {
+            "budget_rungs": list(budget_rungs),
+            "constant_baseline": "split_local_by_seat",
+            "eval_update_namespaces": {
+                str(rung): list(pair)
+                for rung, pair in sorted(eval_updates.items())
+            },
+            "games_per_update": game_count,
+            "master_seed": MASTER_SEED,
+            "optimizer_epochs_per_batch": 1,
+            "train_update_base": STREAMING_TRAIN_UPDATE_BASE,
+            "value_encoder": {
+                "hidden_layers": [256, 256],
+                "initialization": "copy_parent_hidden_zero_value_head",
+                "input_preprocessing": INPUT_PREPROCESSING_VERSION,
+            },
+        },
+        "fresh_curve": first["fresh_curve"],
+        "kind": "frozen-bc-policy-streaming-value-warmup-diagnostic",
+        "learner": first["learner"],
+        "one_step_or_ppo_development_run": False,
+        "parent_bc_checkpoint_id": checkpoint_id,
+        "policy_id": int(checkpoint_id[:16], 16),
+        "policy_weights_logical_sha256": first[
+            "policy_weights_logical_sha256"
+        ],
+        "policy_weights_unchanged": first["policy_weights_unchanged"],
+        "repeat_exact": True,
+        "rungs": first["rungs"],
+        "selected_rung": first["selected_rung"],
+        "status": status,
+        "train_eval_task_ids_disjoint": first[
+            "train_eval_task_ids_disjoint"
+        ],
+        "train_manifest_hashes": first["train_manifest_hashes"],
+        "trainable_value_parameters": first["trainable_value_parameters"],
+        "validation_or_test_run": False,
+        "value_head_changed": first["value_head_changed"],
+        "version": 1,
+        "weights_logical_sha256": first["weights_logical_sha256"],
+    }
+    report["report_sha256"] = _canonical_hash(report)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with open(
+        output,
+        "x",
+        encoding="utf-8",
+        opener=lambda path, flags: os.open(path, flags, 0o600),
+    ) as target:
+        target.write(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    print(
+        json.dumps(
+            {
+                "completed_updates": first["completed_updates"],
+                "selected_rung": first["selected_rung"],
+                "status": status,
+            },
+            sort_keys=True,
+        ),
+        flush=True,
+    )
+    return report
+
+
 def _load_pyspiel(build_dir):
     python_directory = Path(build_dir).resolve() / "open_spiel-build/python"
     if str(python_directory) not in sys.path:
@@ -1363,6 +1655,10 @@ def main():
         action="store_true",
     )
     parser.add_argument(
+        "--self-play-streaming-value-warmup",
+        action="store_true",
+    )
+    parser.add_argument(
         "--add-evaluated-milestone",
         action="append",
         default=[],
@@ -1382,6 +1678,7 @@ def main():
                 arguments.replay_independent_value_pretrain,
                 arguments.self_play_bottleneck_value_head,
                 arguments.self_play_value_shrinkage_calibration,
+                arguments.self_play_streaming_value_warmup,
             )
         ) > 1:
             parser.error("self-play Value diagnostic modes are mutually exclusive")
@@ -1405,6 +1702,14 @@ def main():
                 model,
                 manifest,
                 root / "artifacts/bga-canonical/corpus/manifest.json",
+                arguments.output,
+                torch_threads=arguments.torch_threads,
+            )
+        elif arguments.self_play_streaming_value_warmup:
+            run_streaming_value_warmup_probe(
+                game,
+                model,
+                manifest,
                 arguments.output,
                 torch_threads=arguments.torch_threads,
             )
@@ -1437,6 +1742,7 @@ def main():
         or arguments.replay_independent_value_pretrain
         or arguments.self_play_bottleneck_value_head
         or arguments.self_play_value_shrinkage_calibration
+        or arguments.self_play_streaming_value_warmup
     ):
         parser.error(
             "self-play Value diagnostic mode requires "

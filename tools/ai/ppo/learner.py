@@ -212,9 +212,15 @@ class PpoLearner:
             advantages[list(indices)],
         )
 
-    def update(self, trajectories, value_only=False):
+    def update(self, trajectories, value_only=False, optimizer_epochs=None):
         if not isinstance(value_only, bool):
             raise LearnerError("value-only flag must be boolean")
+        if optimizer_epochs is None:
+            optimizer_epochs = OPTIMIZER_EPOCHS
+        if not isinstance(optimizer_epochs, int) or isinstance(
+            optimizer_epochs, bool
+        ) or optimizer_epochs <= 0:
+            raise LearnerError("optimizer epochs must be a positive integer")
         torch.set_num_threads(self.torch_threads)
         batch = build_training_batch(trajectories)
         decisions = batch.decisions
@@ -261,7 +267,7 @@ class PpoLearner:
         optimizer_steps = 0
         maximum_gradient_norm = 0.0
         try:
-            for epoch in range(OPTIMIZER_EPOCHS):
+            for epoch in range(optimizer_epochs):
                 seed = derive_seed(
                     self.master_seed,
                     STREAM_TAGS["minibatch"],
