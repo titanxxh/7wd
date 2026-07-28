@@ -472,12 +472,7 @@ function existingCapture(tableId) {
 }
 
 async function main() {
-  const proxyServer = process.env.HTTPS_PROXY ?? process.env.HTTP_PROXY;
-  const browser = await chromium.launch({
-    channel: 'chrome',
-    headless: true,
-    ...(proxyServer ? { proxy: { server: proxyServer } } : {}),
-  });
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
   let context;
   try {
     const session = await openSession(browser);
