@@ -222,7 +222,7 @@ async function tableInfo(context, token, tableId) {
     context,
     token,
     `https://boardgamearena.com/table/table/tableinfos.html?id=${tableId}&dojo.preventCache=${Date.now()}`,
-  ));
+  ), 5);
 }
 
 async function captureView(context, replayUrl, tableId, sourcePlayerId, saveHtml) {
