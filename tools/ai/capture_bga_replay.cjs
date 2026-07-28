@@ -122,7 +122,7 @@ async function openSession(browser) {
     const continueLink = page.getByRole('link', { name: "Let's play!", exact: true });
     await continueLink.waitFor({ state: 'visible', timeout: 15000 });
     await continueLink.click();
-    await page.waitForURL(url => !url.pathname.includes('/account'), { timeout: 30000 });
+    await page.waitForURL(url => !url.pathname.includes('/account'), { timeout: 90000 });
     if (!page.url().includes('/player')) {
       await page.goto(playerUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
     }
