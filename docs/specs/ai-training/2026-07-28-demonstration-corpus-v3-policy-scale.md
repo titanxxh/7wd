@@ -53,8 +53,29 @@ Development 对战直接度量起点是否被抬高。
 - 抓取期间不修改转换器、训练代码或评测协议；若必须修 bug，v3 冻结前
   记录并重跑受影响 gate。
 
+## v3 冻结前的引擎 bug 修复记录（2026-07-28）
+
+- 桌 747860277 的 `no_compatible_world_at_decision_32` 归因：BGA 在
+  moveInfluence 移入含面朝下法令的议事厅时翻开法令（Agora 语义，
+  `decreeControlChanged` 通知佐证），随后 Decree 1 的蓝建筑金币奖励生效；
+  引擎的 `ApplyMoveInfluence` 缺 `RevealDecreesForPlace` 调用，法令保持
+  面朝下导致奖励不结算、金币校验剪光全部兼容世界。
+- 修复 commit `6232c1f`：`ApplyMoveInfluence` 移入后翻开目标议事厅法令。
+  旧测试 `OnlyPlaceInfluenceRevealsEveryDecreeInChamber` 断言与 BGA 语义
+  相反，更名为 `PlaceAndMoveInfluenceRevealEveryDecreeInChamber` 并反转
+  move 断言；`duel_bot_test` 预录 locator 中 `swap_building` 重定位为
+  `{100083, 89}`（SplitMix64 复刻搜索验证其余 40 个仍有效）。
+- 复跑验证：引擎测试 31/31 全绿；golden replay gate 通过且
+  dataset/manifest 语义哈希与冻结存档逐位一致（golden 五局不含该场景）。
+- 只读回收审计（v1 的 122 局 canonical 隔离逐桌重跑 `replay_worlds`）：
+  57 局 `no_compatible_world_*` 中 **33 局完整准入**、7 局推进为
+  `ambiguous_training_trajectory`、17 局仍不可重建；65 局原 ambiguous
+  维持不变。v1/v2 冻结语料不动；回收在阶段二 v3 重转换时统一生效。
+
 ## 新鲜证据
 
-（阶段推进时回填：每轮 cycle 的消费计数、v3 来源清单 SHA256、canonical
-准入统计、held-out 冻结物、BC 双复跑与 held-out 指标、Development 对战
-结果与全部报告哈希。）
+- 抓取 2026-07-28 首日：3 账号消费 133 桌（captured 115），队列
+  3,660 → 3,527；单账号日限额实测约 100 桌。
+- （后续阶段推进时回填：每轮 cycle 的消费计数、v3 来源清单 SHA256、
+  canonical 准入统计、held-out 冻结物、BC 双复跑与 held-out 指标、
+  Development 对战结果与全部报告哈希。）
