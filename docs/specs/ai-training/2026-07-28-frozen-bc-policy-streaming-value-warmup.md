@@ -1,6 +1,6 @@
 # 冻结 BC Policy 独立 Value 的在线流式 warm-up 门禁
 
-状态：预注册冻结（2026-07-28）
+状态：实测 No-Go（2026-07-28）
 
 ## 问题
 
@@ -112,6 +112,42 @@ namespace 评估；照惯例先 RED/GREEN 锁定新 flag 合同再运行正式�
 
 ## 新鲜证据
 
-（待运行后回填：两次运行一致性、梯级八项门禁表、pre-update fresh 曲线
-摘要、report canonical/file SHA256、final weights logical SHA256、梯级
-eval rollout manifest SHA256。）
+两次完整运行精确一致；64 updates 跑满（约 200 万 fresh decisions、2,010
+optimizer steps），Policy 权重逐 tensor 不变，illegal probability mass 为
+`0.0`，train/eval task IDs 不相交。
+
+| rung | namespace | 校准 MSE (micro) | baseline | gate |
+|---:|---|---:|---:|---|
+| 8 | 919910 | 1.0413 | 0.9903 | fail |
+| 8 | 919911 | 1.0467 | 0.9918 | fail |
+| 16 | 919920 | 1.0661 | 0.9965 | fail |
+| 16 | 919921 | 1.0198 | 0.9832 | fail |
+| 32 | 919930 | 1.0047 | 0.9954 | fail |
+| 32 | 919931 | 0.9908 | 0.9725 | fail |
+| 64 | 919940 | 1.0042 | 0.9993 | fail |
+| 64 | 919941 | 1.0365 | 0.9990 | fail |
+
+四个梯级、八次评估全部未过，结论 No-Go；不创建 checkpoint，不追加
+updates。
+
+pre-update fresh 曲线（64 点）全程在 `1.00–1.05` 徘徊，从未系统性跌破
+各批 seat 常数 baseline；与 #17 shared head 的 `value_return_mse`
+横盘轨迹一致。
+
+两个解读要点：
+
+1. **流式确实消灭了记忆型过拟合**：离线诊断的 fresh MSE 为 1.17–1.49
+   （超基线 17–49%），本票收敛到 1.00–1.07（超基线 0.5–7%）。单变量
+   假设的机制部分成立。
+2. **但在线学习既不过拟合也不进步**：独立 encoder 470 万参数、200 万
+   fresh decisions、Adam 连续状态，值函数始终停在"预测零"的水平。
+   结合 #17–#24 与 shrinkage 票，排除链完成：**同策略自博弈终局回报
+   在当前表征与纯 MC 目标下不可预测**。value warm-up 路线整体停止，
+   后续只能从预注册出口另开票。
+
+- report canonical SHA256:
+  `bc796d74705c3fb69f08b7eb2aeb984bdbeeac14a9bd789baae3862721a43e64`
+- report file SHA256:
+  `d77105284694e07181e748280cc1f216e82a9e24f4ac60d96e08a470b5973d50`
+- final weights logical SHA256:
+  `ddaa386c74e377286acdb1cbda4a0fcad103d5ea98231696c240743ce9f133df`
