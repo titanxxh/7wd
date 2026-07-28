@@ -83,7 +83,8 @@ function runAccount(accountSlot) {
       break;
     }
     if (game.status === 'skipped_replay_failed'
-        && game.error === 'Terminal game state is missing') {
+        && (game.error === 'Terminal game state is missing'
+          || /^Replay returned HTTP 5\d\d$/.test(game.error))) {
       consumed += 1;
       continue;
     }

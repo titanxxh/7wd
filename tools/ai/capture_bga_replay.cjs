@@ -471,7 +471,12 @@ function existingCapture(tableId) {
 }
 
 async function main() {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const proxyServer = process.env.HTTPS_PROXY ?? process.env.HTTP_PROXY;
+  const browser = await chromium.launch({
+    channel: 'chrome',
+    headless: true,
+    ...(proxyServer ? { proxy: { server: proxyServer } } : {}),
+  });
   let context;
   try {
     const session = await openSession(browser);
@@ -613,7 +618,9 @@ async function main() {
           console.log(`[stop] table=${tableId} ${error.message}`);
           break;
         }
-        if (stopOnUnknownError && error.message !== 'Terminal game state is missing') {
+        if (stopOnUnknownError
+            && error.message !== 'Terminal game state is missing'
+            && !/^Replay returned HTTP 5\d\d$/.test(error.message)) {
           manifest.games.push({
             ...game,
             status: 'stopped_unknown_error',
