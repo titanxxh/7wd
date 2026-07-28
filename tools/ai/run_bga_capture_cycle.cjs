@@ -79,12 +79,15 @@ function runAccount(accountSlot) {
       break;
     }
     if (game.status === 'stopped_unknown_error') {
+      if (/Replay returned HTTP 5\d\d/.test(game.error ?? '')) {
+        stop = 'server_error';
+        break;
+      }
       stop = `unknown error at table ${game.table_id}: ${game.error}`;
       break;
     }
     if (game.status === 'skipped_replay_failed'
-        && (game.error === 'Terminal game state is missing'
-          || /^Replay returned HTTP 5\d\d$/.test(game.error))) {
+        && game.error === 'Terminal game state is missing') {
       consumed += 1;
       continue;
     }
@@ -98,7 +101,15 @@ function runAccount(accountSlot) {
   if (stop === null && consumed !== queue.length) {
     throw new Error(`Account ${accountSlot} stopped without a terminal status`);
   }
-  writeQueue(queue.slice(consumed));
+  let nextQueue = queue.slice(consumed);
+  if (stop === 'server_error' && nextQueue.length > 0) {
+    console.log(
+      `[cycle] account=${accountSlot} rotating table ${nextQueue[0]} `
+      + 'to queue tail after replay server error',
+    );
+    nextQueue = [...nextQueue.slice(1), nextQueue[0]];
+  }
+  writeQueue(nextQueue);
   console.log(
     `[cycle] account=${accountSlot} consumed=${consumed} `
     + `remaining=${queue.length - consumed} stop=${stop ?? 'complete'}`,
@@ -109,7 +120,13 @@ function runAccount(accountSlot) {
 
 try {
   for (const account of accounts) {
-    if (runAccount(account) === 'complete') break;
+    let serverErrors = 0;
+    let result = runAccount(account);
+    while (result === 'server_error' && serverErrors < 2) {
+      serverErrors += 1;
+      result = runAccount(account);
+    }
+    if (result === 'complete') break;
   }
   console.log(JSON.stringify({
     completed_at: new Date().toISOString(),

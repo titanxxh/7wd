@@ -614,9 +614,7 @@ async function main() {
           console.log(`[stop] table=${tableId} ${error.message}`);
           break;
         }
-        if (stopOnUnknownError
-            && error.message !== 'Terminal game state is missing'
-            && !/^Replay returned HTTP 5\d\d$/.test(error.message)) {
+        if (stopOnUnknownError && error.message !== 'Terminal game state is missing') {
           manifest.games.push({
             ...game,
             status: 'stopped_unknown_error',
