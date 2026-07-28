@@ -38,6 +38,7 @@ export function parseBgaReplay(text) {
 
 export function createReplayFrames(capture) {
   const { initial_move_id: initialMoveId, packets, viewer_id: viewerId } = capture.replay;
+  const templates = capture.replay.initial_states[viewerId].gamestates ?? {};
   const moves = new Map();
   for (const packet of [...packets].sort((left, right) => left.packet_id - right.packet_id)) {
     if (packet.move_id <= initialMoveId
@@ -49,6 +50,7 @@ export function createReplayFrames(capture) {
         notifications: [],
         player_states: [],
         table_states: [],
+        private_args: [],
       };
       moves.set(packet.move_id, frame);
     }
@@ -58,16 +60,44 @@ export function createReplayFrames(capture) {
           if (packet.scope === 'player') frame.player_states.push(notification);
           else frame.table_states.push(notification);
         }
+      } else if (notification.type === 'gameStateChangePrivateArg'
+          && packet.scope === 'player') {
+        frame.private_args.push(notification.args);
       } else {
         frame.notifications.push(notification);
       }
     }
   }
-  return [...moves.values()].map(frame => ({
-    move_id: frame.move_id,
-    notifications: frame.notifications,
-    states: frame.player_states.length > 0 ? frame.player_states : frame.table_states,
-  }));
+  return [...moves.values()].map(frame => {
+    const playerStates = [...frame.player_states];
+    const privateArgs = [...frame.private_args];
+    const states = frame.table_states.map(notification => {
+      const stateId = notification.args.id;
+      const playerIndex = playerStates.findIndex(
+        candidate => candidate.args.id === stateId,
+      );
+      if (playerIndex !== -1) return playerStates.splice(playerIndex, 1)[0];
+      const template = templates[stateId] ?? {};
+      const decisionState = Array.isArray(template.possibleactions)
+        && template.possibleactions.length > 0;
+      if (decisionState && privateArgs.length > 0) {
+        return {
+          ...notification,
+          args: {
+            ...notification.args,
+            args: { ...(notification.args.args ?? {}), _private: privateArgs.shift() },
+          },
+        };
+      }
+      return notification;
+    });
+    states.push(...playerStates);
+    return {
+      move_id: frame.move_id,
+      notifications: frame.notifications,
+      states,
+    };
+  });
 }
 
 export function stateFromNotification(gamedatas, notification) {
