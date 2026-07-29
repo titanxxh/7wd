@@ -136,11 +136,30 @@ Development 对战直接度量起点是否被抬高。
   零信息动作，不产生样本）。
 - 每批修复后 golden gate dataset/manifest 语义哈希均与冻结存档逐位
   一致；转换器测试 11/11。
-- **回收终账（122 局 v1 canonical 隔离）**：admitted 0 → **57**
-  （+57 局 ≈ 现有 242 局训练集的 +23.6%）；其余 **65 局全部定性为
-  `choose_divinity_from_deck` 放回顺序（`divinityIdToTop`）的数据固有
-  缺失**（BGA replay 不披露该私有选择），按"宁隔离不编造"保持隔离；
-  `no_compatible_world` 清零。回收在阶段二 v3 重转换时统一生效。
+- 回收中账（第五批后）：admitted 0 → 57，其余 65 局初判为
+  `divinityIdToTop` 数据固有缺失；`no_compatible_world` 清零。
+
+## v3 冻结前的 bug 修复记录·第六批与回收终账（2026-07-29）
+
+- 用户质疑第五批"65 局全部固有缺失"的定性：若后续再次触发神牌堆抽取
+  或整堆查看，理论上可反推 toTop 选择。审计证实：65 局中 **9 局**在
+  toTop 分叉后同一神系再次抽 2 张进 selection，分叉的两张同框展示
+  （ORDER-REVEALING），顺序信息可用。
+- 映射实证（admitted 局 747860277，5/5 对拍无一例外）：BGA
+  `_private.divinities` 按 `location_arg` 升序的展示序，与引擎
+  selection 区按 position 升序的序列是**确定的反序关系**（如 BGA
+  [9,7] ↔ 引擎 [(1,7),(2,9)]）。
+- commit `36cb93c`（转换器）：新增 `_divinity_selection_matches`
+  纯函数并挂入 `_compatible_state`——当私有披露的神牌集合与世界的
+  selection 区一致但反序映射不成立时剪掉该世界；toTop 分叉产生的
+  两个世界在下次抽取时槽序相反，披露只与其一相容，歧义消除（附单测）。
+- 复跑验证：转换器测试 12/12；golden gate dataset/manifest 语义哈希
+  与冻结存档逐位一致。
+- **回收终账（122 局 v1 canonical 隔离）**：admitted 0 → **66**
+  （六批合计，+66 局 ≈ 现有 242 局训练集的 +27.3%）；剩余 55 局为
+  `divinityIdToTop` 固有缺失（分叉后该神系牌堆再未被观测，不可恢复）、
+  1 局无状态差异的轨迹分歧待归因；`no_compatible_world` 保持清零。
+  回收在阶段二 v3 重转换时统一生效。
 
 ## 新鲜证据
 
