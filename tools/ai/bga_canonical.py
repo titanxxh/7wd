@@ -1181,6 +1181,29 @@ def replay_worlds(capture):
             state = world["cpp"].state
             actor = state.current_player()
             matches = sorted(candidate_ids & set(state.legal_actions()))
+            if (
+                not matches
+                and controller == "actionSkipTriggerUnpreparedConspiracy"
+            ):
+                next_worlds.append(world)
+                continue
+            if (
+                not matches
+                and controller != "actionSkipTriggerUnpreparedConspiracy"
+            ):
+                skips = [
+                    action_id
+                    for action_id in state.legal_actions()
+                    if state.action_to_string(actor, action_id)
+                    == "skip_trigger_unprepared_conspiracy()"
+                ]
+                if skips:
+                    state.apply_action(skips[0])
+                    state = world["cpp"].state
+                    actor = state.current_player()
+                    matches = sorted(
+                        candidate_ids & set(state.legal_actions())
+                    )
             for action in matches:
                 child = _clone_world(world)
                 sample = _sample(
