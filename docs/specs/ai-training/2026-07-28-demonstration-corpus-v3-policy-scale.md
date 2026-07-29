@@ -96,6 +96,31 @@ Development 对战直接度量起点是否被抬高。
   selection 位置（桌 784730481 六次选神全有记录）；照
   `_private_conspiracy_id` 先例把该披露注入兼容世界约束即可消歧。
 
+## v3 冻结前的 bug 修复记录·第三批与歧义定性（2026-07-29）
+
+- 张量级分类审计（122 局隔离逐桌对比兼容世界轨迹分歧维度）把
+  ambiguous 拆成三类：
+  1. **58 局 `choose_divinity_from_deck` 放回顺序歧义——数据固有缺失，
+     隔离正确且不可回收**。深挖修正了前一批的推断：`_private.divinities`
+     已被转换器解析；真正的歧义源是动作第二参 `divinityIdToTop`
+     （选神后剩余牌放回牌堆顶的选择）。BGA 界面确有该两步交互
+     （`client_chooseDivinityForTopOfDeck`），但 replay 通知流完全不
+     披露该私有选择（`returnDivinities` 仅含 types），无后续揭示时
+     不可恢复；"宁隔离不编造"判定正确。
+  2. **12 局 Zeus 类暗牌弃置歧义——已修复全部回收**（commit
+     `7199eed`）：Zeus 等效果把金字塔面朝下的牌直接弃入弃牌堆，其
+     身份由 `discardBuilding` 效果通知顶层的
+     buildingId/buildingRow/buildingColumn 披露，但 `_draft_constraints`
+     只收集 `draftpool.cards`，丢失该证据导致金字塔暗牌排列分叉；
+     修复为将该披露并入布局约束（附单测；桌 876086088 验证回收）。
+  3. 剩余小类：3 局 `event_f9+placement_f1` 与 1 局无状态差异的
+     轨迹分歧，待逐桌归因；`no_compatible_world` 亦降至 14 局。
+- 复跑验证：转换器测试 9/9，golden gate dataset/manifest 语义哈希与
+  冻结存档逐位一致。
+- 回收总账：122 局 canonical 隔离中 admitted 0 → **46**（三批修复合计，
+  +46 局真实高手对局 ≈ 现有 242 局训练集的 +19%）；剩余 58 局为数据
+  固有缺失、18 局待继续归因。
+
 ## 新鲜证据
 
 - 抓取 2026-07-28 首日：3 账号消费 133 桌（captured 115），队列
