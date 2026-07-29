@@ -237,6 +237,30 @@ class BgaCanonicalTest(unittest.TestCase):
         self.assertEqual(layout[3], 7)
         self.assertEqual(layout[5], 6)
 
+    def test_draft_constraints_use_effect_discards_of_hidden_cards(self):
+        from tools.ai.bga_canonical import _draft_constraints
+
+        decisions = [
+            {
+                "views": {},
+                "effects": [
+                    {
+                        "type": "discardBuilding",
+                        "args": {
+                            "buildingId": 57,
+                            "buildingRow": 2,
+                            "buildingColumn": 9,
+                            "draftpool": {"age": "3", "cards": []},
+                        },
+                    }
+                ],
+            }
+        ]
+
+        layouts, _, _, _, _ = _draft_constraints(decisions, reverse=False)
+
+        self.assertEqual(layouts[3][(2, 9)], 57)
+
     def test_source_list_does_not_append_new_captures(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

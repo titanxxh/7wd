@@ -551,6 +551,20 @@ def _draft_constraints(decisions, reverse):
             for note in decision["effects"]
             if isinstance(note.get("args"), dict) and "draftpool" in note["args"]
         )
+        for note in decision["effects"]:
+            args = note.get("args")
+            if (
+                note["type"] == "discardBuilding"
+                and isinstance(args, dict)
+                and "buildingRow" in args
+                and "buildingColumn" in args
+                and "buildingId" in args
+            ):
+                age = int((args.get("draftpool") or {}).get("age", 0) or 0)
+                if age in layouts:
+                    layouts[age][
+                        (int(args["buildingRow"]), int(args["buildingColumn"]))
+                    ] = int(args["buildingId"])
         for state in states:
             draftpool = state.get("args", {}).get("draftpool", state.get("args", {}))
             age = int(draftpool.get("age", 0) or 0)
