@@ -407,6 +407,26 @@ class BgaCanonicalTest(unittest.TestCase):
             _divinity_selection_matches(single, [(1, 9)])
         )
 
+    def test_expert_alignment_exempts_tolerated_skip_decisions(self):
+        from tools.ai.bga_canonical import Quarantine, _check_expert_alignment
+
+        samples = [
+            {"source_decision_index": 0},
+            {"source_decision_index": 2},
+        ]
+
+        _check_expert_alignment(samples, 3, [1])
+        with self.assertRaises(Quarantine):
+            _check_expert_alignment(samples, 3, [])
+        with self.assertRaises(Quarantine):
+            _check_expert_alignment(samples, 4, [1])
+        with self.assertRaises(Quarantine):
+            _check_expert_alignment(
+                [{"source_decision_index": 0}, {"source_decision_index": 1}],
+                3,
+                [1],
+            )
+
     def test_source_list_does_not_append_new_captures(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

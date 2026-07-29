@@ -1168,6 +1168,7 @@ def _clone_world(world):
         "cpp": cpp,
         "tape": list(world["tape"]),
         "samples": list(world["samples"]),
+        "skipped": list(world["skipped"]),
         "reverse": world["reverse"],
     }
 
@@ -1274,7 +1275,7 @@ def replay_worlds(capture):
     for reverse in (False, True):
         cpp, tape = setup_world(capture, decisions, reverse)
         worlds.append(
-            {"cpp": cpp, "tape": tape, "samples": [], "reverse": reverse}
+            {"cpp": cpp, "tape": tape, "samples": [], "skipped": [], "reverse": reverse}
         )
 
     for source_index, decision in enumerate(decisions):
@@ -1296,6 +1297,7 @@ def replay_worlds(capture):
                 not matches
                 and controller == "actionSkipTriggerUnpreparedConspiracy"
             ):
+                world["skipped"].append(source_index)
                 next_worlds.append(world)
                 continue
             if (
@@ -1408,6 +1410,18 @@ def inspect_capture(capture):
     }
 
 
+def _check_expert_alignment(expert_samples, decision_count, skipped):
+    expected = [
+        index for index in range(decision_count) if index not in set(skipped)
+    ]
+    if len(expert_samples) != len(expected):
+        raise Quarantine("expert_decision_count_mismatch")
+    if [
+        sample["source_decision_index"] for sample in expert_samples
+    ] != expected:
+        raise Quarantine("expert_decision_order_mismatch")
+
+
 def convert_capture(capture):
     worlds = replay_worlds(capture)
     world = worlds[0]
@@ -1432,12 +1446,7 @@ def convert_capture(capture):
         for sample in samples
         if sample["subdecision"] != "choose_payment_symbol"
     ]
-    if len(expert_samples) != len(decisions):
-        raise Quarantine("expert_decision_count_mismatch")
-    if [
-        sample["source_decision_index"] for sample in expert_samples
-    ] != list(range(len(decisions))):
-        raise Quarantine("expert_decision_order_mismatch")
+    _check_expert_alignment(expert_samples, len(decisions), world["skipped"])
     if any("next_information_state_sha256" not in sample for sample in samples):
         raise Quarantine("missing_next_information_state")
 
