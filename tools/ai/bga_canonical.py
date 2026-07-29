@@ -628,6 +628,46 @@ def _draft_constraints(decisions, reverse):
     return layouts, senators, grand_temples, selected_base, draft_order
 
 
+def _decree_setup_layout(initial, decisions, reverse):
+    decrees = {}
+    for card in initial["decreesSituation"]:
+        decree_id = int(card["id"])
+        if decree_id <= 16:
+            decrees[int(card["location_arg"]) // 10] = decree_id
+    for decision in decisions:
+        for note in decision["effects"]:
+            if note["type"] != "decreeReveal":
+                continue
+            action = note["args"]["senateAction"]
+            chambers = action.get("chambers", {})
+            if action.get("action") == "move_decree":
+                sources = [
+                    int(key)
+                    for key, chamber in chambers.items()
+                    if not chamber.get("revealDecrees")
+                ]
+                revealed = [
+                    int(card["id"])
+                    for chamber in chambers.values()
+                    for card in chamber.get("revealDecrees", ())
+                ]
+                if len(sources) == 1 and len(revealed) == 1:
+                    decrees.setdefault(sources[0], revealed[0])
+                continue
+            for chamber in chambers.values():
+                for card in chamber.get("revealDecrees", ()):
+                    position = int(card["position"])
+                    if position % 10 == 1:
+                        decrees.setdefault(position // 10, int(card["id"]))
+    remaining_decrees = iter(
+        _ordered(set(range(1, 17)) - set(decrees.values()), reverse)
+    )
+    for chamber in range(1, 7):
+        if chamber not in decrees:
+            decrees[chamber] = next(remaining_decrees)
+    return decrees
+
+
 def _setup_outcomes(capture, decisions, reverse=False):
     material = _material()
     wonder_rounds = {}
@@ -780,25 +820,7 @@ def _setup_outcomes(capture, decisions, reverse=False):
             offering_by_slot[slot] = next(remaining_offerings)
     offering = [offering_by_slot[slot] for slot in (12, 9, 7)]
 
-    decrees = {}
-    for card in initial["decreesSituation"]:
-        decree_id = int(card["id"])
-        if decree_id <= 16:
-            decrees[int(card["location_arg"]) // 10] = decree_id
-    for decision in decisions:
-        for note in decision["effects"]:
-            if note["type"] != "decreeReveal":
-                continue
-            action = note["args"]["senateAction"]
-            for chamber in action.get("chambers", {}).values():
-                for card in chamber.get("revealDecrees", ()):
-                    decrees[int(card["position"]) // 10] = int(card["id"])
-    remaining_decrees = iter(
-        _ordered(set(range(1, 17)) - set(decrees.values()), reverse)
-    )
-    for chamber in range(1, 7):
-        if chamber not in decrees:
-            decrees[chamber] = next(remaining_decrees)
+    decrees = _decree_setup_layout(initial, decisions, reverse)
 
     first = wonder_rounds[1]
     second = wonder_rounds[2]

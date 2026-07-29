@@ -188,6 +188,55 @@ class BgaCanonicalTest(unittest.TestCase):
             _training_trajectory_hash(right),
         )
 
+    def test_decree_layout_keeps_moved_reveal_on_its_setup_chamber(self):
+        from tools.ai.bga_canonical import _decree_setup_layout
+
+        initial = {
+            "decreesSituation": [
+                {"id": "11", "location_arg": "11"},
+                {"id": 17, "location_arg": "21"},
+                {"id": "7", "location_arg": "31"},
+                {"id": 17, "location_arg": "41"},
+                {"id": "6", "location_arg": "51"},
+                {"id": 17, "location_arg": "61"},
+            ]
+        }
+
+        def reveal(action, chambers):
+            return {
+                "effects": [
+                    {
+                        "type": "decreeReveal",
+                        "args": {
+                            "senateAction": {
+                                "action": action,
+                                "chambers": chambers,
+                            }
+                        },
+                    }
+                ]
+            }
+
+        decisions = [
+            reveal("place", {"6": {"revealDecrees": [
+                {"position": "61", "id": 14}]}}),
+            reveal("place", {"4": {"revealDecrees": [
+                {"position": "41", "id": 2}]}}),
+            reveal("move_decree", {
+                "2": {"revealDecrees": []},
+                "6": {"revealDecrees": [{"position": "62", "id": "5"}]},
+            }),
+        ]
+
+        layout = _decree_setup_layout(initial, decisions, reverse=False)
+
+        self.assertEqual(layout[6], 14)
+        self.assertEqual(layout[4], 2)
+        self.assertEqual(layout[2], 5)
+        self.assertEqual(layout[1], 11)
+        self.assertEqual(layout[3], 7)
+        self.assertEqual(layout[5], 6)
+
     def test_source_list_does_not_append_new_captures(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
