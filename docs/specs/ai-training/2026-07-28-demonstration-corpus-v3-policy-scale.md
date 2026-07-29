@@ -72,6 +72,30 @@ Development 对战直接度量起点是否被抬高。
   `ambiguous_training_trajectory`、17 局仍不可重建；65 局原 ambiguous
   维持不变。v1/v2 冻结语料不动；回收在阶段二 v3 重转换时统一生效。
 
+## v3 冻结前的引擎/转换器 bug 修复记录·第二批（2026-07-29）
+
+- 桌 875074032 深挖（原 `no_compatible_world_at_decision_32`）发现两个
+  同源缺陷并修复：
+  1. commit `9206a58`（转换器）：`decreeReveal` 解析按 chamber 做字典键，
+     `move_decree` 揭示（目的地 slot 2）会覆盖该 chamber slot 1 的正确
+     记录且把身份归错议事厅；改为 move_decree 揭示归属 source chamber、
+     slot 1 揭示 `setdefault` 防覆盖（提取 `_decree_setup_layout` 并单测）。
+  2. commit `f2c62cc`（引擎）：`ApplyMoveDecree` 移动面朝下法令只改位置
+     不翻开，BGA 会翻开（`decreeReveal` 通知佐证）；移动后翻开并记入
+     可见历史。
+- 排除的误诊：曾假设 Decree 5–8 不可忽略金币符号并改支付规则，golden
+  gate 立即失败证明真实局允许忽略金币；该方向全部改动已回滚，未提交。
+- 复跑验证：引擎测试 31/31 全绿；golden gate dataset/manifest 语义哈希
+  与冻结存档逐位一致（golden 五局不含受影响场景）；转换器测试 8/8。
+- 回收审计更新：admitted 33 → **34**，`no_compatible_world_*` 17 → 15
+  （875074032 推进为 ambiguous，另一桌完整准入）；ambiguous 72 → 73，
+  为当前最大隔离类。
+- 已定位的下一修复（未实施）：`ambiguous_training_trajectory` 的主要
+  成因是 `chooseDivinityFromDeck` 的神牌堆排列歧义，而 player-scope
+  state 的 `_private.divinities` 完整披露了行动玩家所见神牌 id 与
+  selection 位置（桌 784730481 六次选神全有记录）；照
+  `_private_conspiracy_id` 先例把该披露注入兼容世界约束即可消歧。
+
 ## 新鲜证据
 
 - 抓取 2026-07-28 首日：3 账号消费 133 桌（captured 115），队列
