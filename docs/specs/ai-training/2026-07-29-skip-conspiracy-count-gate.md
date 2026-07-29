@@ -40,7 +40,7 @@ count/order gate 仍要求样本与 BGA 决策一一对应，于是整局隔离�
    既有 118 局 trajectory_sha256 逐位不变。
 3. 转换器单测全绿（当前 15 个 + 新增 skip 豁免单测）。
 
-## 新鲜证据（2026-07-29 实施回填）
+## 新鲜证据（2026-07-29 实施回填，commit `04b083f`）
 
 - 实施与预注册一致，无偏差：world 增加 `skipped`（`replay_worlds`
   初始化、`_clone_world` 复制、容错路径记录 `source_index`）；
