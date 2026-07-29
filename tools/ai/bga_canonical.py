@@ -1013,11 +1013,44 @@ def _consume_runtime_chance(world, decision, reverse):
         world["tape"].append(event)
 
 
+def _divinity_selection_matches(private_divinities, engine_selection):
+    cards = list(
+        private_divinities.values()
+        if isinstance(private_divinities, dict)
+        else private_divinities
+    )
+    if len(cards) < 2 or not engine_selection:
+        return True
+    bga_sequence = [
+        int(card["id"])
+        for card in sorted(
+            cards, key=lambda card: int(card.get("location_arg", 0))
+        )
+    ]
+    engine_sequence = [
+        divinity_id for _, divinity_id in sorted(engine_selection)
+    ]
+    if sorted(bga_sequence) != sorted(engine_sequence):
+        return True
+    return list(reversed(bga_sequence)) == engine_sequence
+
+
 def _compatible_state(cpp, decision, seats):
     if cpp.state.current_player() != seats[decision["active_seat"]]:
         return False
     canonical = cpp.canonical_state()
     args = decision["views"][decision["active_seat"]]["args"]
+    private_divinities = args.get("_private", {}).get("divinities")
+    if private_divinities:
+        engine_selection = [
+            (m["position"], m["id"])
+            for m in canonical["materials"]
+            if m["kind"] == "divinity" and m["zone"] == "selection"
+        ]
+        if not _divinity_selection_matches(
+            private_divinities, engine_selection
+        ):
+            return False
     draftpool = args.get("draftpool", {})
     if draftpool and int(draftpool.get("age", canonical["tracks"]["age"])) != int(
         canonical["tracks"]["age"]

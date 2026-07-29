@@ -315,6 +315,28 @@ class BgaCanonicalTest(unittest.TestCase):
         self.assertFalse({13, 15, 21} & selected_base[1])
         self.assertFalse({36, 42, 46} & selected_base[2])
 
+    def test_divinity_selection_matches_reversed_engine_order(self):
+        from tools.ai.bga_canonical import _divinity_selection_matches
+
+        shown = {
+            "9": {"id": "9", "location_arg": "0"},
+            "7": {"id": "7", "location_arg": "1"},
+        }
+        self.assertTrue(
+            _divinity_selection_matches(shown, [(1, 7), (2, 9)])
+        )
+        self.assertFalse(
+            _divinity_selection_matches(shown, [(1, 9), (2, 7)])
+        )
+        self.assertTrue(_divinity_selection_matches(shown, []))
+        self.assertTrue(
+            _divinity_selection_matches(shown, [(1, 3), (2, 4)])
+        )
+        single = {"9": {"id": "9", "location_arg": "0"}}
+        self.assertTrue(
+            _divinity_selection_matches(single, [(1, 9)])
+        )
+
     def test_source_list_does_not_append_new_captures(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
