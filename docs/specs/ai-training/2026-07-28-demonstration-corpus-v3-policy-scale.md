@@ -121,6 +121,27 @@ Development 对战直接度量起点是否被抬高。
   +46 局真实高手对局 ≈ 现有 242 局训练集的 +19%）；剩余 58 局为数据
   固有缺失、18 局待继续归因。
 
+## v3 冻结前的 bug 修复记录·第四五批与回收终账（2026-07-29）
+
+- commit `9ecf317`（转换器）：`_progress_selection` 被 Enki 神位常驻的
+  `enkiProgressTokenIds` 污染，Great Library / Obscurantism 场景
+  （chance scope 26/27/30）改为优先读本决策的
+  `_private.progressTokensFromBox`；另将 `_private.buildingsFromBox`
+  （盒中建筑披露）并入金字塔补集约束、`discardBuilding` 效果通知的
+  暗牌披露并入布局约束（Zeus 类）。
+- commit `4ad5169`（转换器）：wonder 13 的"触发未准备阴谋"确认窗口在
+  BGA 服务端的开启条件与其 UI 语义矛盾（桌 879205528 无 unprepared
+  却开窗、桌 882588136 有 unprepared 却不开）；转换器双向容错——BGA
+  多出的空 skip 决策允许世界原样通过，引擎多出的窗口自动 skip（均为
+  零信息动作，不产生样本）。
+- 每批修复后 golden gate dataset/manifest 语义哈希均与冻结存档逐位
+  一致；转换器测试 11/11。
+- **回收终账（122 局 v1 canonical 隔离）**：admitted 0 → **57**
+  （+57 局 ≈ 现有 242 局训练集的 +23.6%）；其余 **65 局全部定性为
+  `choose_divinity_from_deck` 放回顺序（`divinityIdToTop`）的数据固有
+  缺失**（BGA replay 不披露该私有选择），按"宁隔离不编造"保持隔离；
+  `no_compatible_world` 清零。回收在阶段二 v3 重转换时统一生效。
+
 ## 新鲜证据
 
 - 抓取 2026-07-28 首日：3 账号消费 133 桌（captured 115），队列
