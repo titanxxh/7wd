@@ -1035,11 +1035,37 @@ def _divinity_selection_matches(private_divinities, engine_selection):
     return list(reversed(bga_sequence)) == engine_sequence
 
 
+@lru_cache(maxsize=1)
+def _from_top_cards_divinities():
+    return {
+        entry["action_id"]: entry["data"]["divinityId"]
+        for entry in _registry()["entries"]["actionChooseDivinityFromTopCards"]
+    }
+
+
 def _compatible_state(cpp, decision, seats):
     if cpp.state.current_player() != seats[decision["active_seat"]]:
         return False
     canonical = cpp.canonical_state()
     args = decision["views"][decision["active_seat"]]["args"]
+    private_divinity_ids = args.get("_private", {}).get("divinityIds")
+    if private_divinity_ids and "actionChooseDivinityFromTopCards" in decision["controllers"]:
+        shown = {
+            int(value)
+            for value in (
+                private_divinity_ids.values()
+                if isinstance(private_divinity_ids, dict)
+                else private_divinity_ids
+            )
+        }
+        top_cards = _from_top_cards_divinities()
+        legal = {
+            top_cards[action_id]
+            for action_id in cpp.state.legal_actions()
+            if action_id in top_cards
+        }
+        if legal and legal != shown:
+            return False
     private_divinities = args.get("_private", {}).get("divinities")
     if private_divinities:
         engine_selection = [
@@ -1147,14 +1173,12 @@ def _clone_world(world):
 
 
 def _finish_sample(world):
-    if not world["samples"] or "next_information_state_sha256" in world["samples"][-1]:
+    if not world["samples"] or "next_information_state" in world["samples"][-1]:
         return
     sample = world["samples"][-1]
     world["samples"][-1] = {
         **sample,
-        "next_information_state_sha256": semantic_hash(
-            _tensor(world["cpp"].state, sample["actor"])
-        ),
+        "next_information_state": _tensor(world["cpp"].state, sample["actor"]),
     }
 
 
@@ -1176,17 +1200,71 @@ def _sample(state, actor, action, source_index, subdecision):
     }
 
 
+TENSOR_HEADER_WIDTH = 138
+TENSOR_PLACEMENT_WIDTH = 6
+TENSOR_MATERIAL_COUNT = 183
+TENSOR_EVENT_OFFSET = TENSOR_HEADER_WIDTH + TENSOR_MATERIAL_COUNT * TENSOR_PLACEMENT_WIDTH
+TENSOR_EVENT_WIDTH = 14
+FROM_DECK_EVENT_KIND = 21
+DECK_ZONE = 2
+DIVINITY_MATERIALS = range(123, 139)
+
+
+@lru_cache(maxsize=1)
+def _from_deck_action_folds():
+    groups = defaultdict(list)
+    for entry in _registry()["entries"]["actionChooseDivinityFromDeck"]:
+        groups[entry["data"]["divinityId"]].append(entry["action_id"])
+    return {
+        action_id: min(action_ids)
+        for action_ids in groups.values()
+        for action_id in action_ids
+    }
+
+
+def _marginalized_tensor(tensor):
+    values = list(tensor)
+    if len(values) != 18134:
+        return [values, []]
+    deck_divinities = []
+    for base in range(TENSOR_HEADER_WIDTH, TENSOR_EVENT_OFFSET, TENSOR_PLACEMENT_WIDTH):
+        entry = values[base:base + TENSOR_PLACEMENT_WIDTH]
+        if entry[1] in DIVINITY_MATERIALS and entry[2] == DECK_ZONE:
+            entry[3] = 0
+            deck_divinities.append(tuple(entry))
+            values[base:base + TENSOR_PLACEMENT_WIDTH] = [0] * TENSOR_PLACEMENT_WIDTH
+    for base in range(TENSOR_EVENT_OFFSET, len(values), TENSOR_EVENT_WIDTH):
+        if values[base + 3] == FROM_DECK_EVENT_KIND:
+            values[base + 5:base + 9] = [0, 0, 0, 0]
+    return [values, sorted(deck_divinities)]
+
+
 def _training_trajectory_hash(samples):
-    return semantic_hash(
-        [
-            {
-                **sample,
-                "information_state": semantic_hash(sample["information_state"]),
-            }
-            for sample in samples
-            if sample["subdecision"] != "choose_payment_symbol"
-        ]
-    )
+    folds = _from_deck_action_folds()
+    normalized = []
+    for sample in samples:
+        if sample["subdecision"] == "choose_payment_symbol":
+            continue
+        entry = {
+            **sample,
+            "information_state": semantic_hash(
+                _marginalized_tensor(sample["information_state"])
+            ),
+        }
+        if "next_information_state" in entry:
+            entry["next_information_state"] = semantic_hash(
+                _marginalized_tensor(sample["next_information_state"])
+            )
+        if sample["subdecision"] == "actionChooseDivinityFromDeck":
+            entry["expert_action_id"] = folds.get(
+                sample["expert_action_id"], sample["expert_action_id"]
+            )
+            entry["legal_action_ids"] = tuple(sorted({
+                folds.get(action_id, action_id)
+                for action_id in sample["legal_action_ids"]
+            }))
+        normalized.append(entry)
+    return semantic_hash(normalized)
 
 
 def replay_worlds(capture):
@@ -1334,7 +1412,21 @@ def convert_capture(capture):
     worlds = replay_worlds(capture)
     world = worlds[0]
     decisions = decision_stream(capture)
-    samples = world["samples"]
+    samples = [
+        {
+            **{
+                key: value
+                for key, value in sample.items()
+                if key != "next_information_state"
+            },
+            "next_information_state_sha256": semantic_hash(
+                sample["next_information_state"]
+            ),
+        }
+        if "next_information_state" in sample
+        else sample
+        for sample in world["samples"]
+    ]
     expert_samples = [
         sample
         for sample in samples

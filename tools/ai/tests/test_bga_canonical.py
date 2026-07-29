@@ -188,6 +188,76 @@ class BgaCanonicalTest(unittest.TestCase):
             _training_trajectory_hash(right),
         )
 
+    def test_training_trajectory_folds_totop_action_variants(self):
+        from tools.ai.bga_canonical import _from_deck_action_folds
+
+        folds = _from_deck_action_folds()
+        self.assertEqual(len(folds), 45)
+        self.assertEqual({folds[2298], folds[2299], folds[2300]}, {2298})
+
+        expert = {
+            "source_decision_index": 127,
+            "subdecision": "actionChooseDivinityFromDeck",
+            "actor": 0,
+            "information_state": (0, 1),
+            "legal_action_ids": (2299, 2300),
+        }
+        left = [{**expert, "expert_action_id": 2299}]
+        right = [{**expert, "expert_action_id": 2300}]
+        other = [{**expert, "expert_action_id": 2283, "legal_action_ids": (2283, 2299)}]
+
+        self.assertEqual(
+            _training_trajectory_hash(left),
+            _training_trajectory_hash(right),
+        )
+        self.assertNotEqual(
+            _training_trajectory_hash(left),
+            _training_trajectory_hash(other),
+        )
+
+    def test_from_top_cards_shown_ids_map_to_action_classes(self):
+        from tools.ai.bga_canonical import _from_top_cards_divinities
+
+        top_cards = _from_top_cards_divinities()
+        self.assertEqual(len(top_cards), 15)
+        self.assertEqual(sorted(top_cards.values()), list(range(1, 16)))
+        self.assertEqual(top_cards[2274], 15)
+
+    def test_marginalized_tensor_masks_deck_divinity_order(self):
+        from tools.ai.bga_canonical import (
+            DECK_ZONE,
+            FROM_DECK_EVENT_KIND,
+            TENSOR_EVENT_OFFSET,
+            TENSOR_HEADER_WIDTH,
+            _marginalized_tensor,
+        )
+
+        def tensor(first, second, event_args, zone=DECK_ZONE, kind=FROM_DECK_EVENT_KIND):
+            values = [0] * 18134
+            base = TENSOR_HEADER_WIDTH
+            values[base:base + 6] = [1, first, zone, 1, 2, 0]
+            values[base + 6:base + 12] = [1, second, zone, 2, 2, 0]
+            event = TENSOR_EVENT_OFFSET
+            values[event:event + 14] = [1, 5, 4, kind, 2, *event_args, 0, 0, 0, 0, 0]
+            return tuple(values)
+
+        self.assertEqual(
+            _marginalized_tensor(tensor(128, 129, (7, 8, 0, 0))),
+            _marginalized_tensor(tensor(129, 128, (7, 9, 0, 0))),
+        )
+        self.assertNotEqual(
+            _marginalized_tensor(tensor(128, 129, (7, 8, 0, 0))),
+            _marginalized_tensor(tensor(128, 130, (7, 8, 0, 0))),
+        )
+        self.assertNotEqual(
+            _marginalized_tensor(tensor(128, 129, (7, 8, 0, 0), zone=10)),
+            _marginalized_tensor(tensor(129, 128, (7, 8, 0, 0), zone=10)),
+        )
+        self.assertNotEqual(
+            _marginalized_tensor(tensor(128, 129, (7, 8, 0, 0), kind=5)),
+            _marginalized_tensor(tensor(128, 129, (7, 9, 0, 0), kind=5)),
+        )
+
     def test_decree_layout_keeps_moved_reveal_on_its_setup_chamber(self):
         from tools.ai.bga_canonical import _decree_setup_layout
 
