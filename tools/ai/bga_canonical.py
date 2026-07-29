@@ -565,6 +565,7 @@ def _draft_constraints(decisions, reverse):
                     layouts[age][
                         (int(args["buildingRow"]), int(args["buildingColumn"]))
                     ] = int(args["buildingId"])
+
         for state in states:
             draftpool = state.get("args", {}).get("draftpool", state.get("args", {}))
             age = int(draftpool.get("age", 0) or 0)
@@ -575,6 +576,16 @@ def _draft_constraints(decisions, reverse):
                     layouts[age][(int(card["row"]), int(card["column"]))] = int(
                         card["building"]
                     )
+
+    boxed = {1: set(), 2: set(), 3: set()}
+    for decision in decisions:
+        for state in decision["views"].values():
+            private = state.get("args", {}).get("_private", {})
+            box = private.get("buildingsFromBox") or {}
+            for age_key, ids in box.items():
+                age = int(age_key)
+                if age in boxed:
+                    boxed[age].update(int(value) for value in ids)
 
     building_age = {
         int(building["id"]): int(building["age"])
@@ -620,9 +631,12 @@ def _draft_constraints(decisions, reverse):
             if building_age[building] == age
         }
         while len(selected_base[age]) < count:
-            selected_base[age].add(
-                _ordered(all_base - selected_base[age], reverse)[0]
+            fill = _ordered(
+                all_base - selected_base[age] - boxed[age], reverse
             )
+            if not fill:
+                fill = _ordered(all_base - selected_base[age], reverse)
+            selected_base[age].add(fill[0])
         selected = selected_base[age] | senators[age]
         if age == 3:
             selected |= grand_temples
@@ -924,9 +938,15 @@ def setup_world(capture, decisions, reverse=False):
     return cpp, tape
 
 
-def _progress_selection(decision):
+def _progress_selection(decision, scope=None):
     args = decision["views"][decision["active_seat"]]["args"]
     private = args.get("_private", {})
+    if scope in (26, 27, 30):
+        box = private.get("progressTokensFromBox")
+        if box:
+            cards = list(box.values() if isinstance(box, dict) else box)
+            cards.sort(key=lambda card: int(card.get("location_arg", 0)))
+            return [int(card["id"]) for card in cards]
     spaces = args.get("divinitiesSituation", {}).get("spaces", {})
     for space in spaces.values() if isinstance(spaces, dict) else spaces:
         if space.get("enkiProgressTokenIds"):
@@ -963,7 +983,7 @@ def _consume_runtime_chance(world, decision, reverse):
         candidates = [
             _material_ref(index)[1] for index in pending["initial_candidates"]
         ]
-        selected = _progress_selection(decision)
+        selected = _progress_selection(decision, scope)
         selected = [value for value in selected if value in candidates]
         if not selected:
             raise Quarantine("missing_runtime_chance_observation")

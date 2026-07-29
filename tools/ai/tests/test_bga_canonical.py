@@ -261,6 +261,60 @@ class BgaCanonicalTest(unittest.TestCase):
 
         self.assertEqual(layouts[3][(2, 9)], 57)
 
+    def test_progress_selection_prefers_private_box_over_enki_spaces(self):
+        from tools.ai.bga_canonical import _progress_selection
+
+        decision = {
+            "active_seat": 1,
+            "views": {
+                1: {
+                    "args": {
+                        "divinitiesSituation": {
+                            "spaces": {
+                                "4": {"enkiProgressTokenIds": [4, 12]},
+                            }
+                        },
+                        "_private": {
+                            "progressTokensFromBox": {
+                                "6": {"id": "6", "location_arg": "0"},
+                                "14": {"id": "14", "location_arg": "1"},
+                                "3": {"id": "3", "location_arg": "2"},
+                            }
+                        },
+                    }
+                }
+            },
+        }
+
+        self.assertEqual(_progress_selection(decision, scope=26), [6, 14, 3])
+        self.assertEqual(_progress_selection(decision), [4, 12])
+
+    def test_draft_constraints_keep_boxed_buildings_out_of_the_pyramid(self):
+        from tools.ai.bga_canonical import _draft_constraints
+
+        decisions = [
+            {
+                "views": {
+                    1: {
+                        "args": {
+                            "_private": {
+                                "buildingsFromBox": {
+                                    "1": [13, 15, 21],
+                                    "2": [36, 42, 46],
+                                }
+                            }
+                        }
+                    }
+                },
+                "effects": [],
+            }
+        ]
+
+        _, _, _, selected_base, _ = _draft_constraints(decisions, reverse=False)
+
+        self.assertFalse({13, 15, 21} & selected_base[1])
+        self.assertFalse({36, 42, 46} & selected_base[2])
+
     def test_source_list_does_not_append_new_captures(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
