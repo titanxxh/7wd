@@ -3098,8 +3098,14 @@ void ApplyMoveDecree(DuelStateData& data, Action action,
   SPIEL_CHECK_TRUE(!DecreeAt(data, destination, 2).has_value());
   const std::optional<Player> old_controller =
       rules::DecreeController(data, 9);
-  data.materials[*decree].position =
-      static_cast<std::int16_t>(destination * 10 + 2);
+  MaterialPlacement& moved = data.materials[*decree];
+  moved.position = static_cast<std::int16_t>(destination * 10 + 2);
+  if (moved.known_to != kKnownToBoth ||
+      !HasFlag(moved, MaterialFlag::kFaceUp)) {
+    moved.known_to = kKnownToBoth;
+    moved.flags |= static_cast<MaterialFlags>(MaterialFlag::kFaceUp);
+    AppendDiscovery(data, actor, *decree);
+  }
   if (ApplyDecreeNineTransition(data, old_controller)) return;
   if (ApplyImmediateTerminal(data)) return;
   ContinuePending(data);

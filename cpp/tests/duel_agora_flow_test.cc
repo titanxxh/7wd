@@ -1186,7 +1186,28 @@ void DecreeNineResolvesMilitaryTokensAndImmediateVictoryInOrder() {
   }
 }
 
+void MovingAFaceDownDecreeRevealsIt() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  auto builder = ContinuationBuilder(
+      game, duel::NodeKind::kMoveDecree, 0,
+      Source(duel::MaterialKind::kConspiracy, 15));
+  builder.SetPending(
+      {{duel::NodeKind::kMoveInfluence, 0,
+        Source(duel::MaterialKind::kConspiracy, 15)}})
+      .SetSenate(0, {1, 0, 0, 0, 0, 0}, 11)
+      .SetSenate(1, {0, 1, 0, 0, 0, 0}, 11);
+  PlaceDecree(builder, 4, 1, 1, false);
+  PlaceDecree(builder, 1, 2, 1, true);
+  auto state = builder.Build();
+  state->ApplyAction(Action(generated::ActionKind::kMoveDecree, {1, 2}));
+  const auto& moved = Placement(*state, duel::MaterialKind::kDecree, 4);
+  Check(moved.position == 22);
+  Check(moved.known_to == duel::kKnownToBoth);
+  Check(HasFlag(moved, duel::MaterialFlag::kFaceUp));
+}
+
 int main() {
+  MovingAFaceDownDecreeRevealsIt();
   PlaceAndMoveInfluenceRevealEveryDecreeInChamber();
   NormalPlaceCanSkipButForcedPlaceCannot();
   PoliticianRepeatsActionsWithinItsSection();
