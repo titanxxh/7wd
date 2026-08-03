@@ -62,6 +62,8 @@ docker run --rm \
       -B /workspace/build \
       -G Ninja \
       -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_COMPILER=/usr/bin/clang-17 \
+      -DCMAKE_CXX_COMPILER=/usr/bin/clang++-17 \
       -DSEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER=ON \
       -DPython3_EXECUTABLE="$(command -v python)"
     cmake --build /workspace/build --parallel 2

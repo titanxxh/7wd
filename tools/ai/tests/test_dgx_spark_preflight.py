@@ -40,5 +40,14 @@ class CTestSummaryTest(unittest.TestCase):
             )
 
 
+class RuntimeLauncherContractTest(unittest.TestCase):
+    def test_freezes_absolute_clang_17_compiler_paths(self):
+        launcher = Path(__file__).parents[1] / "run_dgx_spark_preflight.sh"
+        text = launcher.read_text(encoding="utf-8")
+
+        self.assertIn("-DCMAKE_C_COMPILER=/usr/bin/clang-17", text)
+        self.assertIn("-DCMAKE_CXX_COMPILER=/usr/bin/clang++-17", text)
+
+
 if __name__ == "__main__":
     unittest.main()
