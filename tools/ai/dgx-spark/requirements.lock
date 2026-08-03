@@ -1,0 +1,3 @@
+# Intentionally empty. PyTorch, CUDA, NumPy, CMake, Ninja and Python headers are
+# supplied by the digest-pinned NGC image. Project additions must use exact
+# versions and --hash entries; do not replace packages from the NGC stack.

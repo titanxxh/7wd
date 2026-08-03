@@ -1,0 +1,41 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.ai.dgx_spark_preflight import PreflightError, _ctest_summary
+
+
+class CTestSummaryTest(unittest.TestCase):
+    def _summary(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ctest.log"
+            path.write_text(text, encoding="utf-8")
+            return _ctest_summary(path)
+
+    def test_reports_enabled_disabled_and_timing(self):
+        summary = self._summary(
+            "1/3 Test #1: one Passed\n"
+            "2/3 Test #2: two Passed\n"
+            "3/3 Test #3: three ***Not Run (Disabled)\n"
+            "100% tests passed, 0 tests failed out of 2\n"
+            "Total Test time (real) = 12.34 sec\n"
+        )
+
+        self.assertEqual(summary["registered"], 3)
+        self.assertEqual(summary["enabled"], 2)
+        self.assertEqual(summary["passed"], 2)
+        self.assertEqual(summary["failed"], 0)
+        self.assertEqual(summary["disabled"], 1)
+        self.assertEqual(summary["total_seconds"], 12.34)
+
+    def test_rejects_failed_ctest_evidence(self):
+        with self.assertRaisesRegex(PreflightError, "not fully passing"):
+            self._summary(
+                "1/1 Test #1: one Failed\n"
+                "0% tests passed, 1 tests failed out of 1\n"
+                "Total Test time (real) = 1.00 sec\n"
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
