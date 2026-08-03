@@ -5,6 +5,18 @@ const { chromium } = require('playwright');
 
 const historyPlayerId = '94242289';
 const playerUrl = `https://boardgamearena.com/player?id=${historyPlayerId}&section=lastresults`;
+const captureRoot = process.env.BGA_CAPTURE_OUTPUT_ROOT
+  ? path.resolve(process.env.BGA_CAPTURE_OUTPUT_ROOT)
+  : 'training-games/bga';
+const provenanceRoot = process.env.BGA_CAPTURE_PROVENANCE_ROOT
+  ? path.resolve(process.env.BGA_CAPTURE_PROVENANCE_ROOT)
+  : '.scratch';
+const authRoot = process.env.BGA_CAPTURE_AUTH_ROOT
+  ? path.resolve(process.env.BGA_CAPTURE_AUTH_ROOT)
+  : '.scratch';
+const forceRecapture = process.env.BGA_FORCE_RECAPTURE === '1';
+const captureBothHtml = process.env.BGA_CAPTURE_BOTH_HTML === '1';
+const redactLogs = process.env.BGA_REDACT_LOGS === '1';
 const args = process.argv.slice(2);
 const requestedTableId = args.length === 1 && /^\d+$/.test(args[0]) ? args[0] : null;
 const requestedTablesPath = args.length === 2 && args[0] === '--tables-file' ? args[1] : null;
@@ -22,17 +34,21 @@ if (!/^[123]$/.test(accountSlot)) throw new Error('BGA_ACCOUNT_SLOT must be 1, 2
 const stopOnUnknownError = process.env.BGA_STOP_ON_UNKNOWN_ERROR === '1';
 const accountSuffix = accountSlot === '1' ? '' : accountSlot;
 const statePath = accountSlot === '1'
-  ? '.scratch/bga-storage-state.json'
-  : `.scratch/bga-storage-state-account${accountSlot}.json`;
-const historyPath = `.scratch/bga-sevenwondersduel-history-${historyPlayerId}.json`;
+  ? path.join(authRoot, 'bga-storage-state.json')
+  : path.join(authRoot, `bga-storage-state-account${accountSlot}.json`);
+const historyPath = path.join(
+  provenanceRoot,
+  `bga-sevenwondersduel-history-${historyPlayerId}.json`,
+);
 const manifestPath = requestedTablesPath !== null
-  ? `training-games/bga/manifest-${path.basename(requestedTablesPath, path.extname(requestedTablesPath)).replaceAll(/[^A-Za-z0-9_-]/g, '-')}.json`
+  ? path.join(captureRoot, `manifest-${path.basename(requestedTablesPath, path.extname(requestedTablesPath)).replaceAll(/[^A-Za-z0-9_-]/g, '-')}.json`)
   : requestedTableId === null
-    ? `training-games/bga/manifest-${historyPlayerId}.json`
-    : `training-games/bga/manifest-table-${requestedTableId}.json`;
+    ? path.join(captureRoot, `manifest-${historyPlayerId}.json`)
+    : path.join(captureRoot, `manifest-table-${requestedTableId}.json`);
 const now = new Date();
 const cutoff = new Date(Date.UTC(now.getUTCFullYear() - 2, now.getUTCMonth(), now.getUTCDate()));
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+const displayId = value => redactLogs ? '<redacted>' : value;
 
 function readEnv() {
   return Object.fromEntries(
@@ -226,7 +242,9 @@ async function tableInfo(context, token, tableId) {
 }
 
 async function captureView(context, replayUrl, tableId, sourcePlayerId, saveHtml) {
-  return retry(`table ${tableId} player ${sourcePlayerId} replay`, async () => {
+  return retry(
+    `table ${displayId(tableId)} player ${displayId(sourcePlayerId)} replay`,
+    async () => {
     const page = await context.newPage();
     try {
       const response = await page.goto(
@@ -263,13 +281,19 @@ async function captureView(context, replayUrl, tableId, sourcePlayerId, saveHtml
         gamedatas: captured.gamedatas,
         gamelogs: captured.gamelogs,
       };
-      const rawFile = `.scratch/bga-replay-${tableId}-player-${sourcePlayerId}.json`;
+      const rawFile = path.join(
+        provenanceRoot,
+        `bga-replay-${tableId}-player-${sourcePlayerId}.json`,
+      );
       writePrivate(rawFile, raw);
       const rawText = fs.readFileSync(rawFile, 'utf8');
       let html = '';
       if (saveHtml) {
         html = await page.content();
-        const htmlFile = `.scratch/bga-replay-${tableId}-player-${sourcePlayerId}.html`;
+        const htmlFile = path.join(
+          provenanceRoot,
+          `bga-replay-${tableId}-player-${sourcePlayerId}.html`,
+        );
         fs.writeFileSync(htmlFile, html, { mode: 0o600 });
         fs.chmodSync(htmlFile, 0o600);
       }
@@ -277,7 +301,8 @@ async function captureView(context, replayUrl, tableId, sourcePlayerId, saveHtml
     } finally {
       await page.close();
     }
-  });
+    },
+  );
 }
 
 function mergedLogs(left, right) {
@@ -451,13 +476,14 @@ function convertCapture(tableId, info, selected, opponent, selectedPlayerId, opp
       || capture.replay.packets.length === 0) {
     throw new Error('Converted replay failed validation');
   }
-  const output = `training-games/bga/${tableId}.json`;
+  const output = path.join(captureRoot, `${tableId}.json`);
   writePrivate(output, capture);
   return { output, capture };
 }
 
 function existingCapture(tableId) {
-  const output = `training-games/bga/${tableId}.json`;
+  if (forceRecapture) return null;
+  const output = path.join(captureRoot, `${tableId}.json`);
   if (!fs.existsSync(output)) return null;
   const capture = JSON.parse(fs.readFileSync(output, 'utf8'));
   if (capture.kind !== 'seven-wonders-duel-bga-replay'
@@ -510,12 +536,12 @@ async function main() {
         manifest.games.push({
           ...historyGame,
           status: 'existing',
-          output: `training-games/bga/${tableId}.json`,
+          output: path.join(captureRoot, `${tableId}.json`),
           packets: existing.replay.packets.length,
           moves: new Set(existing.replay.packets.map(packet => packet.move_id)).size,
         });
         writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
-        console.log(`[existing] table=${tableId}`);
+        console.log(`[existing] table=${displayId(tableId)}`);
         continue;
       }
       let info;
@@ -530,10 +556,10 @@ async function main() {
         if (stopOnUnknownError) manifest.stopped_at = new Date().toISOString();
         writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
         if (stopOnUnknownError) {
-          console.log(`[stop] table=${tableId} table info unavailable: ${error.message}`);
+          console.log(`[stop] table=${displayId(tableId)} table info unavailable: ${error.message}`);
           break;
         }
-        console.log(`[skip] table=${tableId} table info unavailable: ${error.message}`);
+        console.log(`[skip] table=${displayId(tableId)} table info unavailable: ${error.message}`);
         continue;
       }
       const pantheon = String(info.options?.['105']?.value) === '1';
@@ -547,7 +573,7 @@ async function main() {
       if (info.game_name !== 'sevenwondersduel' || !pantheon || !agora) {
         manifest.games.push({ ...game, status: 'skipped_ruleset' });
         writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
-        console.log(`[skip] table=${tableId} pantheon=${pantheon} agora=${agora}`);
+        console.log(`[skip] table=${displayId(tableId)} pantheon=${pantheon} agora=${agora}`);
         continue;
       }
       const resultPlayers = info.result?.player ?? [];
@@ -560,7 +586,7 @@ async function main() {
           || !selectedPlayerId || !opponentInfo) {
         manifest.games.push({ ...game, status: 'skipped_replay_unavailable' });
         writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
-        console.log(`[skip] table=${tableId} replay unavailable`);
+        console.log(`[skip] table=${displayId(tableId)} replay unavailable`);
         continue;
       }
       const opponentId = String(opponentInfo.player_id);
@@ -580,7 +606,7 @@ async function main() {
           opponentUrl,
           tableId,
           opponentId,
-          false,
+          captureBothHtml,
         );
         const converted = convertCapture(
           tableId,
@@ -601,7 +627,7 @@ async function main() {
           player_logs_identical: converted.capture.integrity.player_logs_identical,
         });
         writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
-        console.log(`[captured] table=${tableId} packets=${converted.capture.replay.packets.length}`);
+        console.log(`[captured] table=${displayId(tableId)} packets=${converted.capture.replay.packets.length}`);
       } catch (error) {
         if (error.code === 'BGA_REPLAY_LIMIT') {
           manifest.games.push({
@@ -611,7 +637,7 @@ async function main() {
           });
           manifest.stopped_at = new Date().toISOString();
           writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
-          console.log(`[stop] table=${tableId} ${error.message}`);
+          console.log(`[stop] table=${displayId(tableId)} ${error.message}`);
           break;
         }
         if (stopOnUnknownError && error.message !== 'Terminal game state is missing') {
@@ -622,7 +648,7 @@ async function main() {
           });
           manifest.stopped_at = new Date().toISOString();
           writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
-          console.log(`[stop] table=${tableId} replay capture failed: ${error.message}`);
+          console.log(`[stop] table=${displayId(tableId)} replay capture failed: ${error.message}`);
           break;
         }
         manifest.games.push({
@@ -631,7 +657,7 @@ async function main() {
           error: error.message,
         });
         writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
-        console.log(`[skip] table=${tableId} replay capture failed: ${error.message}`);
+        console.log(`[skip] table=${displayId(tableId)} replay capture failed: ${error.message}`);
       }
       await sleep(500);
     }
