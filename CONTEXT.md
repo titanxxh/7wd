@@ -52,6 +52,22 @@ _Avoid_: 训练教师、Deep CFR baseline
 双方赛前 Elo 严格大于 1800、同时启用基础游戏、Pantheon 与 Agora、且以民事、军事、科学、政治或平局规则终局结束的 BGA 双视角私有回放；原始回放只作来源证据，转换后的 canonical 样本才能进入训练。
 _Avoid_: 高分对局、认输局、专家完整状态、PPO replay
 
+**迁移快照示范语料**:
+逐局原始来源文件已不可恢复、且不再从 BGA 重新抓取，但 consolidated 双视角回放已作为不可变迁移快照冻结，并通过内部完整性与完整游戏轨迹重建后获准只作专家动作 policy 监督与正则的示范语料；它不具有逐局原始来源证明，不能提供 value 标签，也不能承担模型选择或强度验收。
+_Avoid_: 原始 provenance 完整语料、依赖重新抓取证明的语料、回放结果 value 目标、未经验证的迁移 replay、正式评测集
+
+**示范 Policy 锚**:
+在示范 warm-start 结束后仍持续混入策略学习、只以专家合法动作约束 policy 的迁移快照示范样本；它用于限制自博弈策略遗忘，不提供 value、belief 或完整游戏强度证据。
+_Avoid_: replay value、训练教师、示范强度集、一次性 BC 数据
+
+**自博弈搜索轨迹**:
+同一冻结策略 generation 的每个决策都完成冻结搜索合同、且最终到达合法终局后形成的训练单位，其中根搜索 visit 分布提供 policy 目标，终局真实回报提供各决策行动玩家视角的 value 目标；任一中途失败、未完成或跨 generation 对局都不构成训练轨迹。
+_Avoid_: 单步搜索样本、未完成 episode、混合版本对局、search value 标签
+
+**训练混合合同**:
+唯一标识某个 checkpoint 所消费的示范划分与采样规则、自博弈 generation 窗口与权重、训练目标来源及相关规则和策略合同哈希的不可变数据合同；缺少其精确 manifest 的 checkpoint 不可复现。
+_Avoid_: 可变 replay buffer 配置、仅记录数据目录、checkpoint 附注
+
 **示范划分组**:
 同一无序玩家对阵的全部来源对局，以及每局的所有视角、兼容隐藏世界和派生决策样本；训练集与 held-out 集只能按该单位整体划分。
 _Avoid_: 单桌随机划分、单视角划分、决策行随机划分
@@ -61,8 +77,8 @@ _Avoid_: 单桌随机划分、单视角划分、决策行随机划分
 _Avoid_: 可复用 held-out、二次 held-out、调参集
 
 **恢复监督 held-out**:
-前一路线 no-go 后，在新语料版本中从此前未进入训练、选模或诊断的示范划分组预先冻结的评估集合；恢复训练合同和预算冻结前必须保持未读。
-_Avoid_: 重置 held-out、换 seed held-out、复用旧 held-out
+前一路线 no-go 后，在新语料版本中从此前未进入训练、选模或诊断的示范划分组预先冻结的评估集合；它只监测专家动作 policy 的泛化与遗忘，不提供完整游戏强度证据，且在恢复训练合同和预算冻结前必须保持未读。
+_Avoid_: 重置 held-out、换 seed held-out、复用旧 held-out、监督强度评测
 
 **训练轨迹等价**:
 一局 BGA 双视角回放的全部兼容隐藏世界，在每个专家决策产生相同的行动玩家 information-state tensor、legal-action mask 和唯一 canonical action ID，并到达同一规则终局；不要求 chance tape 或隐藏世界唯一。
@@ -79,3 +95,75 @@ _Avoid_: 共享表征解冻、Joint Policy+Value、新 Policy、PPO resume
 **OneStep 严格优胜候选**:
 在封存的 8192-root 双座位 Test 中，对 `one_step:v1` 的 paired 95% CI 下界严格大于 0.50，且两个座位 point estimate 均严格大于 0.50 的完整游戏策略。
 _Avoid_: OneStep 非劣候选、Validation 胜者、总分胜者
+
+**快速有效性试验**:
+在短时冻结资源预算内验证训练链是否产生可重复的完整游戏强度上升趋势，用来决定是否放大训练；它不是最终候选验收，也不能用监督拟合指标代替对局强度证据。
+_Avoid_: 完整训练、最终验收、loss 下降即有效
+
+**跨 seed 复现门禁**:
+在完全相同的冻结运行时、数据、模型、搜索、训练和评测合同下，只改变训练随机种子与自博弈轨迹，要求三个有效运行中至少两个独立满足快速有效性试验 Go，且剩余运行对起点与 OneStep 均不退化，才允许进入放大训练；结果以训练 seed 为独立单位报告，不把不同 seed 的 root 合并成虚假的大样本置信区间。基础设施故障属于 Invalid，修复后以原 seed 从头重跑，不计作 No-Go。
+_Avoid_: 单 seed 偶然成功、跨 seed root 池化、把 Invalid 算作 No-Go、改变合同后仍称复现
+
+**合格 seed 等额放大**:
+只把独立通过快速有效性试验 Go 的训练 seed 从原 t11 checkpoint 继续到同一冻结 generation 上限，所有合格 seed 获得相同自博弈局数和 learner update 数；不按快速结果挑选单一赢家，也不向领先 seed 追加预算。当前上限为总计 96 generations、24,576 局自博弈和 6,144 次自博弈 learner update，generation 数是硬预算，墙钟时间只用于排期。
+_Avoid_: 最佳 seed 追投、不同 seed 不等预算、按墙钟截断 generation、续训未 Go seed
+
+**同代完整局放大**:
+放大训练中的每局都从基础游戏加 Pantheon 和 Agora 的标准完整初始状态开始，双方固定使用同一 generation bundle；本轮不加入历史 checkpoint、OneStep 或弱 bot 对手，不按时代、奇迹、卡牌、胜利类型或中间状态组织 curriculum。跨代稳定性只由冻结的示范 Policy 锚和最近四代训练缓冲承担；若路线平台或退化，league/curriculum 必须作为新合同重新验证，不能在本轮中途启用。
+_Avoid_: 历史对手 league、规则子集课程、中间局面课程、同局混用 generation、平台后临时改分布
+
+**冻结训练搜索预算**:
+从快速有效性试验到 generation 96 始终使用同一 `rapid-search-v1` 教师搜索合同：16 个隐藏世界、256 次 PUCT simulation、最大选择深度 8、`c_puct=1.5`，并对每个合法根动作执行 256 次 tactical proof transition；不得根据 loss、趋势评测或训练 seed 临时调整。发布推理预算属于独立合同，不由训练预算自动决定。
+_Avoid_: 搜索预算 curriculum、自适应 simulation、按 seed 追投、把发布预算等同训练预算
+
+**终点 checkpoint 候选**:
+只有完成合格 seed 等额放大的 generation 96 checkpoint 才能进入最终选模；generation 22 至 95 的 checkpoint 只承担恢复、诊断和趋势报告，不得因中途峰值或后续 Validation 结果改列为候选。所有终点冻结后只选一个候选；若其 Validation 失败，不得回退到第二名或更早 checkpoint。
+_Avoid_: 中途峰值选模、提前停止、Validation 后补位、不同训练预算候选
+
+**发布搜索合同**:
+把冻结网络 artifact 与唯一的 CPU 推理搜索 profile 共同绑定为可评测、可交付的完整策略。当前 `release-search-v1` 使用 16 个隐藏世界、256 次 PUCT simulation、最大选择深度 8、`c_puct=1.5`、每个合法根动作 256 次 tactical proof transition、本地 TorchScript 引导和确定性 argmax；若它不满足发布性能门槛，本轮 No-Go，不得降预算或回退策略。
+_Avoid_: 多档发布预算选优、运行时预算开关、性能失败后降档、网络 artifact 单独作为候选
+
+**终点 Selection**:
+在所有 generation 96 终点及其发布搜索合同冻结后，使用一次性根域 `[60000,60511]` 与 OneStep 进行 512-root 双座位对战。候选必须达到 paired score 至少 0.55、paired 95% CI 下界严格大于 0.50、两个座位 point estimate 均严格大于 0.50 且无运行异常；多个合格者依次按 CI 下界、最弱座位、paired mean 和较小训练 seed 机械选出唯一候选。该根域打开后永久成为选模历史。
+_Avoid_: 查看单局后选模、重复使用 Selection、人工改排序、无人合格仍打开 Validation
+
+**唯一候选 fresh Validation**:
+终点 Selection 选出唯一完整策略后，使用此前未读的 `[60512,61535]` 进行 1024-root 双座位验收，完整对手矩阵为 OneStep、同 seed t11、Greedy 和 Uniform。两个全新输出目录必须在不改变策略的情况下完成相同协议，逐局 canonical result hash 完全一致；OneStep 和 t11 还需达到 paired score 至少 0.55，四个对手均要求 paired 95% CI 下界严格大于 0.50 且两个座位 point estimate 均严格大于 0.50。失败后不得换候选或修改策略。
+_Avoid_: Validation 选模、首轮后调参、失败后补位、只比较总分、复用旧 Validation
+
+**Test epoch v1 发布判定**:
+在终点 Selection 前以只追加协议冻结 `[40000,48191]`，唯一候选对 OneStep、同 seed t11、Greedy 和 Uniform 各执行 8192-root 双座位对战，并从全新目录确定性复跑；两次完整矩阵结束前不得查看中间结果。OneStep 必须满足严格优胜定义，t11 与 Greedy 的 paired 95% CI 下界和两个座位 point estimate 均严格大于 0.50，Uniform 的 paired CI 下界严格大于 0.70 且两个座位各自 CI 下界严格大于 0.65。打开后该 epoch 无论成败永久转为历史。
+_Avoid_: Test 调参、提前查看、早停、失败后复用 Test、只跑有利对手
+
+**神经搜索候选绑定**:
+以 `neural_search_deterministic` 类型把 generation 96 模型字节、TorchScript artifact、`FrozenPolicyBundle`、发布搜索合同、C++ runner binary、引擎与全部 schema/contract、训练数据和运行 manifest、Selection/正确性/性能/Validation 证据以及预注册 Test 协议共同绑定为唯一候选；`policy_id` 由完整 bundle hash 的前 16 个十六进制字符按无符号 64 位大端解析。绑定后任一组成变化都需要新的候选和未打开 Test epoch。
+_Avoid_: 只绑定 checkpoint、覆盖登记记录、评测后换 runner、旧 PPO kind、纯内建策略 kind
+
+**统一神经搜索 runner**:
+现有 `duel_evaluation_runner` 通过与旧 `--policy` 互斥的 `--policy-bundle PATH` 加载 canonical manifest 和 TorchScript artifact，在输出 ready 前验证全部 hash、shape、schema 与发布搜索合同；同一 binary 和 JSON-lines 协议同时承担评测、benchmark、SSH demo 与浏览器 UI。每局固定一个 bundle，本地发布不依赖 Python、CUDA、RPC 或网络服务，任何加载、logit、mask 或搜索错误都显式失败且不得回退 OneStep。
+_Avoid_: 第二套推理服务、热替换模型、Python sidecar、远程 GPU 服务、静默 fallback
+
+**神经搜索 CPU 性能门禁**:
+唯一候选在空闲 DGX Spark 上以 Torch intra-op/inter-op `1/1` 和 16 个固定 C++ 搜索 worker，对冻结的 125-state 完整扩展语料执行五个全新进程的历史重建加决策 benchmark；每轮 P95 不高于 500 ms、任一请求低于 5 s、peak RSS 低于 4 GiB且动作与 trace hash 一致。另以三个全新进程验证启动、bundle 校验、模型加载和首次完整请求均不高于 1 s；失败不得降搜索预算或换模型。
+_Avoid_: loaded benchmark、自动线程数、只测网络 forward、平均延迟代替 P95、性能失败后降档
+
+**Selection 前完整正确性门禁**:
+统一神经搜索 runner 与发布 bundle 格式冻结后、任何终点 Selection root 打开前执行的一次性昂贵验收：10,000-case eager/TorchScript/C++ parity、information-set closure 双跑、双方视角与 41 类动作、W01–W16、10 个 cross-wonder contracts、五类终局、全扩展流程、PHP/C++ 差分、非法动作原子性、100,000 局 stress、generator/Python/local/browser smoke、全部 enabled Clang 17 CTest 和 `pyspiel` 加载均须通过。之后改变模型导出、搜索、规则、runner 或 contract 会使证据失效。
+_Avoid_: 单个绿灯替代全门禁、Selection 后修 runner、loaded benchmark 并行、跳过扩展覆盖、系统 Python PPO
+
+**神经搜索 UI 发布项**:
+只有 candidate binding 对应的 Test 全部 Go 后，`neural-search:champion-v1` 才能在本地 UI 标记为已发布并成为新对局默认 AI；OneStep、Greedy、Uniform 和旧 PPO 保留作比较。保存对局固定 exact policy ID/hash，缺少原 bundle 时显式阻止恢复；重试只能以同一 bundle、历史和 decision index 执行。发布前必须用真实 C++ worker 完成双方座位完整对局以及 refresh、recovery、失败重试、迟到响应、原子 revision、支付与全扩展 browser/server 门禁。
+_Avoid_: Test 前标记发布、存档自动升级、失败后换 AI、只测 mock worker、浏览器接触隐藏状态
+
+**不可变神经搜索发布包**:
+以 bundle hash 命名的只读目录完整保存 runner、bundle、canonical release manifest、文件校验和、candidate binding、全部验收报告和本地复现命令；Test Go 且 UI 门禁通过后才原子激活。回滚显式停用该 bundle 并把新对局默认策略切回 OneStep，既不删除证据也不替进行中对局换策略；仅展示层修复可在重跑 UI 门禁后复用候选，任何请求语义、规则、模型、搜索、bundle、runner 或 contract 变化都需要新候选和新 Test epoch。
+_Avoid_: 覆盖发布目录、静默 fallback、删除失败证据、策略变化复用 Test、未验收即激活
+
+**封存评测链**:
+从多 seed 复现、等额放大、终点冻结、完整正确性门禁、Test 协议预注册、终点 Selection、唯一候选性能/UI 门禁、fresh Validation、candidate binding 到 Test 和发布的单向顺序；每步先生成不可变证据并停在 review checkpoint，No-Go 立即停止，Invalid 只按原合同重跑当前步，后续根域不得提前读取。
+_Avoid_: 跳级验收、失败补位、提前打开根域、中途换合同、未封存报告继续
+
+**神经网络引导信息集搜索策略**:
+只依赖行动玩家可见信息，以神经网络提供先验或局面估值，并在每次行动时执行固定资源预算、可复现的信息集搜索的完整游戏策略；训练搜索可以使用更大预算，但不改变发布策略的冻结推理合同。
+_Avoid_: 纯网络单步策略、裁判隐藏状态搜索、无限预算搜索

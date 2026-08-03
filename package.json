@@ -3,6 +3,8 @@
     "local": "node local/dev-server.mjs",
     "capture:bga": "node tools/ai/capture_bga_replay.cjs",
     "prototype:bga-canonical": ".venv/bin/python -m tools.ai.prototype_bga_canonical",
+    "prototype:ai-interface": "python3 tools/ai/prototypes/system_interface_tui.py",
+    "prototype:rapid-12h": "python3 tools/ai/prototypes/rapid_12h_tui.py",
     "check:bga-canonical": "PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python .venv/bin/python -m tools.ai.bga_canonical --golden",
     "freeze:bga-corpus": "PYTHONPATH=/tmp/seven-wonders-duel-clang/open_spiel-build/python .venv/bin/python -m tools.ai.bga_canonical --corpus",
     "check:local": "node --check local/ai-session.mjs && node --check local/ai-recovery.mjs && node --check local/ai-worker.mjs && node --check local/ai-first-turn-smoke.mjs && node --check local/bga-replay.mjs && node --check local/dev-server.mjs && node --check local/runtime-client.mjs && node --check local/browser-session.mjs && node --check local/notification-flow.mjs && node --check local/local-smoke.mjs && node --check local/browser-smoke.mjs && node --check local/bga-shim.js && node --check local/boot.js",
