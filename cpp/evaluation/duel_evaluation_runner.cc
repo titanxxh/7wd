@@ -24,6 +24,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "cpp/ai/frozen_policy_bundle.h"
 #include "cpp/bots/duel_bots.h"
 #include "cpp/evaluation/protocol.h"
 #include "cpp/game/seven_wonders_duel.h"
@@ -1053,13 +1054,40 @@ Json CheckAtomicPayment(
   };
 }
 
+Json CheckFrozenPolicyBundle(
+    const std::map<std::string, std::string>& arguments) {
+  duel::ai::FrozenPolicyBundle bundle =
+      duel::ai::FrozenPolicyBundle::Open(Required(arguments, "policy-bundle"));
+  const duel::ai::FrozenPolicyIdentity& identity = bundle.identity();
+  return {
+      {"ok", true},
+      {"candidate_kind", identity.candidate_kind},
+      {"algorithm_id", identity.algorithm_id},
+      {"policy_id", std::to_string(identity.policy_id)},
+      {"policy_hash", identity.bundle_sha256},
+      {"policy_contract_sha256", identity.bundle_sha256},
+      {"policy_token", identity.bundle_path.string()},
+      {"search_contract", identity.search_contract},
+      {"generation", identity.generation},
+      {"run_seed", identity.run_seed},
+      {"information_state_size", bundle.information_state_size()},
+      {"action_count", bundle.action_count()},
+  };
+}
+
 }
 
 int main(int argc, char** argv) {
   try {
     at::set_num_threads(1);
+    at::set_num_interop_threads(1);
     const auto arguments = ParseArguments(argc, argv);
     const std::string* mode = Optional(arguments, "mode");
+    if (mode && *mode == "bundle-contract") {
+      CheckArgumentNames(arguments, {"mode", "policy-bundle"});
+      std::cout << CheckFrozenPolicyBundle(arguments).dump() << '\n';
+      return 0;
+    }
     if (mode && *mode == "serve") {
       CheckArgumentNames(
           arguments, {"mode", "policy", "policy-id", "policy-hash"});

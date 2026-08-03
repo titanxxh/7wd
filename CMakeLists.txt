@@ -230,6 +230,7 @@ if(SEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER)
   find_package(Torch REQUIRED CONFIG)
   add_executable(
     duel_evaluation_runner
+    cpp/ai/frozen_policy_bundle.cc
     cpp/evaluation/duel_evaluation_runner.cc
     cpp/bots/duel_belief.cc
     cpp/bots/duel_bots.cc
@@ -271,6 +272,13 @@ if(SEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER)
     COMMAND
       "${Python3_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/tools/ai/check_runner_policy_contracts.py"
+      "$<TARGET_FILE:duel_evaluation_runner>"
+  )
+  add_test(
+    NAME duel_frozen_policy_bundle_contract_test
+    COMMAND
+      "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/tools/ai/check_frozen_policy_bundle.py"
       "$<TARGET_FILE:duel_evaluation_runner>"
   )
 endif()
