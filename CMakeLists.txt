@@ -231,6 +231,7 @@ if(SEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER)
   add_executable(
     duel_evaluation_runner
     cpp/ai/frozen_policy_bundle.cc
+    cpp/ai/unix_neural_inference_route.cc
     cpp/evaluation/duel_evaluation_runner.cc
     cpp/bots/duel_belief.cc
     cpp/bots/duel_bots.cc

@@ -2,37 +2,60 @@
 
 #include <torch/script.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <map>
 #include <memory>
+#include <numeric>
+#include <optional>
+#include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
+#include "cpp/bots/duel_search.h"
+#include "cpp/evaluation/protocol.h"
 #include "cpp/game/seven_wonders_duel.h"
 
 namespace duel::ai {
 namespace {
 
 namespace game = open_spiel::seven_wonders_duel;
+namespace protocol = ::duel::evaluation;
 using Json = nlohmann::json;
 
-constexpr int kBundleSchemaVersion = 1;
+constexpr int kBundleSchemaVersion = 2;
 constexpr std::string_view kCandidateKind = "neural_search_deterministic";
 constexpr std::string_view kAlgorithmId = "da_is_exit_v1";
 constexpr std::string_view kModelFile = "policy.ts";
 constexpr std::string_view kModelArchitecture = "dense-resmlp-v1";
 constexpr std::string_view kSearchContract = "release-search-v1";
+constexpr std::size_t kBeliefWorlds = 16;
+constexpr std::uint64_t kSimulations = 256;
+constexpr std::uint64_t kMaximumChoiceDepth = 8;
+constexpr double kCPuct = 1.5;
+constexpr std::uint64_t kProofTransitionsPerRootAction = 256;
+constexpr std::size_t kSearchWorkers = 16;
+constexpr std::uint64_t kSimulationsPerWorker =
+    kSimulations / kSearchWorkers;
+static_assert(kSimulations % kSearchWorkers == 0);
 
 constexpr std::array<std::uint32_t, 64> kSha256Constants{
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b,
@@ -240,18 +263,64 @@ void RequireEqual(const Json& value, const Json& expected,
 
 Json ExpectedSearch() {
   return {{"id", kSearchContract},
-          {"belief_worlds", 16},
-          {"simulations", 256},
-          {"maximum_choice_depth", 8},
-          {"c_puct", 1.5},
-          {"proof_transitions_per_root_action", 256},
+          {"belief_worlds", kBeliefWorlds},
+          {"simulations", kSimulations},
+          {"maximum_choice_depth", kMaximumChoiceDepth},
+          {"c_puct", kCPuct},
+          {"proof_transitions_per_root_action",
+           kProofTransitionsPerRootAction},
           {"root_actions", "all"},
           {"selection", "argmax_visits"},
-          {"search_workers", 16}};
+          {"search_workers", kSearchWorkers}};
+}
+
+Json SealContract(Json value) {
+  value["contract_sha256"] = Sha256String(value.dump());
+  return value;
+}
+
+Json ExpectedBeliefProposal() {
+  return SealContract({
+      {"id", "observation-closed-proposal-v1"},
+      {"boundary", "acting-player-information-state"},
+      {"sampler", "observation-closed-v1"},
+      {"world_limit", kBeliefWorlds},
+      {"small_domain", "enumerate-all-compatible-worlds"},
+      {"large_domain", "deterministic-unique-up-to-16"},
+      {"weights", "uniform-over-returned-worlds"},
+      {"world_id", "duel-belief-world-v3"},
+      {"belief_hash", "duel-conditioned-determinization-v2"},
+      {"policy_conditioned", false},
+  });
+}
+
+Json ExpectedRng() {
+  return SealContract({
+      {"id", "neural-search-splitmix64-v1"},
+      {"algorithm", "splitmix64"},
+      {"search_schedule", "fixed-worker-stride-v1"},
+      {"belief_lane", "policy-id-knowledge-hash-simulation-index-v1"},
+      {"chance_lane",
+       "policy-id-knowledge-hash-simulation-index-descriptor-ordinal-v1"},
+      {"route_request_id",
+       "game-seed-decision-index-worker-simulation-v1"},
+      {"root_tie_break", "maximum-visits-lowest-action-v1"},
+  });
+}
+
+Json ExpectedTargets() {
+  return SealContract({
+      {"id", "da-is-exit-targets-v1"},
+      {"demonstration_policy", "masked-expert-action-only"},
+      {"self_play_policy",
+       "full-root-visit-distribution-divided-by-256"},
+      {"value", "complete-terminal-return-actor-perspective-only"},
+      {"belief", "absent-v1"},
+  });
 }
 
 Json ExpectedContracts() {
-  return {
+  Json contracts{
       {"state_schema_sha256", game::kStateSchemaSha256},
       {"observation_schema_sha256", game::kObservationSchemaSha256},
       {"action_registry_sha256", game::kGameActionRegistrySha256},
@@ -259,6 +328,8 @@ Json ExpectedContracts() {
       {"material_sha256", game::generated::kMaterialSha256},
       {"wonder_contract_sha256", game::generated::kWonderContractSha256},
   };
+  contracts["rules_contract_sha256"] = Sha256String(contracts.dump());
+  return contracts;
 }
 
 void ValidateModelOutput(torch::jit::Module& module) {
@@ -305,13 +376,692 @@ void ValidateModelOutput(torch::jit::Module& module) {
   }
 }
 
+std::vector<open_spiel::Action> SortedLegalActions(
+    const game::DuelState& state) {
+  std::vector<open_spiel::Action> legal = state.LegalActions();
+  std::sort(legal.begin(), legal.end());
+  return legal;
+}
+
+std::unique_ptr<game::DuelState> CloneState(const game::DuelState& state) {
+  std::unique_ptr<open_spiel::State> clone = state.Clone();
+  auto* duel_state = dynamic_cast<game::DuelState*>(clone.release());
+  if (!duel_state) {
+    throw std::runtime_error("neural search clone is not a duel state");
+  }
+  return std::unique_ptr<game::DuelState>(duel_state);
+}
+
+struct SearchMetrics {
+  std::uint64_t expanded_nodes = 0;
+  std::uint64_t inference_calls = 0;
+  std::uint64_t chance_samples = 0;
+  std::uint64_t maximum_choice_depth = 0;
+  std::uint64_t maximum_transition_count = 0;
+  std::set<std::tuple<std::uint64_t, std::uint64_t, open_spiel::Action>>
+      chance_outcomes;
+};
+
+struct GuideOutput {
+  std::vector<double> priors;
+  std::array<double, 2> values;
+};
+
+struct SearchAction {
+  open_spiel::Action action;
+  double prior;
+  std::uint64_t visits = 0;
+  double value_sum = 0;
+};
+
+struct SearchNode {
+  open_spiel::Player player;
+  std::vector<open_spiel::Action> legal_actions;
+  std::vector<SearchAction> actions;
+  std::uint64_t visits = 0;
+};
+
+using SearchKey = std::pair<open_spiel::Player, std::string>;
+using SearchTree = std::map<SearchKey, SearchNode>;
+
+struct SearchPathEntry {
+  SearchNode* node;
+  std::size_t action_index;
+};
+
+struct WorkerResult {
+  std::vector<SearchAction> root_actions;
+  SearchMetrics metrics;
+};
+
+class TorchScriptInferenceRoute final : public NeuralInferenceRoute {
+ public:
+  explicit TorchScriptInferenceRoute(
+      std::shared_ptr<torch::jit::Module> model)
+      : model_(std::move(model)) {
+    if (!model_) throw std::invalid_argument("TorchScript route model is null");
+  }
+
+  NeuralGuideOutput Evaluate(NeuralGuideRequest request) override {
+    if (request.information_state.size() !=
+            game::kInformationStateTensorSize ||
+        request.legal_mask.size() != game::kNumDistinctActions) {
+      throw std::runtime_error("TorchScript route request shape is invalid");
+    }
+    torch::Tensor information =
+        torch::from_blob(request.information_state.data(),
+                         {1, game::kInformationStateTensorSize},
+                         torch::TensorOptions().dtype(torch::kFloat32))
+            .clone();
+    torch::Tensor legal_mask =
+        torch::from_blob(request.legal_mask.data(),
+                         {1, game::kNumDistinctActions},
+                         torch::TensorOptions().dtype(torch::kUInt8))
+            .to(torch::kBool)
+            .clone();
+    torch::NoGradGuard no_grad;
+    torch::jit::IValue output = model_->forward({information, legal_mask});
+    if (!output.isTuple() || output.toTuple()->elements().size() != 2) {
+      throw std::runtime_error(
+          "TorchScript route output must be a policy/value pair");
+    }
+    const auto& elements = output.toTuple()->elements();
+    if (!elements[0].isTensor() || !elements[1].isTensor()) {
+      throw std::runtime_error("TorchScript route outputs must be tensors");
+    }
+    torch::Tensor logits =
+        elements[0].toTensor().to(torch::kCPU).contiguous();
+    torch::Tensor values =
+        elements[1].toTensor().to(torch::kCPU).contiguous();
+    if (logits.scalar_type() != torch::kFloat32 ||
+        values.scalar_type() != torch::kFloat32 ||
+        logits.sizes() !=
+            torch::IntArrayRef({1, game::kNumDistinctActions}) ||
+        values.sizes() != torch::IntArrayRef({1}) ||
+        !torch::isfinite(logits).all().item<bool>() ||
+        !torch::isfinite(values).all().item<bool>()) {
+      throw std::runtime_error("TorchScript route output is invalid");
+    }
+    const float* data = logits.data_ptr<float>();
+    return {std::vector<float>(data, data + game::kNumDistinctActions),
+            values.data_ptr<float>()[0]};
+  }
+
+ private:
+  std::shared_ptr<torch::jit::Module> model_;
+};
+
+class SearchEngine final {
+ public:
+  SearchEngine(const NeuralPolicyContract& contract,
+               std::shared_ptr<NeuralInferenceRoute> route,
+               std::uint64_t game_seed, std::uint64_t decision_index,
+               NeuralSearchExecution execution)
+      : contract_(contract), route_(std::move(route)),
+        game_seed_(game_seed), decision_index_(decision_index),
+        execution_(execution) {
+    if (!route_) throw std::invalid_argument("neural inference route is null");
+  }
+
+  FrozenPolicyDecision Decide(const game::DuelState& input) {
+    if (input.IsTerminal() || input.IsChanceNode()) {
+      throw std::invalid_argument(
+          "frozen policy requires a duel player decision node");
+    }
+    const open_spiel::Player root_player = input.CurrentPlayer();
+    const std::vector<open_spiel::Action> legal =
+        SortedLegalActions(input);
+    if (legal.empty()) {
+      throw std::runtime_error("frozen policy has no legal action");
+    }
+    std::vector<game::WeightedWorld> worlds =
+        game::SampleValidatedBelief(input, root_player, kBeliefWorlds);
+    if (worlds.empty() || worlds.size() > kBeliefWorlds) {
+      throw std::runtime_error("neural search belief count is invalid");
+    }
+    const std::uint64_t knowledge_hash =
+        game::KnowledgeHash(input, root_player);
+    const std::uint64_t belief_hash = game::BeliefHash(worlds);
+    const std::vector<game::RootTacticalResult> proofs =
+        game::ProveRootTacticalActions(
+            root_player, legal, worlds,
+            kProofTransitionsPerRootAction);
+    if (proofs.size() != legal.size()) {
+      throw std::runtime_error("root tactical proof size is invalid");
+    }
+
+    const bool has_win = std::any_of(
+        proofs.begin(), proofs.end(), [](const auto& proof) {
+          return proof.proof ==
+                 game::RootTacticalProof::kProvenImmediateWin;
+        });
+    const bool has_non_loss = std::any_of(
+        proofs.begin(), proofs.end(), [](const auto& proof) {
+          return proof.proof !=
+                 game::RootTacticalProof::kProvenImmediateLoss;
+        });
+    std::vector<open_spiel::Action> retained;
+    for (const game::RootTacticalResult& proof : proofs) {
+      if ((has_win &&
+           proof.proof ==
+               game::RootTacticalProof::kProvenImmediateWin) ||
+          (!has_win &&
+           (!has_non_loss ||
+            proof.proof !=
+                game::RootTacticalProof::kProvenImmediateLoss))) {
+        retained.push_back(proof.action);
+      }
+    }
+    if (retained.empty()) {
+      throw std::runtime_error("root tactical proof removed every action");
+    }
+
+    SearchMetrics root_metrics;
+    const GuideOutput root_guide = Evaluate(input, legal, root_metrics);
+    const SearchNode root_node =
+        BuildNode(root_player, legal, retained, root_guide);
+    const SearchKey root_key{
+        root_player, input.InformationStateString(root_player)};
+    std::array<std::optional<WorkerResult>, kSearchWorkers> results;
+    std::array<std::exception_ptr, kSearchWorkers> errors{};
+    if (execution_ == NeuralSearchExecution::kParallelRelease) {
+      std::vector<std::thread> workers;
+      workers.reserve(kSearchWorkers);
+      for (std::size_t worker = 0; worker < kSearchWorkers; ++worker) {
+        workers.emplace_back([&, worker] {
+          try {
+            results[worker] = RunWorker(
+                worlds, root_key, root_node, knowledge_hash, worker);
+          } catch (...) {
+            errors[worker] = std::current_exception();
+          }
+        });
+      }
+      for (std::thread& worker : workers) worker.join();
+    } else {
+      for (std::size_t worker = 0; worker < kSearchWorkers; ++worker) {
+        try {
+          results[worker] = RunWorker(
+              worlds, root_key, root_node, knowledge_hash, worker);
+        } catch (...) {
+          errors[worker] = std::current_exception();
+        }
+      }
+    }
+    for (const std::exception_ptr& error : errors) {
+      if (error) std::rethrow_exception(error);
+    }
+
+    std::vector<SearchAction> aggregate = root_node.actions;
+    for (SearchAction& action : aggregate) {
+      action.visits = 0;
+      action.value_sum = 0;
+    }
+    SearchMetrics metrics = root_metrics;
+    for (std::size_t worker = 0; worker < kSearchWorkers; ++worker) {
+      if (!results[worker] ||
+          results[worker]->root_actions.size() != aggregate.size()) {
+        throw std::runtime_error("neural search worker result is invalid");
+      }
+      for (std::size_t index = 0; index < aggregate.size(); ++index) {
+        const SearchAction& source =
+            results[worker]->root_actions[index];
+        if (source.action != aggregate[index].action) {
+          throw std::runtime_error(
+              "neural search worker root actions differ");
+        }
+        aggregate[index].visits += source.visits;
+        aggregate[index].value_sum += source.value_sum;
+      }
+      MergeMetrics(metrics, results[worker]->metrics);
+    }
+    const std::uint64_t total_visits = std::accumulate(
+        aggregate.begin(), aggregate.end(), std::uint64_t{0},
+        [](std::uint64_t total, const SearchAction& action) {
+          return total + action.visits;
+        });
+    if (total_visits != kSimulations) {
+      throw std::runtime_error("neural search simulation count is invalid");
+    }
+    const SearchAction* selected = &aggregate.front();
+    for (const SearchAction& action : aggregate) {
+      if (action.visits > selected->visits ||
+          (action.visits == selected->visits &&
+           action.action < selected->action)) {
+        selected = &action;
+      }
+    }
+
+    Json root_actions = Json::array();
+    std::vector<NeuralRootAction> targets;
+    targets.reserve(legal.size());
+    for (std::size_t index = 0; index < legal.size(); ++index) {
+      const auto found = std::lower_bound(
+          aggregate.begin(), aggregate.end(), legal[index],
+          [](const SearchAction& action, open_spiel::Action value) {
+            return action.action < value;
+          });
+      const bool was_retained =
+          found != aggregate.end() && found->action == legal[index];
+      const double search_prior = was_retained ? found->prior : 0.0;
+      const double value_mean =
+          !was_retained || found->visits == 0
+              ? 0.0
+              : found->value_sum / static_cast<double>(found->visits);
+      const std::uint64_t visits = was_retained ? found->visits : 0;
+      const std::string proof(
+          game::RootTacticalProofName(proofs[index].proof));
+      root_actions.push_back({
+          {"action", legal[index]},
+          {"prior", root_guide.priors[index]},
+          {"proof", proof},
+          {"proof_transitions", proofs[index].transitions},
+          {"retained", was_retained},
+          {"search_prior", search_prior},
+          {"value_mean", value_mean},
+          {"visits", visits},
+      });
+      targets.push_back({legal[index], root_guide.priors[index], proof,
+                         proofs[index].transitions, was_retained,
+                         search_prior, value_mean, visits});
+    }
+    const Json trace{
+        {"action", selected->action},
+        {"algorithm_id", contract_.algorithm_id},
+        {"belief_hash", belief_hash},
+        {"belief_worlds", worlds.size()},
+        {"c_puct", kCPuct},
+        {"chance_samples", metrics.chance_samples},
+        {"distinct_chance_outcomes", metrics.chance_outcomes.size()},
+        {"expanded_nodes", metrics.expanded_nodes},
+        {"inference_calls", metrics.inference_calls},
+        {"knowledge_hash", knowledge_hash},
+        {"maximum_choice_depth", metrics.maximum_choice_depth},
+        {"maximum_transition_count", metrics.maximum_transition_count},
+        {"policy_hash", contract_.policy_sha256},
+        {"policy_id", std::to_string(contract_.policy_id)},
+        {"proof_transitions_per_root_action",
+         kProofTransitionsPerRootAction},
+        {"root_actions", std::move(root_actions)},
+        {"search_contract", contract_.search_contract},
+        {"search_workers", kSearchWorkers},
+        {"selection", "argmax_visits"},
+        {"simulation_schedule", "fixed-worker-stride-v1"},
+        {"simulations", kSimulations},
+    };
+    return {selected->action, std::move(targets), trace.dump()};
+  }
+
+ private:
+  GuideOutput Evaluate(const game::DuelState& state,
+                       const std::vector<open_spiel::Action>& legal,
+                       SearchMetrics& metrics, int search_worker = -1,
+                       std::uint64_t simulation_index = 0) {
+    const open_spiel::Player player = state.CurrentPlayer();
+    std::vector<float> information = state.InformationStateTensor(player);
+    if (information.size() != game::kInformationStateTensorSize) {
+      throw std::runtime_error(
+          "neural search information state size mismatch");
+    }
+    std::vector<bool> is_legal(game::kNumDistinctActions, false);
+    std::vector<std::uint8_t> legal_mask(game::kNumDistinctActions, 0);
+    for (open_spiel::Action action : legal) {
+      if (action < 0 || action >= game::kNumDistinctActions ||
+          is_legal[action]) {
+        throw std::runtime_error("neural search legal action is invalid");
+      }
+      is_legal[action] = true;
+      legal_mask[action] = 1;
+    }
+    NeuralGuideOutput output = route_->Evaluate(
+        {game_seed_, decision_index_, search_worker, simulation_index,
+         std::move(information), std::move(legal_mask)});
+    ++metrics.inference_calls;
+    if (output.masked_policy_logits.size() != game::kNumDistinctActions ||
+        !std::isfinite(output.actor_value)) {
+      throw std::runtime_error("neural guide runtime output is invalid");
+    }
+    std::vector<double> legal_logits;
+    legal_logits.reserve(legal.size());
+    for (int action = 0; action < game::kNumDistinctActions; ++action) {
+      const double logit = output.masked_policy_logits[action];
+      if (!std::isfinite(logit)) {
+        throw std::runtime_error("neural guide policy logit is not finite");
+      }
+      if (is_legal[action]) {
+        if (logit <= -1.0e8) {
+          throw std::runtime_error(
+              "TorchScript bundle masks a legal policy logit");
+        }
+        legal_logits.push_back(logit);
+      } else if (logit > -1.0e8) {
+        throw std::runtime_error(
+            "TorchScript bundle exposes an illegal policy logit");
+      }
+    }
+    const double maximum =
+        *std::max_element(legal_logits.begin(), legal_logits.end());
+    std::vector<double> priors;
+    priors.reserve(legal_logits.size());
+    double total = 0;
+    for (double logit : legal_logits) {
+      const double prior = std::exp(logit - maximum);
+      priors.push_back(prior);
+      total += prior;
+    }
+    if (!std::isfinite(total) || total <= 0) {
+      throw std::runtime_error("TorchScript bundle priors are invalid");
+    }
+    for (double& prior : priors) prior /= total;
+    const double actor_value = output.actor_value;
+    if (actor_value < -1.0 || actor_value > 1.0) {
+      throw std::runtime_error(
+          "TorchScript bundle value is outside [-1, 1]");
+    }
+    return {std::move(priors),
+            player == 0
+                ? std::array<double, 2>{actor_value, -actor_value}
+                : std::array<double, 2>{-actor_value, actor_value}};
+  }
+
+  SearchNode BuildNode(
+      open_spiel::Player player,
+      const std::vector<open_spiel::Action>& legal,
+      const std::vector<open_spiel::Action>& retained,
+      const GuideOutput& guide) const {
+    if (guide.priors.size() != legal.size() || retained.empty()) {
+      throw std::runtime_error("neural search guide size is invalid");
+    }
+    SearchNode node{player, legal, {}, 0};
+    double retained_total = 0;
+    for (std::size_t index = 0; index < legal.size(); ++index) {
+      if (std::binary_search(retained.begin(), retained.end(), legal[index])) {
+        retained_total += guide.priors[index];
+      }
+    }
+    if (!std::isfinite(retained_total) || retained_total <= 0) {
+      throw std::runtime_error("neural search retained prior is invalid");
+    }
+    for (std::size_t index = 0; index < legal.size(); ++index) {
+      if (std::binary_search(retained.begin(), retained.end(), legal[index])) {
+        node.actions.push_back(
+            {legal[index], guide.priors[index] / retained_total});
+      }
+    }
+    return node;
+  }
+
+  std::size_t SelectAction(SearchNode& node) const {
+    std::size_t selected = 0;
+    double selected_score = -std::numeric_limits<double>::infinity();
+    const double parent =
+        std::sqrt(static_cast<double>(node.visits) + 1.0);
+    for (std::size_t index = 0; index < node.actions.size(); ++index) {
+      const SearchAction& action = node.actions[index];
+      const double mean = action.visits == 0
+                              ? 0.0
+                              : action.value_sum /
+                                    static_cast<double>(action.visits);
+      const double score =
+          mean + kCPuct * action.prior * parent /
+                     (static_cast<double>(action.visits) + 1.0);
+      if (!std::isfinite(score)) {
+        throw std::runtime_error("neural search PUCT score is invalid");
+      }
+      if (index == 0 || score > selected_score ||
+          (score == selected_score &&
+           action.action < node.actions[selected].action)) {
+        selected = index;
+        selected_score = score;
+      }
+    }
+    return selected;
+  }
+
+  void ApplyAction(game::DuelState& state, open_spiel::Action action,
+                   std::uint64_t& transitions) const {
+    if (transitions >= game::kMaxGameLength) {
+      throw std::runtime_error("neural search transition guard exhausted");
+    }
+    const std::vector<open_spiel::Action> legal =
+        SortedLegalActions(state);
+    if (!std::binary_search(legal.begin(), legal.end(), action)) {
+      throw std::runtime_error("neural search selected an illegal action");
+    }
+    state.ApplyAction(action);
+    ++transitions;
+  }
+
+  void AdvanceToChoiceBoundary(game::DuelState& state,
+                               std::uint64_t knowledge_hash,
+                               std::uint64_t simulation_index,
+                               std::uint64_t& chance_ordinal,
+                               std::uint64_t& transitions,
+                               SearchMetrics& metrics) const {
+    while (!state.IsTerminal()) {
+      if (state.IsChanceNode()) {
+        const std::optional<game::ChanceDescriptor> descriptor =
+            state.CurrentChanceDescriptor();
+        if (!descriptor) {
+          throw std::runtime_error(
+              "neural search chance node has no descriptor");
+        }
+        open_spiel::ActionsAndProbs outcomes = state.ChanceOutcomes();
+        std::sort(outcomes.begin(), outcomes.end());
+        std::vector<double> probabilities;
+        probabilities.reserve(outcomes.size());
+        for (const auto& [action, probability] : outcomes) {
+          static_cast<void>(action);
+          probabilities.push_back(probability);
+        }
+        const std::uint64_t word = protocol::IsmctsChanceWord(
+            contract_.policy_id, knowledge_hash, simulation_index,
+            static_cast<std::uint64_t>(descriptor->scope),
+            descriptor->invocation_index, chance_ordinal,
+            descriptor->sorted_material_ids);
+        const open_spiel::Action action =
+            outcomes[protocol::SampleIndex(
+                         probabilities, protocol::UnitInterval(word))]
+                .first;
+        metrics.chance_outcomes.emplace(
+            static_cast<std::uint64_t>(descriptor->scope),
+            descriptor->invocation_index, action);
+        ++metrics.chance_samples;
+        ApplyAction(state, action, transitions);
+        ++chance_ordinal;
+        continue;
+      }
+      const std::vector<open_spiel::Action> legal =
+          SortedLegalActions(state);
+      if (legal.empty()) {
+        throw std::runtime_error(
+            "neural search reached an empty player node");
+      }
+      if (legal.size() > 1) return;
+      ApplyAction(state, legal.front(), transitions);
+    }
+  }
+
+  WorkerResult RunWorker(
+      const std::vector<game::WeightedWorld>& worlds,
+      const SearchKey& root_key, const SearchNode& root_node,
+      std::uint64_t knowledge_hash, std::size_t worker) {
+    SearchTree tree;
+    tree.emplace(root_key, root_node);
+    SearchMetrics metrics;
+    std::vector<double> world_weights;
+    world_weights.reserve(worlds.size());
+    for (const game::WeightedWorld& world : worlds) {
+      world_weights.push_back(world.weight);
+    }
+    for (std::uint64_t local = 0; local < kSimulationsPerWorker; ++local) {
+      const std::uint64_t simulation_index =
+          local * kSearchWorkers + worker;
+      const std::size_t world_index = protocol::SampleIndex(
+          world_weights,
+          protocol::UnitInterval(protocol::IsmctsBeliefWord(
+              contract_.policy_id, knowledge_hash, simulation_index)));
+      std::unique_ptr<game::DuelState> state =
+          CloneState(*worlds[world_index].state);
+      std::vector<SearchPathEntry> path;
+      std::uint64_t choice_depth = 0;
+      std::uint64_t chance_ordinal = 0;
+      std::uint64_t transitions = 0;
+      std::array<double, 2> leaf{};
+      while (true) {
+        if (state->IsTerminal() || state->IsChanceNode()) {
+          throw std::runtime_error(
+              "neural search simulation lost its choice boundary");
+        }
+        const open_spiel::Player player = state->CurrentPlayer();
+        const SearchKey key{player, state->InformationStateString(player)};
+        const std::vector<open_spiel::Action> legal =
+            SortedLegalActions(*state);
+        auto found = tree.find(key);
+        if (found == tree.end()) {
+          const GuideOutput guide = Evaluate(
+              *state, legal, metrics, static_cast<int>(worker),
+              simulation_index);
+          SearchNode node = BuildNode(player, legal, legal, guide);
+          tree.emplace(key, std::move(node));
+          ++metrics.expanded_nodes;
+          leaf = guide.values;
+          break;
+        }
+        SearchNode& node = found->second;
+        if (node.player != player || node.legal_actions != legal) {
+          throw std::runtime_error(
+              "neural search information key changed legal actions");
+        }
+        const std::size_t action_index = SelectAction(node);
+        path.push_back({&node, action_index});
+        ApplyAction(*state, node.actions[action_index].action, transitions);
+        ++choice_depth;
+        AdvanceToChoiceBoundary(
+            *state, knowledge_hash, simulation_index, chance_ordinal,
+            transitions, metrics);
+        metrics.maximum_choice_depth =
+            std::max(metrics.maximum_choice_depth, choice_depth);
+        metrics.maximum_transition_count =
+            std::max(metrics.maximum_transition_count, transitions);
+        if (state->IsTerminal()) {
+          const std::vector<double> returns = state->Returns();
+          if (returns.size() != 2 || !std::isfinite(returns[0]) ||
+              !std::isfinite(returns[1])) {
+            throw std::runtime_error(
+                "neural search terminal value is invalid");
+          }
+          leaf = {returns[0], returns[1]};
+          break;
+        }
+        if (choice_depth >= kMaximumChoiceDepth) {
+          leaf = Evaluate(
+                     *state, SortedLegalActions(*state), metrics,
+                     static_cast<int>(worker), simulation_index)
+                     .values;
+          break;
+        }
+      }
+      for (const SearchPathEntry& entry : path) {
+        SearchAction& action = entry.node->actions[entry.action_index];
+        ++action.visits;
+        action.value_sum += leaf[entry.node->player];
+        ++entry.node->visits;
+      }
+    }
+    const auto root = tree.find(root_key);
+    if (root == tree.end() ||
+        root->second.visits != kSimulationsPerWorker) {
+      throw std::runtime_error("neural search root visit count is invalid");
+    }
+    return {root->second.actions, std::move(metrics)};
+  }
+
+  static void MergeMetrics(SearchMetrics& target,
+                           const SearchMetrics& source) {
+    target.expanded_nodes += source.expanded_nodes;
+    target.inference_calls += source.inference_calls;
+    target.chance_samples += source.chance_samples;
+    target.maximum_choice_depth =
+        std::max(target.maximum_choice_depth,
+                 source.maximum_choice_depth);
+    target.maximum_transition_count =
+        std::max(target.maximum_transition_count,
+                 source.maximum_transition_count);
+    target.chance_outcomes.insert(source.chance_outcomes.begin(),
+                                  source.chance_outcomes.end());
+  }
+
+  NeuralPolicyContract contract_;
+  std::shared_ptr<NeuralInferenceRoute> route_;
+  std::uint64_t game_seed_;
+  std::uint64_t decision_index_;
+  NeuralSearchExecution execution_;
+};
+
 }  // namespace
+
+struct NeuralInformationSetSearchGame::Impl {
+  NeuralPolicyContract contract;
+  std::uint64_t game_seed;
+  std::shared_ptr<NeuralInferenceRoute> route;
+  NeuralSearchExecution execution;
+  std::uint64_t decision_count = 0;
+};
+
+NeuralInformationSetSearchGame NeuralInformationSetSearchGame::Open(
+    NeuralPolicyContract contract, std::uint64_t game_seed,
+    std::shared_ptr<NeuralInferenceRoute> route,
+    NeuralSearchExecution execution) {
+  if (contract.policy_sha256.size() != 64 ||
+      contract.algorithm_id.empty() || contract.search_contract.empty() ||
+      !route) {
+    throw std::invalid_argument(
+        "neural information-set search contract is invalid");
+  }
+  return NeuralInformationSetSearchGame(std::make_unique<Impl>(Impl{
+      std::move(contract), game_seed, std::move(route), execution, 0}));
+}
+
+NeuralInformationSetSearchGame::NeuralInformationSetSearchGame(
+    std::unique_ptr<Impl> impl)
+    : impl_(std::move(impl)) {}
+
+NeuralInformationSetSearchGame::NeuralInformationSetSearchGame(
+    NeuralInformationSetSearchGame&&) noexcept = default;
+NeuralInformationSetSearchGame& NeuralInformationSetSearchGame::operator=(
+    NeuralInformationSetSearchGame&&) noexcept = default;
+NeuralInformationSetSearchGame::~NeuralInformationSetSearchGame() = default;
+
+const NeuralPolicyContract& NeuralInformationSetSearchGame::contract()
+    const noexcept {
+  return impl_->contract;
+}
+
+std::uint64_t NeuralInformationSetSearchGame::game_seed() const noexcept {
+  return impl_->game_seed;
+}
+
+std::uint64_t NeuralInformationSetSearchGame::decision_count() const noexcept {
+  return impl_->decision_count;
+}
+
+NeuralSearchDecision NeuralInformationSetSearchGame::Decide(
+    const game::DuelState& state) {
+  NeuralSearchDecision decision =
+      SearchEngine(impl_->contract, impl_->route, impl_->game_seed,
+                   impl_->decision_count, impl_->execution)
+          .Decide(state);
+  ++impl_->decision_count;
+  return decision;
+}
 
 struct FrozenPolicyBundle::Impl {
   FrozenPolicyIdentity identity;
   int information_state_size;
   int action_count;
-  torch::jit::Module model;
+  std::shared_ptr<NeuralInferenceRoute> route;
+  std::unique_ptr<NeuralInformationSetSearchGame> default_game;
 };
 
 FrozenPolicyBundle FrozenPolicyBundle::Open(
@@ -339,8 +1089,9 @@ FrozenPolicyBundle FrozenPolicyBundle::Open(
   }
   RequireExactKeys(manifest,
                    {"schema_version", "candidate_kind", "algorithm_id",
-                    "model", "search", "contracts", "training",
-                    "bundle_sha256", "policy_id"},
+                    "model", "search", "belief_proposal", "rng",
+                    "targets", "contracts", "training", "bundle_sha256",
+                    "policy_id"},
                    "bundle manifest");
   RequireEqual(manifest.at("schema_version"), kBundleSchemaVersion,
                "bundle schema version does not match");
@@ -379,12 +1130,38 @@ FrozenPolicyBundle FrozenPolicyBundle::Open(
   RequireEqual(manifest.at("search"), expected_search,
                "search contract does not match release-search-v1");
 
+  const Json expected_belief = ExpectedBeliefProposal();
+  RequireExactKeys(manifest.at("belief_proposal"),
+                   {"id", "boundary", "sampler", "world_limit",
+                    "small_domain", "large_domain", "weights", "world_id",
+                    "belief_hash", "policy_conditioned", "contract_sha256"},
+                   "belief_proposal");
+  RequireEqual(manifest.at("belief_proposal"), expected_belief,
+               "belief_proposal contract does not match");
+
+  const Json expected_rng = ExpectedRng();
+  RequireExactKeys(manifest.at("rng"),
+                   {"id", "algorithm", "search_schedule", "belief_lane",
+                    "chance_lane", "route_request_id", "root_tie_break",
+                    "contract_sha256"},
+                   "rng");
+  RequireEqual(manifest.at("rng"), expected_rng,
+               "rng contract does not match");
+
+  const Json expected_targets = ExpectedTargets();
+  RequireExactKeys(manifest.at("targets"),
+                   {"id", "demonstration_policy", "self_play_policy",
+                    "value", "belief", "contract_sha256"},
+                   "targets");
+  RequireEqual(manifest.at("targets"), expected_targets,
+               "targets contract does not match");
+
   const Json expected_contracts = ExpectedContracts();
   RequireExactKeys(manifest.at("contracts"),
                    {"state_schema_sha256", "observation_schema_sha256",
                     "action_registry_sha256",
                     "chance_scope_registry_sha256", "material_sha256",
-                    "wonder_contract_sha256"},
+                    "wonder_contract_sha256", "rules_contract_sha256"},
                    "contracts");
   RequireEqual(manifest.at("contracts"), expected_contracts,
                "repository contracts do not match");
@@ -427,19 +1204,28 @@ FrozenPolicyBundle FrozenPolicyBundle::Open(
   torch::jit::Module module = torch::jit::load(model_path.string(), torch::kCPU);
   module.eval();
   ValidateModelOutput(module);
+  FrozenPolicyIdentity identity{
+      policy_id,
+      bundle_sha256,
+      std::string(kCandidateKind),
+      std::string(kAlgorithmId),
+      std::string(kSearchContract),
+      std::filesystem::absolute(bundle_path).lexically_normal(),
+      static_cast<int>(generation),
+      run_seed};
+  auto model_route = std::make_shared<TorchScriptInferenceRoute>(
+      std::make_shared<torch::jit::Module>(std::move(module)));
+  NeuralPolicyContract contract{identity.policy_id, identity.bundle_sha256,
+                                identity.algorithm_id,
+                                identity.search_contract};
+  auto default_game = std::make_unique<NeuralInformationSetSearchGame>(
+      NeuralInformationSetSearchGame::Open(
+          contract, run_seed, model_route,
+          NeuralSearchExecution::kParallelRelease));
   auto impl = std::make_unique<Impl>(Impl{
-      FrozenPolicyIdentity{policy_id,
-                           bundle_sha256,
-                           std::string(kCandidateKind),
-                           std::string(kAlgorithmId),
-                           std::string(kSearchContract),
-                           std::filesystem::absolute(bundle_path)
-                               .lexically_normal(),
-                           static_cast<int>(generation),
-                           run_seed},
-      game::kInformationStateTensorSize,
-      game::kNumDistinctActions,
-      std::move(module)});
+      std::move(identity), game::kInformationStateTensorSize,
+      game::kNumDistinctActions, std::move(model_route),
+      std::move(default_game)});
   return FrozenPolicyBundle(std::move(impl));
 }
 
@@ -461,6 +1247,19 @@ int FrozenPolicyBundle::information_state_size() const noexcept {
 
 int FrozenPolicyBundle::action_count() const noexcept {
   return impl_->action_count;
+}
+
+NeuralInformationSetSearchGame FrozenPolicyBundle::OpenGame(
+    std::uint64_t game_seed, NeuralSearchExecution execution) const {
+  return NeuralInformationSetSearchGame::Open(
+      {impl_->identity.policy_id, impl_->identity.bundle_sha256,
+       impl_->identity.algorithm_id, impl_->identity.search_contract},
+      game_seed, impl_->route, execution);
+}
+
+FrozenPolicyDecision FrozenPolicyBundle::Decide(
+    const game::DuelState& state) {
+  return impl_->default_game->Decide(state);
 }
 
 }  // namespace duel::ai

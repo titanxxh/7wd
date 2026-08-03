@@ -6,6 +6,9 @@
 #include <memory>
 #include <string>
 
+#include "cpp/ai/neural_information_set_search.h"
+#include "cpp/game/seven_wonders_duel.h"
+
 namespace duel::ai {
 
 struct FrozenPolicyIdentity {
@@ -18,6 +21,8 @@ struct FrozenPolicyIdentity {
   int generation;
   std::uint64_t run_seed;
 };
+
+using FrozenPolicyDecision = NeuralSearchDecision;
 
 class FrozenPolicyBundle final {
  public:
@@ -33,6 +38,12 @@ class FrozenPolicyBundle final {
   const FrozenPolicyIdentity& identity() const noexcept;
   int information_state_size() const noexcept;
   int action_count() const noexcept;
+  NeuralInformationSetSearchGame OpenGame(
+      std::uint64_t game_seed,
+      NeuralSearchExecution execution =
+          NeuralSearchExecution::kParallelRelease) const;
+  FrozenPolicyDecision Decide(
+      const open_spiel::seven_wonders_duel::DuelState& state);
 
  private:
   struct Impl;

@@ -14,18 +14,21 @@ class CTestSummaryTest(unittest.TestCase):
 
     def test_reports_enabled_disabled_and_timing(self):
         summary = self._summary(
-            "1/3 Test #1: one Passed\n"
-            "2/3 Test #2: two Passed\n"
-            "3/3 Test #3: three ***Not Run (Disabled)\n"
+            "1/4 Test #1: one Passed\n"
+            "2/4 Test #2: two Passed\n"
+            "3/4 Test #3: three ***Not Run (Disabled)\n"
             "100% tests passed, 0 tests failed out of 2\n"
             "Total Test time (real) = 12.34 sec\n"
         )
 
-        self.assertEqual(summary["registered"], 3)
+        self.assertEqual(summary["registered"], 4)
         self.assertEqual(summary["enabled"], 2)
         self.assertEqual(summary["passed"], 2)
         self.assertEqual(summary["failed"], 0)
         self.assertEqual(summary["disabled"], 1)
+        self.assertEqual(
+            summary["excluded_project_tests"], ["duel_mccfr_subgame_test"]
+        )
         self.assertEqual(summary["total_seconds"], 12.34)
 
     def test_rejects_failed_ctest_evidence(self):

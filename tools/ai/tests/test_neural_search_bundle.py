@@ -5,12 +5,19 @@ import unittest
 from pathlib import Path
 
 from tools.ai.neural_search.bundle import (
+    BELIEF_PROPOSAL_CONTRACT,
+    BUNDLE_SCHEMA_VERSION,
     BundleError,
+    RAPID_SEARCH_CONTRACT,
+    RNG_CONTRACT,
+    SEARCH_CONTRACT,
+    TARGET_CONTRACT,
     create_manifest,
     load_bundle,
     validate_manifest,
     write_manifest,
 )
+from tools.ai.ppo import evaluation
 
 
 ZEROS = "0" * 64
@@ -44,7 +51,17 @@ class NeuralSearchBundleTest(unittest.TestCase):
             loaded["policy_id"], str(int(loaded["bundle_sha256"][:16], 16))
         )
         self.assertEqual(loaded["training"]["generation"], 96)
+        self.assertEqual(loaded["schema_version"], BUNDLE_SCHEMA_VERSION)
         self.assertEqual(loaded["search"]["id"], "release-search-v1")
+        self.assertEqual(loaded["belief_proposal"], BELIEF_PROPOSAL_CONTRACT)
+        self.assertEqual(loaded["rng"], RNG_CONTRACT)
+        self.assertEqual(loaded["targets"], TARGET_CONTRACT)
+        self.assertEqual(len(loaded["contracts"]["rules_contract_sha256"]), 64)
+        self.assertEqual(RAPID_SEARCH_CONTRACT["id"], "rapid-search-v1")
+        self.assertEqual(
+            {key: value for key, value in RAPID_SEARCH_CONTRACT.items() if key != "id"},
+            {key: value for key, value in SEARCH_CONTRACT.items() if key != "id"},
+        )
 
     def test_model_tampering_is_rejected(self):
         temporary, root, _ = self._bundle()
@@ -67,6 +84,11 @@ class NeuralSearchBundleTest(unittest.TestCase):
         with self.assertRaisesRegex(BundleError, "search contract"):
             validate_manifest(drifted)
 
+        target_drift = copy.deepcopy(manifest)
+        target_drift["targets"]["belief"] = "policy-conditioned"
+        with self.assertRaisesRegex(BundleError, "targets contract"):
+            validate_manifest(target_drift)
+
     def test_manifest_is_written_once(self):
         temporary, root, manifest = self._bundle()
         self.addCleanup(temporary.cleanup)
@@ -75,6 +97,53 @@ class NeuralSearchBundleTest(unittest.TestCase):
 
         with self.assertRaises(FileExistsError):
             write_manifest(root, manifest)
+
+    def test_evaluation_adapter_uses_bundle_identity_and_argument(self):
+        temporary, root, manifest = self._bundle()
+        self.addCleanup(temporary.cleanup)
+
+        token = evaluation._policy_argument(root, None, "candidate")
+
+        self.assertEqual(token, str(root.resolve()))
+        self.assertEqual(
+            evaluation._policy_artifact_sha256(token, "candidate"),
+            manifest["bundle_sha256"],
+        )
+        self.assertEqual(
+            evaluation._expected_policy_kind(token),
+            "neural_search_deterministic",
+        )
+        self.assertEqual(
+            evaluation._policy_command("candidate", token, None),
+            ["--candidate-bundle", token],
+        )
+        payload = {
+            "candidate_id": int(manifest["policy_id"]),
+            "candidate_token": token,
+            "candidate_policy_hash": manifest["bundle_sha256"],
+            "candidate_policy_kind": "neural_search_deterministic",
+            "candidate_policy_contract_sha256": manifest["bundle_sha256"],
+            "candidate_policy_canonical_bytes": None,
+        }
+        metadata = evaluation._policy_metadata(
+            payload, "candidate", token, int(manifest["policy_id"])
+        )
+        self.assertEqual(metadata["policy_hash"], manifest["bundle_sha256"])
+
+    def test_neural_evaluation_root_domains_are_frozen(self):
+        expected = {
+            "rapid-trend": (50000, 50128),
+            "rapid-confirmation": (50128, 50384),
+            "selection": (60000, 60512),
+            "neural-validation": (60512, 61536),
+            "test-v1": (40000, 48192),
+        }
+        for name, domain in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(evaluation.ROOT_DOMAINS[name], domain)
+                evaluation._validate_roots(name, domain[0], domain[1] - domain[0])
+                with self.assertRaises(evaluation.EvaluationError):
+                    evaluation._validate_roots(name, domain[0] - 1, 1)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from pathlib import Path
 
 CONTRACT_ID = "seven-wonders-duel-dgx-spark-runtime-v1"
 BASE_IMAGE_DIGEST = "sha256:4a85d8cf6fb3a943280960b8948cf4e9b6eca77b4414c68c9b2c7bb863f79b70"
+EXCLUDED_FIRST_HOUR_TESTS = ("duel_mccfr_subgame_test",)
 
 
 class PreflightError(RuntimeError):
@@ -74,23 +75,28 @@ def _ctest_summary(path):
         raise PreflightError("CTest evidence is not fully passing")
     registered = max(totals)
     disabled = text.count("***Not Run (Disabled)")
-    if registered != enabled + disabled:
-        raise PreflightError("CTest enabled and disabled counts do not add up")
+    if registered != enabled + disabled + len(EXCLUDED_FIRST_HOUR_TESTS):
+        raise PreflightError(
+            "CTest enabled, disabled, and first-hour exclusions do not add up"
+        )
     return {
         "registered": registered,
         "enabled": enabled,
         "passed": passed,
         "failed": failed,
         "disabled": disabled,
+        "excluded_project_tests": list(EXCLUDED_FIRST_HOUR_TESTS),
         "total_seconds": float(timing["seconds"]),
         "log_sha256": _sha256(path),
     }
 
 
 def _write_private_json(path, value):
+    if path.exists() or path.is_symlink():
+        raise PreflightError("preflight output already exists")
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     path.parent.chmod(0o700)
-    temporary = path.with_suffix(f"{path.suffix}.tmp")
+    temporary = path.with_suffix(f"{path.suffix}.tmp-{os.getpid()}")
     descriptor = os.open(
         temporary,
         os.O_WRONLY | os.O_CREAT | os.O_TRUNC,

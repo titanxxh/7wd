@@ -16,6 +16,8 @@ namespace duel::evaluation {
 
 inline constexpr std::uint64_t kChanceSplitId = 0x4348414E43450001ULL;
 inline constexpr std::uint64_t kPolicySplitId = 0x504F4C4943590001ULL;
+inline constexpr std::uint64_t kSelfPlayPolicySplitId =
+    0x53454C46504C0001ULL;
 inline constexpr std::uint64_t kBeliefSplitId = 0x42454C4945460001ULL;
 inline constexpr std::uint64_t kPlanningChanceSplitId =
     0x504C414E43480001ULL;
@@ -68,6 +70,7 @@ enum class PolicyKind {
   kBuiltinStochastic,
   kBuiltinDeterministic,
   kTorchscriptStochastic,
+  kNeuralSearchDeterministic,
 };
 
 struct PolicyRuntime {
@@ -88,6 +91,8 @@ inline constexpr PolicyRuntime PolicyRuntimeContract(PolicyKind kind) {
     return {"builtin_deterministic", false, true, false};
   case PolicyKind::kTorchscriptStochastic:
     return {"torchscript_stochastic", true, false, true};
+  case PolicyKind::kNeuralSearchDeterministic:
+    return {"neural_search_deterministic", false, true, false};
   }
   throw std::invalid_argument("unknown policy kind");
 }
@@ -125,6 +130,11 @@ enum class EvaluationSet {
   kTune,
   kHoldout,
   kValidation,
+  kRapidTrend,
+  kRapidConfirmation,
+  kSelection,
+  kNeuralValidation,
+  kTestV1,
 };
 
 struct RootDomain {
@@ -145,6 +155,16 @@ inline constexpr RootDomain EvaluationRootDomain(EvaluationSet set) {
     return {31536, 31664};
   case EvaluationSet::kValidation:
     return {31664, 31920};
+  case EvaluationSet::kRapidTrend:
+    return {50000, 50128};
+  case EvaluationSet::kRapidConfirmation:
+    return {50128, 50384};
+  case EvaluationSet::kSelection:
+    return {60000, 60512};
+  case EvaluationSet::kNeuralValidation:
+    return {60512, 61536};
+  case EvaluationSet::kTestV1:
+    return {40000, 48192};
   }
   throw std::invalid_argument("unknown evaluation set");
 }
@@ -241,6 +261,18 @@ inline std::uint64_t PolicyWord(std::uint64_t root_seed, int seat,
   word = SplitMix64(word ^ static_cast<std::uint64_t>(seat));
   word = SplitMix64(word ^ policy_id);
   return SplitMix64(word ^ decision_index);
+}
+
+inline std::uint64_t SelfPlayPolicyWord(
+    std::uint64_t root_seed, int logical_seat, std::uint64_t policy_id,
+    std::uint64_t branching_index) {
+  if (logical_seat < 0 || logical_seat > 1) {
+    throw std::invalid_argument("self-play logical seat must be zero or one");
+  }
+  std::uint64_t word = SplitMix64(root_seed ^ kSelfPlayPolicySplitId);
+  word = SplitMix64(word ^ static_cast<std::uint64_t>(logical_seat));
+  word = SplitMix64(word ^ policy_id);
+  return SplitMix64(word ^ branching_index);
 }
 
 inline double UnitInterval(std::uint64_t word) {

@@ -27,6 +27,7 @@
 
 #include "cpp/bots/duel_belief.h"
 #include "cpp/bots/duel_heuristic.h"
+#include "cpp/bots/duel_search.h"
 #include "cpp/evaluation/protocol.h"
 #include "cpp/generated/action_registry.h"
 #include "cpp/generated/material_data.h"
@@ -1087,12 +1088,6 @@ std::size_t IsmctsProfileIndex(IsmctsProfile profile) {
   throw std::invalid_argument("unknown ISMCTS profile");
 }
 
-enum class RootTacticalProof {
-  kProvenImmediateWin,
-  kProvenImmediateLoss,
-  kUnresolved,
-};
-
 enum class ProofResult {
   kProven,
   kDisproven,
@@ -1451,11 +1446,10 @@ ProofResult ProveFrontier(std::vector<ProofWorld> worlds, bool prove_win,
 RootActionSearch ProveRootAction(
     Player player, Action action,
     std::span<const WeightedWorld> worlds,
-    const IsmctsConfig& config) {
+    std::uint64_t transition_limit) {
   RootActionSearch result;
   result.action = action;
-  ProofContext context{player,
-                       config.proof_transitions_per_root_action};
+  ProofContext context{player, transition_limit};
   std::vector<ProofWorld> frontier;
   frontier.reserve(worlds.size());
   for (const WeightedWorld& weighted : worlds) {
@@ -1818,18 +1812,6 @@ void RunIsmctsSimulation(const std::vector<WeightedWorld> &worlds,
   }
 }
 
-std::string_view RootTacticalProofName(RootTacticalProof proof) {
-  switch (proof) {
-    case RootTacticalProof::kProvenImmediateWin:
-      return "proven_immediate_win";
-    case RootTacticalProof::kProvenImmediateLoss:
-      return "proven_immediate_loss";
-    case RootTacticalProof::kUnresolved:
-      return "unresolved";
-  }
-  throw std::runtime_error("unknown ISMCTS root proof");
-}
-
 std::string_view IsmctsProfileName(IsmctsProfile profile) {
   switch (profile) {
     case IsmctsProfile::kL0:
@@ -1866,7 +1848,9 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
   std::vector<RootActionSearch> root;
   root.reserve(legal.size());
   for (Action action : legal) {
-    root.push_back(ProveRootAction(player, action, worlds, config));
+    root.push_back(ProveRootAction(
+        player, action, worlds,
+        config.proof_transitions_per_root_action));
   }
 
   const bool has_win = std::any_of(
@@ -2221,6 +2205,40 @@ void ExhaustIsmctsTransitionGuardForTesting(const DuelState& input) {
 
 }
 #endif
+
+std::vector<WeightedWorld> SampleValidatedBelief(
+    const DuelState& state, Player player, std::size_t world_limit) {
+  return ValidatedBelief(state, player, world_limit);
+}
+
+std::vector<RootTacticalResult> ProveRootTacticalActions(
+    Player player, std::span<const Action> actions,
+    std::span<const WeightedWorld> worlds,
+    std::uint64_t transitions_per_action) {
+  if (actions.empty() || transitions_per_action == 0) {
+    throw std::invalid_argument("root tactical proof budget is invalid");
+  }
+  std::vector<RootTacticalResult> results;
+  results.reserve(actions.size());
+  for (Action action : actions) {
+    const RootActionSearch result =
+        ProveRootAction(player, action, worlds, transitions_per_action);
+    results.push_back({result.action, result.proof, result.proof_work});
+  }
+  return results;
+}
+
+std::string_view RootTacticalProofName(RootTacticalProof proof) {
+  switch (proof) {
+    case RootTacticalProof::kProvenImmediateWin:
+      return "proven_immediate_win";
+    case RootTacticalProof::kProvenImmediateLoss:
+      return "proven_immediate_loss";
+    case RootTacticalProof::kUnresolved:
+      return "unresolved";
+  }
+  throw std::runtime_error("unknown root tactical proof");
+}
 
 const IsmctsConfig& GetIsmctsConfig(IsmctsProfile profile) {
   return kIsmctsConfigs[IsmctsProfileIndex(profile)];

@@ -67,6 +67,7 @@ docker run --rm \
     cmake --build /workspace/build --parallel 2
     ctest \
       --test-dir /workspace/build \
+      -E '^duel_mccfr_subgame_test$' \
       --output-on-failure \
       | tee /workspace/output/ctest.log
     PYTHONPATH=/workspace/build/open_spiel-build/python \

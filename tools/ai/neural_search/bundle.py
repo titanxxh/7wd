@@ -6,15 +6,14 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
-BUNDLE_SCHEMA_VERSION = 1
+BUNDLE_SCHEMA_VERSION = 2
 CANDIDATE_KIND = "neural_search_deterministic"
 ALGORITHM_ID = "da_is_exit_v1"
 MODEL_FILE = "policy.ts"
 MODEL_ARCHITECTURE = "dense-resmlp-v1"
 INFORMATION_STATE_SIZE = 18134
 ACTION_COUNT = 4512
-SEARCH_CONTRACT = {
-    "id": "release-search-v1",
+SEARCH_PARAMETERS = {
     "belief_worlds": 16,
     "simulations": 256,
     "maximum_choice_depth": 8,
@@ -24,10 +23,14 @@ SEARCH_CONTRACT = {
     "selection": "argmax_visits",
     "search_workers": 16,
 }
-
-
-class BundleError(RuntimeError):
-    pass
+RAPID_SEARCH_CONTRACT = {
+    "id": "rapid-search-v1",
+    **SEARCH_PARAMETERS,
+}
+SEARCH_CONTRACT = {
+    "id": "release-search-v1",
+    **SEARCH_PARAMETERS,
+}
 
 
 def _canonical_json(value):
@@ -38,6 +41,58 @@ def _sha256_bytes(value):
     return hashlib.sha256(value).hexdigest()
 
 
+def _sealed_contract(value):
+    return {
+        **value,
+        "contract_sha256": _sha256_bytes(_canonical_json(value).encode()),
+    }
+
+
+BELIEF_PROPOSAL_CONTRACT = _sealed_contract(
+    {
+        "id": "observation-closed-proposal-v1",
+        "boundary": "acting-player-information-state",
+        "sampler": "observation-closed-v1",
+        "world_limit": 16,
+        "small_domain": "enumerate-all-compatible-worlds",
+        "large_domain": "deterministic-unique-up-to-16",
+        "weights": "uniform-over-returned-worlds",
+        "world_id": "duel-belief-world-v3",
+        "belief_hash": "duel-conditioned-determinization-v2",
+        "policy_conditioned": False,
+    }
+)
+
+RNG_CONTRACT = _sealed_contract(
+    {
+        "id": "neural-search-splitmix64-v1",
+        "algorithm": "splitmix64",
+        "search_schedule": "fixed-worker-stride-v1",
+        "belief_lane": "policy-id-knowledge-hash-simulation-index-v1",
+        "chance_lane": (
+            "policy-id-knowledge-hash-simulation-index-"
+            "descriptor-ordinal-v1"
+        ),
+        "route_request_id": "game-seed-decision-index-worker-simulation-v1",
+        "root_tie_break": "maximum-visits-lowest-action-v1",
+    }
+)
+
+TARGET_CONTRACT = _sealed_contract(
+    {
+        "id": "da-is-exit-targets-v1",
+        "demonstration_policy": "masked-expert-action-only",
+        "self_play_policy": "full-root-visit-distribution-divided-by-256",
+        "value": "complete-terminal-return-actor-perspective-only",
+        "belief": "absent-v1",
+    }
+)
+
+
+class BundleError(RuntimeError):
+    pass
+
+
 def _sha256_file(path):
     digest = hashlib.sha256()
     with path.open("rb") as source:
@@ -46,14 +101,20 @@ def _sha256_file(path):
     return digest.hexdigest()
 
 
-def _header_digest(source, name):
+def _header_digest(source, name, seen=None):
+    seen = set() if seen is None else set(seen)
+    if name in seen:
+        raise BundleError(f"cyclic header digest alias for {name}")
+    seen.add(name)
     match = re.search(
-        rf'{re.escape(name)}\s*=\s*"([0-9a-f]{{64}})"',
+        rf'{re.escape(name)}\s*=\s*(?:"([0-9a-f]{{64}})"|([A-Za-z_]\w*))',
         source,
     )
     if match is None:
         raise BundleError(f"cannot read {name} from the game header")
-    return match.group(1)
+    if match.group(1) is not None:
+        return match.group(1)
+    return _header_digest(source, match.group(2), seen)
 
 
 def repository_contracts(root=ROOT):
@@ -62,10 +123,10 @@ def repository_contracts(root=ROOT):
         (root / "cpp/generated/schema_manifest.json").read_text(encoding="utf-8")
     )
     header = (root / "cpp/game/seven_wonders_duel.h").read_text(encoding="utf-8")
-    return {
+    contracts = {
         "state_schema_sha256": _header_digest(header, "kStateSchemaSha256"),
         "observation_schema_sha256": _header_digest(
-            header, "kStateSchemaSha256"
+            header, "kObservationSchemaSha256"
         ),
         "action_registry_sha256": _header_digest(
             header, "kGameActionRegistrySha256"
@@ -76,6 +137,10 @@ def repository_contracts(root=ROOT):
         "material_sha256": schema["material_sha256"],
         "wonder_contract_sha256": schema["wonder_contract_sha256"],
     }
+    contracts["rules_contract_sha256"] = _sha256_bytes(
+        _canonical_json(contracts).encode()
+    )
+    return contracts
 
 
 def _require_digest(value, name):
@@ -136,6 +201,9 @@ def create_manifest(
             "output": "masked_policy_logits_actor_value",
         },
         "search": dict(SEARCH_CONTRACT),
+        "belief_proposal": dict(BELIEF_PROPOSAL_CONTRACT),
+        "rng": dict(RNG_CONTRACT),
+        "targets": dict(TARGET_CONTRACT),
         "contracts": repository_contracts(root),
         "training": {
             "generation": generation,
@@ -162,6 +230,9 @@ def validate_manifest(manifest, *, model_path=None, root=ROOT):
             "algorithm_id",
             "model",
             "search",
+            "belief_proposal",
+            "rng",
+            "targets",
             "contracts",
             "training",
             "bundle_sha256",
@@ -195,6 +266,15 @@ def validate_manifest(manifest, *, model_path=None, root=ROOT):
     _require_exact_keys(manifest["search"], SEARCH_CONTRACT, "search")
     if manifest["search"] != SEARCH_CONTRACT:
         raise BundleError("search contract does not match release-search-v1")
+
+    for name, expected in (
+        ("belief_proposal", BELIEF_PROPOSAL_CONTRACT),
+        ("rng", RNG_CONTRACT),
+        ("targets", TARGET_CONTRACT),
+    ):
+        _require_exact_keys(manifest[name], expected, name)
+        if manifest[name] != expected:
+            raise BundleError(f"{name} contract does not match")
 
     contracts = repository_contracts(root)
     _require_exact_keys(manifest["contracts"], contracts, "contracts")

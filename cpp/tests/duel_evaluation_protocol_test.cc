@@ -94,6 +94,7 @@ int main() {
   using duel::evaluation::PolicyRuntimeContract;
   using duel::evaluation::PolicyWord;
   using duel::evaluation::SampleIndex;
+  using duel::evaluation::SelfPlayPolicyWord;
   using duel::evaluation::SplitMix64;
   using duel::evaluation::StableBytesHash;
   using duel::evaluation::StableTraceAppend;
@@ -108,6 +109,8 @@ int main() {
         0x22358A048A7E578FULL);
   Check(PolicyWord(30000, 1, 0x123456789ABCDEF0ULL, 7) ==
         0x5A2497B844649689ULL);
+  Check(SelfPlayPolicyWord(30000, 1, 0x123456789ABCDEF0ULL, 7) ==
+        0x911A1E2CAC1DB6E6ULL);
 
   const std::uint64_t knowledge_hash =
       StableBytesHash("duel-information-v1");
@@ -134,6 +137,9 @@ int main() {
   Check(PolicyRuntimeContract(PolicyKind::kTorchscriptStochastic) ==
         duel::evaluation::PolicyRuntime{"torchscript_stochastic", true, false,
                                         true});
+  Check(PolicyRuntimeContract(PolicyKind::kNeuralSearchDeterministic) ==
+        duel::evaluation::PolicyRuntime{"neural_search_deterministic", false,
+                                        true, false});
   Check(EvaluationRootDomain(EvaluationSet::kDevelopment) ==
         duel::evaluation::RootDomain{31280, 31408});
   Check(EvaluationRootDomain(EvaluationSet::kTune) ==
@@ -142,6 +148,16 @@ int main() {
         duel::evaluation::RootDomain{31536, 31664});
   Check(EvaluationRootDomain(EvaluationSet::kValidation) ==
         duel::evaluation::RootDomain{31664, 31920});
+  Check(EvaluationRootDomain(EvaluationSet::kRapidTrend) ==
+        duel::evaluation::RootDomain{50000, 50128});
+  Check(EvaluationRootDomain(EvaluationSet::kRapidConfirmation) ==
+        duel::evaluation::RootDomain{50128, 50384});
+  Check(EvaluationRootDomain(EvaluationSet::kSelection) ==
+        duel::evaluation::RootDomain{60000, 60512});
+  Check(EvaluationRootDomain(EvaluationSet::kNeuralValidation) ==
+        duel::evaluation::RootDomain{60512, 61536});
+  Check(EvaluationRootDomain(EvaluationSet::kTestV1) ==
+        duel::evaluation::RootDomain{40000, 48192});
   Check(IsRootRangeInDomain(EvaluationSet::kDevelopment, 31280, 128));
   Check(IsRootRangeInDomain(EvaluationSet::kTune, 31408, 128));
   Check(IsRootRangeInDomain(EvaluationSet::kHoldout, 31536, 128));

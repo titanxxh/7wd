@@ -8,6 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from tools.ai.neural_search.bundle import BundleError, load_bundle
 from tools.ai.ppo.contract import MASK64, STREAM_TAGS, splitmix64
 
 
@@ -16,6 +17,11 @@ ROOT_DOMAINS = {
     "tune": (31408, 31536),
     "holdout": (31536, 31664),
     "validation": (31664, 31920),
+    "rapid-trend": (50000, 50128),
+    "rapid-confirmation": (50128, 50384),
+    "selection": (60000, 60512),
+    "neural-validation": (60512, 61536),
+    "test-v1": (40000, 48192),
 }
 VALIDATION_START, VALIDATION_STOP = ROOT_DOMAINS["validation"]
 CALIBRATION_TOKENS = frozenset(
@@ -26,7 +32,12 @@ BUILTIN_POLICY_TOKENS = frozenset(
     ("uniform", "greedy:v1", "one_step:v1")
 ) | CALIBRATION_TOKENS | FINAL_SEARCH_TOKENS
 POLICY_KINDS = frozenset(
-    ("builtin_stochastic", "builtin_deterministic", "torchscript_stochastic")
+    (
+        "builtin_stochastic",
+        "builtin_deterministic",
+        "torchscript_stochastic",
+        "neural_search_deterministic",
+    )
 )
 PROTOCOL_FIELDS = (
     "protocol_version",
@@ -138,6 +149,21 @@ def _policy_argument(value, policy_id, name):
             _uint64(policy_id, f"{name} ID")
         return text
     path = Path(value)
+    if path.is_dir():
+        try:
+            manifest = load_bundle(path)
+        except (BundleError, OSError) as error:
+            raise EvaluationError(
+                f"invalid {name} policy bundle: {error}"
+            ) from error
+        expected_id = int(manifest["policy_id"])
+        if policy_id is not None:
+            _uint64(policy_id, f"{name} ID")
+            _require(
+                policy_id == expected_id,
+                f"{name} ID does not match policy bundle",
+            )
+        return str(path.resolve())
     _require(path.is_file(), f"unknown {name} token or missing policy file: {path}")
     _require(policy_id is not None, f"{name} ID is required for a policy file")
     _uint64(policy_id, f"{name} ID")
@@ -147,8 +173,16 @@ def _policy_argument(value, policy_id, name):
 def _policy_artifact_sha256(token, name):
     if token in BUILTIN_POLICY_TOKENS:
         return None
+    path = Path(token)
+    if path.is_dir():
+        try:
+            return load_bundle(path)["bundle_sha256"]
+        except (BundleError, OSError) as error:
+            raise EvaluationError(
+                f"cannot validate {name} policy bundle: {error}"
+            ) from error
     try:
-        return hashlib.sha256(Path(token).read_bytes()).hexdigest()
+        return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError as error:
         raise EvaluationError(f"cannot hash {name} policy file: {error}") from error
 
@@ -158,6 +192,8 @@ def _expected_policy_kind(token):
         return "builtin_stochastic"
     if token in BUILTIN_POLICY_TOKENS:
         return "builtin_deterministic"
+    if Path(token).is_dir():
+        return "neural_search_deterministic"
     return "torchscript_stochastic"
 
 
@@ -202,13 +238,25 @@ def _policy_metadata(payload, name, expected_token=None, expected_id=None):
     canonical = result["policy_canonical_bytes"]
     _uint64(policy_id, f"{name} ID")
     _require(isinstance(token, str) and token, f"{name} token is invalid")
-    _lower_hex(policy_hash, 16, f"{name} policy hash")
-    _require(int(policy_hash, 16) == policy_id, f"{name} policy hash is invalid")
     _require(kind in POLICY_KINDS, f"{name} policy kind is invalid")
     _require(kind == _expected_policy_kind(token), f"{name} policy kind mismatch")
-    if canonical is None:
-        _require(contract is None, f"{name} policy contract is incomplete")
+    if kind == "neural_search_deterministic":
+        _lower_hex(policy_hash, 64, f"{name} policy hash")
+        _require(
+            int(policy_hash[:16], 16) == policy_id,
+            f"{name} policy hash is invalid",
+        )
+        _require(canonical is None, f"{name} policy canonical bytes must be null")
+        _require(contract == policy_hash, f"{name} policy contract mismatch")
     else:
+        _lower_hex(policy_hash, 16, f"{name} policy hash")
+        _require(
+            int(policy_hash, 16) == policy_id,
+            f"{name} policy hash is invalid",
+        )
+    if kind != "neural_search_deterministic" and canonical is None:
+        _require(contract is None, f"{name} policy contract is incomplete")
+    elif kind != "neural_search_deterministic":
         _require(
             isinstance(canonical, str) and canonical,
             f"{name} policy canonical bytes are invalid",
@@ -294,7 +342,7 @@ def _timing_samples(value, count, name, required):
 
 
 def _trace_hash(value, kind, name):
-    if kind == "builtin_deterministic":
+    if kind in ("builtin_deterministic", "neural_search_deterministic"):
         _lower_hex(value, 16, f"runner {name}")
     else:
         _require(value is None, f"runner {name} must be null")
@@ -559,8 +607,16 @@ def summarize_runner_output(payload):
     if all(artifact_presence):
         for name, metadata in (("candidate", candidate), ("opponent", opponent)):
             artifact = payload[f"{name}_artifact_sha256"]
-            if metadata["policy_kind"] == "torchscript_stochastic":
+            if metadata["policy_kind"] in (
+                "torchscript_stochastic",
+                "neural_search_deterministic",
+            ):
                 _lower_hex(artifact, 64, f"{name} artifact hash")
+                if metadata["policy_kind"] == "neural_search_deterministic":
+                    _require(
+                        artifact == metadata["policy_hash"],
+                        f"{name} bundle artifact hash mismatch",
+                    )
             else:
                 _require(artifact is None, f"{name} artifact hash must be null")
     evaluation_set = _field(payload, "evaluation_set")
@@ -659,7 +715,8 @@ def _run_json(command, description):
 
 
 def _policy_command(name, token, policy_id):
-    command = [f"--{name}", token]
+    option = f"--{name}-bundle" if Path(token).is_dir() else f"--{name}"
+    command = [option, token]
     if policy_id is not None:
         command.extend([f"--{name}-id", str(policy_id)])
     return command

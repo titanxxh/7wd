@@ -73,8 +73,24 @@ def invoke(runner, path):
     )
 
 
+def invoke_information_boundary(runner, path):
+    return subprocess.run(
+        [
+            runner,
+            "--mode",
+            "information-boundary",
+            "--policy-bundle",
+            str(path),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
 def require_failure(result, text):
-    if result.returncode == 0 or text not in result.stderr:
+    if result.returncode == 0 or text not in result.stdout + result.stderr:
         raise RuntimeError(
             f"expected failure containing {text!r}: "
             f"exit={result.returncode} stdout={result.stdout!r} "
@@ -113,6 +129,149 @@ def main():
         }
         if report != expected:
             raise RuntimeError(f"bundle report differs: {report!r}")
+
+        search_contract = subprocess.run(
+            [
+                runner,
+                "--mode",
+                "bundle-search-contract",
+                "--policy-bundle",
+                str(good_path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        search_report = json.loads(search_contract.stdout)
+        trace = search_report["trace"]
+        if (
+            not search_report["ok"]
+            or search_report["action"] not in search_report["legal_actions"]
+            or trace["action"] != search_report["action"]
+            or trace["simulations"] != bundle.SEARCH_CONTRACT["simulations"]
+            or trace["search_workers"]
+            != bundle.SEARCH_CONTRACT["search_workers"]
+            or trace["maximum_choice_depth"]
+            > bundle.SEARCH_CONTRACT["maximum_choice_depth"]
+            or trace["selection"] != bundle.SEARCH_CONTRACT["selection"]
+            or sum(action["visits"] for action in trace["root_actions"])
+            != bundle.SEARCH_CONTRACT["simulations"]
+        ):
+            raise RuntimeError(
+                f"bundle search contract report differs: {search_report!r}"
+            )
+
+        route_parity = subprocess.run(
+            [
+                runner,
+                "--mode",
+                "bundle-route-parity",
+                "--policy-bundle",
+                str(good_path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        parity_report = json.loads(route_parity.stdout)
+        if (
+            not parity_report["ok"]
+            or parity_report["parallel_decisions"] != 1
+            or parity_report["sequential_decisions"] != 1
+            or parity_report["visits"]
+            != bundle.SEARCH_CONTRACT["simulations"]
+            or parity_report["trace"]["action"] != parity_report["action"]
+        ):
+            raise RuntimeError(
+                f"bundle route parity report differs: {parity_report!r}"
+            )
+
+        described = subprocess.run(
+            [
+                runner,
+                "--describe-policies",
+                "true",
+                "--candidate-bundle",
+                str(good_path),
+                "--opponent",
+                "one_step:v1",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        description = json.loads(described.stdout)
+        if (
+            description["candidate_id"] != int(manifest["policy_id"])
+            or description["candidate_policy_hash"]
+            != manifest["bundle_sha256"]
+            or description["candidate_policy_kind"]
+            != bundle.CANDIDATE_KIND
+        ):
+            raise RuntimeError(
+                f"runner bundle policy metadata differs: {description!r}"
+            )
+
+        served = subprocess.run(
+            [
+                runner,
+                "--mode",
+                "serve",
+                "--policy-bundle",
+                str(good_path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        ready = json.loads(served.stdout)
+        if (
+            ready.get("type") != "ready"
+            or ready.get("policy_id") != manifest["policy_id"]
+            or ready.get("policy_hash") != manifest["bundle_sha256"]
+        ):
+            raise RuntimeError(f"bundle serve readiness differs: {ready!r}")
+
+        first_decisions = invoke_information_boundary(runner, good_path)
+        second_decisions = invoke_information_boundary(runner, good_path)
+        if first_decisions.returncode != 0 or second_decisions.returncode != 0:
+            raise RuntimeError(
+                "bundle information-boundary decision failed: "
+                f"first={first_decisions.stderr!r} "
+                f"second={second_decisions.stderr!r}"
+            )
+        if first_decisions.stdout != second_decisions.stdout:
+            raise RuntimeError("bundle decisions are not byte deterministic")
+        decision_report = json.loads(first_decisions.stdout)
+        if (
+            decision_report["policy_id"] != manifest["policy_id"]
+            or decision_report["policy_hash"] != manifest["bundle_sha256"]
+            or not decision_report["pairs"]
+        ):
+            raise RuntimeError(
+                f"bundle information-boundary report differs: {decision_report!r}"
+            )
+
+        mutually_exclusive = subprocess.run(
+            [
+                runner,
+                "--mode",
+                "serve",
+                "--policy",
+                "one_step:v1",
+                "--policy-bundle",
+                str(good_path),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        require_failure(mutually_exclusive, "exactly one")
 
         with (good_path / bundle.MODEL_FILE).open("ab") as target:
             target.write(b"tampered")

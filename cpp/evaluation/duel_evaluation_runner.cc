@@ -9,11 +9,13 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <iomanip>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -25,6 +27,7 @@
 #include <nlohmann/json.hpp>
 
 #include "cpp/ai/frozen_policy_bundle.h"
+#include "cpp/ai/unix_neural_inference_route.h"
 #include "cpp/bots/duel_bots.h"
 #include "cpp/evaluation/protocol.h"
 #include "cpp/game/seven_wonders_duel.h"
@@ -85,6 +88,17 @@ class Policy {
                   std::nullopt, std::move(policy_hash));
   }
 
+  static Policy Frozen(const std::string& path) {
+    duel::ai::FrozenPolicyBundle bundle =
+        duel::ai::FrozenPolicyBundle::Open(path);
+    const duel::ai::FrozenPolicyIdentity identity = bundle.identity();
+    Policy policy(identity.policy_id, identity.bundle_path.string(),
+                  Kind::kFrozen, std::nullopt, identity.bundle_sha256,
+                  std::nullopt, identity.bundle_sha256);
+    policy.bundle_.emplace(std::move(bundle));
+    return policy;
+  }
+
   std::uint64_t id() const { return policy_id_; }
   const std::string& token() const { return token_; }
   const std::string& hash() const { return policy_hash_; }
@@ -105,6 +119,8 @@ class Policy {
       return protocol::PolicyKind::kBuiltinDeterministic;
     case Kind::kScripted:
       return protocol::PolicyKind::kTorchscriptStochastic;
+    case Kind::kFrozen:
+      return protocol::PolicyKind::kNeuralSearchDeterministic;
     }
     throw std::logic_error("unknown policy kind");
   }
@@ -114,6 +130,19 @@ class Policy {
   }
 
   bool is_calibration() const { return kind_ == Kind::kIsmcts; }
+
+  void BeginGame(std::uint64_t root_seed) {
+    if (kind_ != Kind::kFrozen) return;
+    if (!bundle_) throw std::logic_error("frozen policy bundle is absent");
+    search_game_.emplace(bundle_->OpenGame(
+        root_seed, duel::ai::NeuralSearchExecution::kParallelRelease));
+    search_game_seed_ = root_seed;
+  }
+
+  void EndGame() {
+    search_game_.reset();
+    search_game_seed_.reset();
+  }
 
   PolicyTiming NewTiming() const {
     PolicyTiming timing;
@@ -144,6 +173,42 @@ class Policy {
 
     const protocol::PolicyRuntime runtime =
         protocol::PolicyRuntimeContract(protocol_kind());
+    if (kind_ == Kind::kFrozen) {
+      const auto* duel_state = dynamic_cast<const game::DuelState*>(&state);
+      if (!bundle_ || !duel_state || timing.information_state_ns ||
+          timing.inference_ns || !trace) {
+        throw std::logic_error("frozen policy state is invalid");
+      }
+      if (!search_game_ || search_game_seed_ != root_seed) {
+        BeginGame(root_seed);
+      }
+      const duel::ai::FrozenPolicyDecision decision =
+          search_game_->Decide(*duel_state);
+      Json verbose;
+      try {
+        verbose = Json::parse(decision.trace);
+      } catch (const Json::exception&) {
+        throw std::runtime_error("frozen policy trace is invalid JSON");
+      }
+      if (!verbose.is_object() || !verbose.contains("action") ||
+          !verbose.at("action").is_number_integer() ||
+          verbose.at("action").get<open_spiel::Action>() !=
+              decision.action) {
+        throw std::runtime_error("frozen policy trace action is invalid");
+      }
+      if (!std::binary_search(legal_actions.begin(), legal_actions.end(),
+                              decision.action)) {
+        throw std::runtime_error("frozen policy returned an illegal action");
+      }
+      *trace = protocol::StableTraceAppend(
+          *trace, protocol::CanonicalTraceRecord(
+                      decision_index, std::move(verbose)));
+      timing.decision_ns.push_back(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - decision_started)
+              .count());
+      return decision.action;
+    }
     if (runtime.verbose_trace) {
       if (!bot_ || !trace || timing.information_state_ns ||
           timing.inference_ns) {
@@ -264,6 +329,7 @@ class Policy {
     kOneStep,
     kIsmcts,
     kScripted,
+    kFrozen,
   };
 
   Policy(std::uint64_t policy_id, std::string token, Kind kind,
@@ -294,6 +360,9 @@ class Policy {
   std::optional<std::string> policy_canonical_bytes_;
   std::unique_ptr<open_spiel::Bot> bot_;
   std::optional<torch::jit::Module> module_;
+  std::optional<duel::ai::FrozenPolicyBundle> bundle_;
+  std::optional<duel::ai::NeuralInformationSetSearchGame> search_game_;
+  std::optional<std::uint64_t> search_game_seed_;
 };
 
 std::map<std::string, std::string> ParseArguments(int argc, char** argv) {
@@ -366,6 +435,16 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kHoldout;
   if (value == "validation")
     return protocol::EvaluationSet::kValidation;
+  if (value == "rapid-trend")
+    return protocol::EvaluationSet::kRapidTrend;
+  if (value == "rapid-confirmation")
+    return protocol::EvaluationSet::kRapidConfirmation;
+  if (value == "selection")
+    return protocol::EvaluationSet::kSelection;
+  if (value == "neural-validation")
+    return protocol::EvaluationSet::kNeuralValidation;
+  if (value == "test-v1")
+    return protocol::EvaluationSet::kTestV1;
   throw std::invalid_argument("unknown evaluation set");
 }
 
@@ -379,15 +458,44 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "holdout";
   case protocol::EvaluationSet::kValidation:
     return "validation";
+  case protocol::EvaluationSet::kRapidTrend:
+    return "rapid-trend";
+  case protocol::EvaluationSet::kRapidConfirmation:
+    return "rapid-confirmation";
+  case protocol::EvaluationSet::kSelection:
+    return "selection";
+  case protocol::EvaluationSet::kNeuralValidation:
+    return "neural-validation";
+  case protocol::EvaluationSet::kTestV1:
+    return "test-v1";
   }
   throw std::invalid_argument("unknown evaluation set");
 }
 
 Policy LoadPolicy(const std::map<std::string, std::string>& arguments,
                   const std::string& name) {
-  const std::string& value = Required(arguments, name);
+  const std::string* value_text = Optional(arguments, name);
+  const std::string* bundle_text = Optional(arguments, name + "-bundle");
+  if ((value_text == nullptr) == (bundle_text == nullptr)) {
+    throw std::invalid_argument(
+        "exactly one of --" + name + " or --" + name +
+        "-bundle is required");
+  }
   const std::string* id_text = Optional(arguments, name + "-id");
   const std::string* hash_text = Optional(arguments, name + "-hash");
+  if (bundle_text) {
+    Policy policy = Policy::Frozen(*bundle_text);
+    if (id_text && ParseUint64(*id_text, name + " ID") != policy.id()) {
+      throw std::invalid_argument(
+          name + " ID does not match frozen policy bundle");
+    }
+    if (hash_text && *hash_text != policy.hash()) {
+      throw std::invalid_argument(
+          name + " hash does not match frozen policy bundle");
+    }
+    return policy;
+  }
+  const std::string& value = *value_text;
   const auto check_builtin_id =
       [&](std::uint64_t expected) {
         if (id_text &&
@@ -435,7 +543,11 @@ Policy LoadPolicy(const std::map<std::string, std::string>& arguments,
 }
 
 void ValidatePolicyDomain(const Policy& policy, protocol::EvaluationSet set) {
-  if (policy.is_calibration() && set == protocol::EvaluationSet::kValidation) {
+  const bool calibration_set =
+      set == protocol::EvaluationSet::kDevelopment ||
+      set == protocol::EvaluationSet::kTune ||
+      set == protocol::EvaluationSet::kHoldout;
+  if (policy.is_calibration() && !calibration_set) {
     throw std::invalid_argument("ISMCTS calibration policies accept "
                                 "Development/Tune/Holdout roots only");
   }
@@ -508,6 +620,8 @@ Json PlayGame(const std::shared_ptr<const open_spiel::Game>& game,
   PolicyTiming opponent_timing = opponent.NewTiming();
   std::optional<std::uint64_t> candidate_trace = candidate.NewTrace();
   std::optional<std::uint64_t> opponent_trace = opponent.NewTrace();
+  candidate.BeginGame(root_seed);
+  opponent.BeginGame(root_seed);
   Json transcript = Json::array();
   int chance_count = 0;
   int player_decision_count = 0;
@@ -567,7 +681,7 @@ Json PlayGame(const std::shared_ptr<const open_spiel::Game>& game,
       terminal.reason == game::TerminalReason::kDraw
           ? 0.5
           : (terminal.winner == candidate_seat ? 1.0 : 0.0);
-  return {
+  Json result{
       {"root_seed", root_seed},
       {"candidate_seat", candidate_seat},
       {"candidate_score", candidate_score},
@@ -596,6 +710,9 @@ Json PlayGame(const std::shared_ptr<const open_spiel::Game>& game,
            std::chrono::steady_clock::now() - game_started)
            .count()},
   };
+  candidate.EndGame();
+  opponent.EndGame();
+  return result;
 }
 
 class WorkerError final : public std::runtime_error {
@@ -1075,6 +1192,312 @@ Json CheckFrozenPolicyBundle(
   };
 }
 
+Json CheckFrozenPolicySearch(
+    const std::map<std::string, std::string>& arguments) {
+  duel::ai::FrozenPolicyBundle bundle =
+      duel::ai::FrozenPolicyBundle::Open(Required(arguments, "policy-bundle"));
+  const auto game_instance = open_spiel::LoadGame("seven_wonders_duel");
+  const testing::DuelSubgameFixture fixture =
+      testing::BuildAgeThreeHiddenBuildingFixture(game_instance);
+  if (fixture.counterfactuals.empty()) {
+    throw std::runtime_error("bundle search fixture has no counterfactual");
+  }
+  std::unique_ptr<game::DuelState> state = testing::ReplayFixtureWorld(
+      game_instance, fixture.counterfactuals.front().provenance[0]);
+  std::vector<open_spiel::Action> legal = state->LegalActions();
+  std::sort(legal.begin(), legal.end());
+  const duel::ai::FrozenPolicyDecision first = bundle.Decide(*state);
+  const duel::ai::FrozenPolicyDecision second = bundle.Decide(*state);
+  if (first.action != second.action || first.trace != second.trace) {
+    throw std::runtime_error("bundle search decision is not deterministic");
+  }
+  return {
+      {"ok", true},
+      {"action", first.action},
+      {"legal_actions", std::move(legal)},
+      {"trace", Json::parse(first.trace)},
+  };
+}
+
+Json CheckFrozenPolicyRouteParity(
+    const std::map<std::string, std::string>& arguments) {
+  duel::ai::FrozenPolicyBundle bundle =
+      duel::ai::FrozenPolicyBundle::Open(Required(arguments, "policy-bundle"));
+  const auto game_instance = open_spiel::LoadGame("seven_wonders_duel");
+  const testing::DuelSubgameFixture fixture =
+      testing::BuildAgeThreeHiddenBuildingFixture(game_instance);
+  std::unique_ptr<game::DuelState> state = testing::ReplayFixtureWorld(
+      game_instance, fixture.counterfactuals.front().provenance[0]);
+  duel::ai::NeuralInformationSetSearchGame parallel = bundle.OpenGame(
+      20260803, duel::ai::NeuralSearchExecution::kParallelRelease);
+  duel::ai::NeuralInformationSetSearchGame sequential = bundle.OpenGame(
+      20260803, duel::ai::NeuralSearchExecution::kSequentialTraining);
+  const duel::ai::NeuralSearchDecision parallel_decision =
+      parallel.Decide(*state);
+  const duel::ai::NeuralSearchDecision sequential_decision =
+      sequential.Decide(*state);
+  if (parallel_decision.action != sequential_decision.action ||
+      parallel_decision.trace != sequential_decision.trace ||
+      parallel_decision.root_actions.size() != state->LegalActions().size() ||
+      sequential_decision.root_actions.size() != state->LegalActions().size()) {
+    throw std::runtime_error(
+        "parallel release and sequential training search differ");
+  }
+  const std::uint64_t visits = std::accumulate(
+      sequential_decision.root_actions.begin(),
+      sequential_decision.root_actions.end(), std::uint64_t{0},
+      [](std::uint64_t total, const duel::ai::NeuralRootAction& action) {
+        return total + action.visits;
+      });
+  return {
+      {"ok", true},
+      {"action", parallel_decision.action},
+      {"game_seed", sequential.game_seed()},
+      {"parallel_decisions", parallel.decision_count()},
+      {"sequential_decisions", sequential.decision_count()},
+      {"root_actions", sequential_decision.root_actions.size()},
+      {"visits", visits},
+      {"trace", Json::parse(sequential_decision.trace)},
+  };
+}
+
+Json CheckGpuGuideRoute(
+    const std::map<std::string, std::string>& arguments) {
+  duel::ai::FrozenPolicyBundle bundle =
+      duel::ai::FrozenPolicyBundle::Open(Required(arguments, "policy-bundle"));
+  const duel::ai::FrozenPolicyIdentity identity = bundle.identity();
+  std::shared_ptr<duel::ai::NeuralInferenceRoute> route =
+      duel::ai::OpenUnixNeuralInferenceRoute(
+          Required(arguments, "inference-socket"));
+  duel::ai::NeuralInformationSetSearchGame search =
+      duel::ai::NeuralInformationSetSearchGame::Open(
+          {identity.policy_id, identity.bundle_sha256,
+           identity.algorithm_id, identity.search_contract},
+          20260803, std::move(route),
+          duel::ai::NeuralSearchExecution::kSequentialTraining);
+  const auto game_instance = open_spiel::LoadGame("seven_wonders_duel");
+  const testing::DuelSubgameFixture fixture =
+      testing::BuildAgeThreeHiddenBuildingFixture(game_instance);
+  std::unique_ptr<game::DuelState> state = testing::ReplayFixtureWorld(
+      game_instance, fixture.counterfactuals.front().provenance[0]);
+  const duel::ai::NeuralSearchDecision decision = search.Decide(*state);
+  const std::uint64_t visits = std::accumulate(
+      decision.root_actions.begin(), decision.root_actions.end(),
+      std::uint64_t{0},
+      [](std::uint64_t total, const duel::ai::NeuralRootAction& action) {
+        return total + action.visits;
+      });
+  return {
+      {"ok", true},
+      {"action", decision.action},
+      {"decisions", search.decision_count()},
+      {"root_actions", decision.root_actions.size()},
+      {"visits", visits},
+      {"trace", Json::parse(decision.trace)},
+  };
+}
+
+open_spiel::Action SampleSelfPlayAction(
+    const duel::ai::NeuralSearchDecision& decision,
+    std::uint64_t root_seed, int logical_seat, std::uint64_t policy_id,
+    std::uint64_t branching_index, double temperature) {
+  if (temperature != 1.0 && temperature != 0.25) {
+    throw std::invalid_argument("self-play temperature is invalid");
+  }
+  std::vector<double> probabilities;
+  probabilities.reserve(decision.root_actions.size());
+  std::uint64_t visits = 0;
+  for (const duel::ai::NeuralRootAction& action : decision.root_actions) {
+    visits += action.visits;
+    probabilities.push_back(
+        temperature == 1.0
+            ? static_cast<double>(action.visits)
+            : std::pow(static_cast<double>(action.visits), 4.0));
+  }
+  if (visits != 256) {
+    throw std::runtime_error("self-play search does not contain 256 visits");
+  }
+  const double unit = protocol::UnitInterval(protocol::SelfPlayPolicyWord(
+      root_seed, logical_seat, policy_id, branching_index));
+  return decision.root_actions[
+             protocol::SampleIndex(probabilities, unit)]
+      .action;
+}
+
+Json RunSelfPlayActor(
+    const std::map<std::string, std::string>& arguments) {
+  const std::uint64_t root_seed =
+      ParseUint64(Required(arguments, "root-seed"), "root seed");
+  const std::uint64_t seat_swap =
+      ParseUint64(Required(arguments, "seat-swap"), "seat swap");
+  if (root_seed == 0 || seat_swap > 1) {
+    throw std::invalid_argument("self-play root seed or seat swap is invalid");
+  }
+  const std::filesystem::path output =
+      std::filesystem::absolute(Required(arguments, "output"))
+          .lexically_normal();
+  const std::filesystem::path partial = output.string() + ".partial";
+  if (std::filesystem::exists(output) || std::filesystem::exists(partial)) {
+    throw std::invalid_argument("self-play output already exists");
+  }
+  duel::ai::FrozenPolicyBundle bundle =
+      duel::ai::FrozenPolicyBundle::Open(Required(arguments, "policy-bundle"));
+  const duel::ai::FrozenPolicyIdentity identity = bundle.identity();
+  std::shared_ptr<duel::ai::NeuralInferenceRoute> route =
+      duel::ai::OpenUnixNeuralInferenceRoute(
+          Required(arguments, "inference-socket"));
+  duel::ai::NeuralInformationSetSearchGame search =
+      duel::ai::NeuralInformationSetSearchGame::Open(
+          {identity.policy_id, identity.bundle_sha256,
+           identity.algorithm_id, identity.search_contract},
+          root_seed, std::move(route),
+          duel::ai::NeuralSearchExecution::kSequentialTraining);
+  const auto game_instance = open_spiel::LoadGame("seven_wonders_duel");
+  std::unique_ptr<open_spiel::State> state = game_instance->NewInitialState();
+  std::filesystem::create_directories(output.parent_path());
+  std::ofstream target(partial, std::ios::binary | std::ios::out);
+  if (!target) throw std::runtime_error("cannot create self-play partial output");
+  std::filesystem::permissions(
+      partial, std::filesystem::perms::owner_read |
+                   std::filesystem::perms::owner_write,
+      std::filesystem::perm_options::replace);
+  target << Json({{"kind", "header"},
+                  {"contract_id", "neural-search-self-play-game-v1"},
+                  {"root_seed", root_seed},
+                  {"seat_swap", seat_swap},
+                  {"policy_hash", identity.bundle_sha256},
+                  {"policy_id", std::to_string(identity.policy_id)},
+                  {"generation", identity.generation},
+                  {"search_contract", "rapid-search-v1"}})
+                .dump()
+         << '\n';
+  int chance_count = 0;
+  std::uint64_t player_decisions = 0;
+  std::uint64_t branching_choices = 0;
+  std::uint64_t transcript_hash = protocol::StableTraceStart();
+  while (!state->IsTerminal()) {
+    if (state->History().size() >=
+        static_cast<std::size_t>(game_instance->MaxHistoryLength())) {
+      throw std::runtime_error("self-play game exceeded MaxHistoryLength");
+    }
+    open_spiel::Action action;
+    const int actor = state->CurrentPlayer();
+    if (state->IsChanceNode()) {
+      const auto& duel_state = dynamic_cast<const game::DuelState&>(*state);
+      const auto descriptor = duel_state.CurrentChanceDescriptor();
+      if (!descriptor) {
+        throw std::runtime_error("self-play chance node has no descriptor");
+      }
+      open_spiel::ActionsAndProbs outcomes = state->ChanceOutcomes();
+      std::sort(outcomes.begin(), outcomes.end());
+      std::vector<double> probabilities;
+      probabilities.reserve(outcomes.size());
+      for (const auto& [candidate, probability] : outcomes) {
+        static_cast<void>(candidate);
+        probabilities.push_back(probability);
+      }
+      action = outcomes[protocol::SampleIndex(
+          probabilities,
+          protocol::UnitInterval(protocol::ChanceWord(
+              root_seed, static_cast<std::uint32_t>(descriptor->scope),
+              descriptor->invocation_index,
+              descriptor->sorted_material_ids)))]
+                   .first;
+      ++chance_count;
+    } else {
+      const auto& duel_state = dynamic_cast<const game::DuelState&>(*state);
+      std::vector<open_spiel::Action> legal = state->LegalActions();
+      std::sort(legal.begin(), legal.end());
+      const bool branching = legal.size() > 1;
+      const double temperature = branching_choices < 24 ? 1.0 : 0.25;
+      const duel::ai::NeuralSearchDecision decision =
+          search.Decide(duel_state);
+      if (decision.root_actions.size() != legal.size()) {
+        throw std::runtime_error("self-play search omitted a legal root action");
+      }
+      action = SampleSelfPlayAction(
+          decision, root_seed, actor ^ static_cast<int>(seat_swap),
+          identity.policy_id, branching_choices, temperature);
+      std::vector<float> raw_information =
+          state->InformationStateTensor(actor);
+      std::vector<std::int16_t> information;
+      information.reserve(raw_information.size());
+      for (float value : raw_information) {
+        if (!std::isfinite(value) || value < -32768 || value > 32767 ||
+            value != std::trunc(value)) {
+          throw std::runtime_error(
+              "self-play information state is not exact int16");
+        }
+        information.push_back(static_cast<std::int16_t>(value));
+      }
+      Json root_actions = Json::array();
+      for (const duel::ai::NeuralRootAction& root_action :
+           decision.root_actions) {
+        root_actions.push_back(
+            {{"action", root_action.action},
+             {"visits", root_action.visits},
+             {"tactical_proof", root_action.tactical_proof},
+             {"proof_transitions", root_action.proof_transitions},
+             {"retained", root_action.retained}});
+      }
+      target << Json({{"kind", "decision"},
+                      {"decision_index", player_decisions},
+                      {"actor", actor},
+                      {"branching_index", branching_choices},
+                      {"temperature", temperature},
+                      {"information_state", std::move(information)},
+                      {"legal_action_ids", legal},
+                      {"root_actions", std::move(root_actions)},
+                      {"chosen_action_id", action},
+                      {"search_trace", Json::parse(decision.trace)}})
+                    .dump()
+             << '\n';
+      ++player_decisions;
+      if (branching) ++branching_choices;
+      if (player_decisions >
+          static_cast<std::uint64_t>(game_instance->MaxGameLength())) {
+        throw std::runtime_error("self-play game exceeded MaxGameLength");
+      }
+    }
+    transcript_hash = protocol::StableTraceAppend(
+        transcript_hash, Json::array({actor, action}).dump());
+    state->ApplyAction(action);
+  }
+  const auto& terminal_state = dynamic_cast<const game::DuelState&>(*state);
+  const game::TerminalResult terminal = terminal_state.Terminal();
+  const std::vector<double> returns = state->Returns();
+  target << Json({{"kind", "terminal"},
+                  {"root_seed", root_seed},
+                  {"seat_swap", seat_swap},
+                  {"returns", returns},
+                  {"terminal_reason", TerminalReasonName(terminal.reason)},
+                  {"winner", terminal.winner},
+                  {"chance_count", chance_count},
+                  {"player_decisions", player_decisions},
+                  {"branching_choices", branching_choices},
+                  {"search_decisions", search.decision_count()},
+                  {"transcript_hash", HexId(transcript_hash)}})
+                .dump()
+         << '\n';
+  target.close();
+  if (!target) throw std::runtime_error("cannot finish self-play output");
+  std::filesystem::rename(partial, output);
+  rusage usage{};
+  if (getrusage(RUSAGE_SELF, &usage) != 0) {
+    throw std::runtime_error("cannot read self-play actor peak RSS");
+  }
+  return {{"ok", true},
+          {"output", output.string()},
+          {"root_seed", root_seed},
+          {"seat_swap", seat_swap},
+          {"policy_hash", identity.bundle_sha256},
+          {"generation", identity.generation},
+          {"player_decisions", player_decisions},
+          {"branching_choices", branching_choices},
+          {"terminal_reason", TerminalReasonName(terminal.reason)},
+          {"peak_rss_kb", usage.ru_maxrss}};
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -1088,20 +1511,50 @@ int main(int argc, char** argv) {
       std::cout << CheckFrozenPolicyBundle(arguments).dump() << '\n';
       return 0;
     }
+    if (mode && *mode == "bundle-search-contract") {
+      CheckArgumentNames(arguments, {"mode", "policy-bundle"});
+      std::cout << CheckFrozenPolicySearch(arguments).dump() << '\n';
+      return 0;
+    }
+    if (mode && *mode == "bundle-route-parity") {
+      CheckArgumentNames(arguments, {"mode", "policy-bundle"});
+      std::cout << CheckFrozenPolicyRouteParity(arguments).dump() << '\n';
+      return 0;
+    }
+    if (mode && *mode == "bundle-gpu-guide") {
+      CheckArgumentNames(
+          arguments, {"mode", "policy-bundle", "inference-socket"});
+      std::cout << CheckGpuGuideRoute(arguments).dump() << '\n';
+      return 0;
+    }
+    if (mode && *mode == "self-play-actor") {
+      CheckArgumentNames(
+          arguments,
+          {"mode", "policy-bundle", "inference-socket", "root-seed",
+           "seat-swap", "output"});
+      std::cout << RunSelfPlayActor(arguments).dump() << '\n';
+      return 0;
+    }
     if (mode && *mode == "serve") {
       CheckArgumentNames(
-          arguments, {"mode", "policy", "policy-id", "policy-hash"});
+          arguments,
+          {"mode", "policy", "policy-bundle", "policy-id",
+           "policy-hash"});
       return RunServe(arguments);
     }
     if (mode && *mode == "information-boundary") {
       CheckArgumentNames(
-          arguments, {"mode", "policy", "policy-id", "policy-hash"});
+          arguments,
+          {"mode", "policy", "policy-bundle", "policy-id",
+           "policy-hash"});
       std::cout << CheckInformationBoundary(arguments).dump() << '\n';
       return 0;
     }
     if (mode && *mode == "atomic-payment") {
       CheckArgumentNames(
-          arguments, {"mode", "policy", "policy-id", "policy-hash"});
+          arguments,
+          {"mode", "policy", "policy-bundle", "policy-id",
+           "policy-hash"});
       std::cout << CheckAtomicPayment(arguments).dump() << '\n';
       return 0;
     }
@@ -1111,9 +1564,10 @@ int main(int argc, char** argv) {
     if (const std::string *describe =
             Optional(arguments, "describe-policies")) {
       CheckArgumentNames(arguments,
-                         {"describe-policies", "candidate", "candidate-id",
-                          "candidate-hash", "opponent", "opponent-id",
-                          "opponent-hash"});
+                         {"describe-policies", "candidate",
+                          "candidate-bundle", "candidate-id",
+                          "candidate-hash", "opponent", "opponent-bundle",
+                          "opponent-id", "opponent-hash"});
       if (*describe != "true") {
         throw std::invalid_argument("--describe-policies must be true");
       }
@@ -1130,8 +1584,9 @@ int main(int argc, char** argv) {
       return 0;
     }
     CheckArgumentNames(arguments,
-                       {"mode", "candidate", "candidate-id", "candidate-hash",
-                        "opponent", "opponent-id", "opponent-hash",
+                       {"mode", "candidate", "candidate-bundle",
+                        "candidate-id", "candidate-hash", "opponent",
+                        "opponent-bundle", "opponent-id", "opponent-hash",
                         "evaluation-set", "root-start", "root-count"});
     const protocol::EvaluationSet evaluation_set =
         ParseEvaluationSet(Required(arguments, "evaluation-set"));
