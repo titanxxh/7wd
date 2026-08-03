@@ -1,0 +1,20 @@
+{
+  "contract_id": "seven-wonders-duel-dgx-spark-runtime-v1",
+  "platform": "linux/arm64",
+  "base_image": {
+    "tag": "nvcr.io/nvidia/pytorch:25.11-py3",
+    "index_digest": "sha256:417cbf33f87b5378849df37983552cd1f8bc8b62fe1ceabe004de816a55dff21",
+    "platform_digest": "sha256:4a85d8cf6fb3a943280960b8948cf4e9b6eca77b4414c68c9b2c7bb863f79b70"
+  },
+  "derived_image": {
+    "tag": "seven-wonders-duel-dgx:25.11-v1",
+    "id": "sha256:5eaae3d547b5b7fcb2e3bffb47eb51b320ca3f4ea639cec9fead199c3444fa13"
+  },
+  "dockerfile_sha256": "8a1b5b12ac8031841e834b158ee6f0b46b3651664ae5749d0da047fa904d5a9f",
+  "requirements_lock_sha256": "bf58d5ce30ea13249e234bfdada9ac21ca0ff1c814a89e96195359ce7ec5c852",
+  "clang_package": "clang-17=1:17.0.6-9ubuntu1",
+  "php_package": "php8.3-cli=8.3.6-0ubuntu0.24.04.10",
+  "python": "3.12.3",
+  "torch": "2.10.0a0+b558c986e8.nv25.11",
+  "cuda": "13.0"
+}
