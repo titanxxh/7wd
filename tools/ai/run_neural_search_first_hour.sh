@@ -72,16 +72,15 @@ docker run --rm \
       --runner /workspace/build/duel_evaluation_runner \\
       --bundle '${DUEL_CONTAINER_RUN_ROOT}/runtime/bootstrap/bundle' \\
       --output '${DUEL_CONTAINER_RUN_ROOT}/runtime/resume-smoke.json'
+    python tools/ai/prepare_neural_search_run.py \\
+      --started-at '${DUEL_STARTED_AT}' \\
+      --preflight '${DUEL_CONTAINER_RUN_ROOT}/runtime/preflight/preflight.json' \\
+      --precision '${DUEL_CONTAINER_RUN_ROOT}/runtime/precision.json' \\
+      --compile '${DUEL_CONTAINER_RUN_ROOT}/runtime/compile.json' \\
+      --actor-sweep '${DUEL_CONTAINER_RUN_ROOT}/runtime/actor-sweep.json' \\
+      --resume-smoke '${DUEL_CONTAINER_RUN_ROOT}/runtime/resume-smoke.json' \\
+      --output '${DUEL_CONTAINER_RUN_ROOT}/run-manifest.json'
   "
-
-python3 "${DUEL_REPO_ROOT}/tools/ai/prepare_neural_search_run.py" \
-  --started-at "${DUEL_STARTED_AT}" \
-  --preflight "${DUEL_RUN_ROOT}/runtime/preflight/preflight.json" \
-  --precision "${DUEL_RUN_ROOT}/runtime/precision.json" \
-  --compile "${DUEL_RUN_ROOT}/runtime/compile.json" \
-  --actor-sweep "${DUEL_RUN_ROOT}/runtime/actor-sweep.json" \
-  --resume-smoke "${DUEL_RUN_ROOT}/runtime/resume-smoke.json" \
-  --output "${DUEL_RUN_ROOT}/run-manifest.json"
 
 sha256sum \
   "${DUEL_RUN_ROOT}/run-manifest.json" \
