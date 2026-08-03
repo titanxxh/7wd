@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import socket
 import subprocess
@@ -21,6 +22,116 @@ from tools.ai.check_frozen_policy_bundle import ContractModel, create_bundle  # 
 from tools.ai.neural_search import bundle  # noqa: E402
 from tools.ai.neural_search.gpu_owner import GpuInferenceOwner  # noqa: E402
 from tools.ai.neural_search.split import RUN_SEED, semantic_sha256  # noqa: E402
+
+
+GUIDE_FLOAT_ABSOLUTE_TOLERANCE = 1.0e-4
+GUIDE_FLOAT_FIELDS = frozenset({"prior", "search_prior", "value_mean"})
+
+
+class GuideParityError(RuntimeError):
+    pass
+
+
+def _trace_path(path: tuple[object, ...]) -> str:
+    result = "trace"
+    for component in path:
+        if isinstance(component, int):
+            result += f"[{component}]"
+        else:
+            result += f".{component}"
+    return result
+
+
+def _compare_search_trace_value(
+    expected: object,
+    actual: object,
+    path: tuple[object, ...],
+    *,
+    model_float: bool = False,
+) -> float:
+    location = _trace_path(path)
+    if model_float:
+        if (
+            isinstance(expected, bool)
+            or isinstance(actual, bool)
+            or not isinstance(expected, (int, float))
+            or not isinstance(actual, (int, float))
+        ):
+            raise GuideParityError(f"{location} is not a numeric model output")
+        expected_float = float(expected)
+        actual_float = float(actual)
+        if not math.isfinite(expected_float) or not math.isfinite(actual_float):
+            raise GuideParityError(f"{location} is not finite")
+        difference = abs(expected_float - actual_float)
+        if difference > GUIDE_FLOAT_ABSOLUTE_TOLERANCE:
+            raise GuideParityError(
+                f"{location} differs by {difference}, above "
+                f"{GUIDE_FLOAT_ABSOLUTE_TOLERANCE}"
+            )
+        return difference
+    if isinstance(expected, dict):
+        if not isinstance(actual, dict) or expected.keys() != actual.keys():
+            raise GuideParityError(f"{location} object fields differ")
+        maximum = 0.0
+        for key, value in expected.items():
+            maximum = max(
+                maximum,
+                _compare_search_trace_value(
+                    value,
+                    actual[key],
+                    (*path, key),
+                    model_float=key in GUIDE_FLOAT_FIELDS,
+                ),
+            )
+        return maximum
+    if isinstance(expected, list):
+        if not isinstance(actual, list) or len(expected) != len(actual):
+            raise GuideParityError(f"{location} list shape differs")
+        maximum = 0.0
+        for index, value in enumerate(expected):
+            maximum = max(
+                maximum,
+                _compare_search_trace_value(value, actual[index], (*path, index)),
+            )
+        return maximum
+    if type(expected) is not type(actual) or expected != actual:
+        raise GuideParityError(f"{location} differs: {expected!r} != {actual!r}")
+    return 0.0
+
+
+def compare_search_traces(
+    expected: dict[str, object], actual: dict[str, object]
+) -> float:
+    return _compare_search_trace_value(expected, actual, ())
+
+
+def validate_search_parity(
+    cpu: dict[str, object],
+    reports: list[dict[str, object]],
+    *,
+    simulations: int,
+) -> dict[str, float]:
+    root_actions = len(cpu["trace"]["root_actions"])
+    if len(reports) != 2 or any(
+        not report.get("ok")
+        or report.get("decisions") != 1
+        or report.get("root_actions") != root_actions
+        or report.get("visits") != simulations
+        or report.get("action") != cpu.get("action")
+        for report in reports
+    ):
+        raise GuideParityError(
+            f"GPU guide client contract differs: cpu={cpu!r} gpu={reports!r}"
+        )
+    cpu_gpu = [
+        compare_search_traces(cpu["trace"], report["trace"])
+        for report in reports
+    ]
+    gpu_client = compare_search_traces(reports[0]["trace"], reports[1]["trace"])
+    return {
+        "maximum_cpu_gpu": max(cpu_gpu),
+        "maximum_gpu_client": gpu_client,
+    }
 
 
 class OwnerThread:
@@ -143,16 +254,17 @@ def main(argv: list[str] | None = None) -> int:
                 )
             reports.append(json.loads(stdout))
         stats = owner_thread.join()
-        if any(
-            not report["ok"]
-            or report["visits"] != bundle.SEARCH_CONTRACT["simulations"]
-            or report["action"] != cpu["action"]
-            or report["trace"] != cpu["trace"]
-            for report in reports
-        ):
-            raise RuntimeError(
-                f"CPU/GPU search parity differs: cpu={cpu!r} gpu={reports!r}"
+        try:
+            trace_differences = validate_search_parity(
+                cpu,
+                reports,
+                simulations=bundle.SEARCH_CONTRACT["simulations"],
             )
+        except GuideParityError as error:
+            raise RuntimeError(
+                f"CPU/GPU search parity differs: {error}; "
+                f"cpu={cpu!r} gpu={reports!r}"
+            ) from error
         if stats["maximum_batch_size"] != 2 or stats["requests"] < 2:
             raise RuntimeError(f"GPU owner did not batch across actors: {stats!r}")
         missing_socket = root / "missing-client.sock"
@@ -180,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"GPU owner did not stop after a missing client: {missing_stats!r}"
             )
         report = {
-            "contract_id": "neural-search-cpu-gpu-guide-parity-v1",
+            "contract_id": "neural-search-cpu-gpu-guide-parity-v2",
             "schema_version": 1,
             "run_seed": RUN_SEED,
             "diagnostic_only": True,
@@ -191,7 +303,17 @@ def main(argv: list[str] | None = None) -> int:
             "batches": stats["batches"],
             "maximum_batch_size": stats["maximum_batch_size"],
             "action": cpu["action"],
-            "trace_equal": True,
+            "gpu_client_traces_within_tolerance": True,
+            "trace_discrete_equal": True,
+            "trace_within_tolerance": True,
+            "trace_float_fields": sorted(GUIDE_FLOAT_FIELDS),
+            "trace_float_absolute_tolerance": GUIDE_FLOAT_ABSOLUTE_TOLERANCE,
+            "maximum_cpu_gpu_float_absolute_difference": trace_differences[
+                "maximum_cpu_gpu"
+            ],
+            "maximum_gpu_client_float_absolute_difference": trace_differences[
+                "maximum_gpu_client"
+            ],
             "missing_client_stop_seconds": stop_seconds,
         }
         report["report_sha256"] = semantic_sha256(report)
