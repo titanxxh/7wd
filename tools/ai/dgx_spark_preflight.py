@@ -73,14 +73,14 @@ def _ctest_summary(path):
     passed = enabled - failed
     if percent != 100 or failed != 0 or passed != enabled:
         raise PreflightError("CTest evidence is not fully passing")
-    registered = max(totals)
+    selected = max(totals)
     disabled = text.count("***Not Run (Disabled)")
-    if registered != enabled + disabled + len(EXCLUDED_FIRST_HOUR_TESTS):
+    if selected != enabled + disabled:
         raise PreflightError(
-            "CTest enabled, disabled, and first-hour exclusions do not add up"
+            "CTest enabled and disabled selections do not add up"
         )
     return {
-        "registered": registered,
+        "registered": selected + len(EXCLUDED_FIRST_HOUR_TESTS),
         "enabled": enabled,
         "passed": passed,
         "failed": failed,

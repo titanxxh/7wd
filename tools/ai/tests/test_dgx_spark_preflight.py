@@ -14,9 +14,9 @@ class CTestSummaryTest(unittest.TestCase):
 
     def test_reports_enabled_disabled_and_timing(self):
         summary = self._summary(
-            "1/4 Test #1: one Passed\n"
-            "2/4 Test #2: two Passed\n"
-            "3/4 Test #3: three ***Not Run (Disabled)\n"
+            "1/3 Test #1: one Passed\n"
+            "2/3 Test #2: two Passed\n"
+            "3/3 Test #3: three ***Not Run (Disabled)\n"
             "100% tests passed, 0 tests failed out of 2\n"
             "Total Test time (real) = 12.34 sec\n"
         )
