@@ -1,6 +1,7 @@
 # Rapid v2：DGX Spark 快速有效性训练契约
 
-状态：已授权、已冻结，等待新源提交上的正式运行。
+状态：正式运行完成，`NO-GO`（2026-08-04）。验收证据见
+[Rapid v2 DGX Spark 快速有效性训练报告](../../reports/ai-training/2026-08-04-rapid-v2-fast-feedback.md)。
 
 ## 目标
 
