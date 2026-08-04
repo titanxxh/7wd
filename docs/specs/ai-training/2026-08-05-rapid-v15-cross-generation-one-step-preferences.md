@@ -1,9 +1,11 @@
 # Rapid v15：跨代 OneStep 全动作偏好蒸馏
 
-状态：15A 已正式通过并锁定唯一候选；15B strength 尚未读取。
+状态：15A 正式通过；15B 在冻结 screen 的 seat 1 门失败，整票有效 `NO-GO`。
 
 15A 结果与独立复核见
 [Rapid v15 离线资格 GO 报告](../../reports/ai-training/2026-08-05-rapid-v15-one-step-preference-offline-go.md)。
+15B 结果与独立复核见
+[Rapid v15 强度 NO-GO 报告](../../reports/ai-training/2026-08-05-rapid-v15-one-step-preference-strength-no-go.md)。
 
 ## 决策
 
