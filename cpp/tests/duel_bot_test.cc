@@ -2680,8 +2680,12 @@ int main(int argc, char **argv) {
   Check(chance->IsChanceNode());
   CheckThrows([&] { static_cast<void>(greedy.Step(*chance)); });
   CheckThrows([&] { static_cast<void>(one_step.Step(*chance)); });
+  CheckThrows(
+      [&] { static_cast<void>(one_step.StepAllActionsVerbose(*chance)); });
   CheckThrows([&] { static_cast<void>(greedy.Step(*draw)); });
   CheckThrows([&] { static_cast<void>(one_step.Step(*draw)); });
+  CheckThrows(
+      [&] { static_cast<void>(one_step.StepAllActionsVerbose(*draw)); });
   const std::vector<open_spiel::Action> turn_actions =
       turn->LegalActions();
   const open_spiel::Action greedy_action = greedy.Step(*turn);
@@ -2718,6 +2722,58 @@ int main(int argc, char **argv) {
   Check(one_step.StepVerbose(*one_step_turn) == one_step_verbose);
   const nlohmann::json one_step_detail =
       nlohmann::json::parse(one_step_verbose.second);
+  const auto one_step_all_verbose =
+      one_step.StepAllActionsVerbose(*one_step_turn);
+  Check(one_step_all_verbose.first == one_step_action);
+  Check(one_step.StepAllActionsVerbose(*one_step_turn) ==
+        one_step_all_verbose);
+  nlohmann::json one_step_all_detail =
+      nlohmann::json::parse(one_step_all_verbose.second);
+  const nlohmann::json one_step_preferences =
+      one_step_all_detail.at("action_preferences");
+  Check(one_step_preferences.is_array());
+  Check(one_step_preferences.size() == one_step_actions.size());
+  one_step_all_detail.erase("action_preferences");
+  Check(one_step_all_detail == one_step_detail);
+  std::size_t preference_best = 0;
+  for (std::size_t index = 0; index < one_step_preferences.size(); ++index) {
+    const nlohmann::json& preference = one_step_preferences.at(index);
+    Check(JsonKeys(preference) ==
+          std::set<std::string>{"action_id", "breakdown",
+                                "opponent_response", "tactical_rank",
+                                "tactical_rank_ordinal"});
+    Check(preference.at("action_id") == one_step_actions[index]);
+    Check(preference.at("tactical_rank_ordinal").is_number_integer());
+    const int ordinal =
+        preference.at("tactical_rank_ordinal").get<int>();
+    Check(ordinal >= 0 && ordinal <= 4);
+    CheckFiniteJson(preference.at("breakdown"));
+    if (index == 0) continue;
+    const nlohmann::json& current =
+        one_step_preferences.at(preference_best);
+    const int current_ordinal =
+        current.at("tactical_rank_ordinal").get<int>();
+    const double total =
+        preference.at("breakdown").at("total").get<double>();
+    const double current_total =
+        current.at("breakdown").at("total").get<double>();
+    if (ordinal > current_ordinal ||
+        (ordinal == current_ordinal &&
+         (total > current_total + 1e-12 ||
+          (std::abs(total - current_total) <= 1e-12 &&
+           preference.at("action_id").get<open_spiel::Action>() <
+               current.at("action_id").get<open_spiel::Action>())))) {
+      preference_best = index;
+    }
+  }
+  Check(one_step_preferences.at(preference_best).at("action_id") ==
+        one_step_action);
+  Check(one_step_preferences.at(preference_best).at("breakdown") ==
+        one_step_detail.at("breakdown"));
+  Check(one_step_preferences.at(preference_best).at("tactical_rank") ==
+        one_step_detail.at("tactical_rank"));
+  Check(one_step_preferences.at(preference_best).at("opponent_response") ==
+        one_step_detail.at("opponent_response"));
   std::unique_ptr<open_spiel::State> response_state =
       one_step_turn->Child(one_step_action);
   Check(!response_state->IsTerminal());
@@ -3254,6 +3310,8 @@ int main(int argc, char **argv) {
             greedy.StepVerbose(*hidden_right));
       Check(one_step.StepVerbose(*hidden_left) ==
             one_step.StepVerbose(*hidden_right));
+      Check(one_step.StepAllActionsVerbose(*hidden_left) ==
+            one_step.StepAllActionsVerbose(*hidden_right));
     }
   }
 

@@ -1926,7 +1926,8 @@ Json RunSelfPlayActor(
 }
 
 Json RunOneStepRelabel(
-    const std::map<std::string, std::string>& arguments) {
+    const std::map<std::string, std::string>& arguments,
+    bool include_preferences) {
   const std::filesystem::path input =
       std::filesystem::absolute(Required(arguments, "input"))
           .lexically_normal();
@@ -1979,7 +1980,10 @@ Json RunOneStepRelabel(
                    std::filesystem::perms::owner_write,
       std::filesystem::perm_options::replace);
   target << Json({{"kind", "header"},
-                  {"contract_id", "one-step-relabel-sidecar-v1"},
+                  {"contract_id",
+                   include_preferences
+                       ? "one-step-preference-sidecar-v1"
+                       : "one-step-relabel-sidecar-v1"},
                   {"source_contract_id", header.at("contract_id")},
                   {"root_seed", root_seed},
                   {"seat_swap", seat_swap},
@@ -2127,7 +2131,9 @@ Json RunOneStepRelabel(
           "OneStep relabel information state differs");
     }
     const auto [teacher_action, teacher_verbose_text] =
-        teacher.StepVerbose(*state);
+        include_preferences
+            ? teacher.StepAllActionsVerbose(*state)
+            : teacher.StepVerbose(*state);
     if (!std::binary_search(legal.begin(), legal.end(), teacher_action)) {
       throw std::runtime_error("OneStep teacher returned an illegal action");
     }
@@ -2139,17 +2145,92 @@ Json RunOneStepRelabel(
             game::OneStepPolicyHash()) {
       throw std::runtime_error("OneStep teacher verbose identity differs");
     }
+    Json action_preferences;
+    if (include_preferences) {
+      if (!teacher_verbose.contains("action_preferences") ||
+          !teacher_verbose.at("action_preferences").is_array() ||
+          teacher_verbose.at("action_preferences").size() != legal.size()) {
+        throw std::runtime_error(
+            "OneStep teacher preferences do not cover legal actions");
+      }
+      action_preferences =
+          std::move(teacher_verbose.at("action_preferences"));
+      teacher_verbose.erase("action_preferences");
+      std::size_t best_index = 0;
+      for (std::size_t index = 0; index < legal.size(); ++index) {
+        const Json& preference = action_preferences.at(index);
+        if (!preference.is_object() ||
+            preference.value("action_id", open_spiel::kInvalidAction) !=
+                legal[index] ||
+            !preference.contains("tactical_rank_ordinal") ||
+            !preference.at("tactical_rank_ordinal").is_number_integer() ||
+            !preference.contains("breakdown") ||
+            !preference.at("breakdown").is_object() ||
+            !preference.at("breakdown").contains("total") ||
+            !preference.at("breakdown").at("total").is_number()) {
+          throw std::runtime_error(
+              "OneStep teacher preference identity differs");
+        }
+        const int ordinal =
+            preference.at("tactical_rank_ordinal").get<int>();
+        const double total =
+            preference.at("breakdown").at("total").get<double>();
+        if (ordinal < 0 || ordinal > 4 || !std::isfinite(total)) {
+          throw std::runtime_error(
+              "OneStep teacher preference score is invalid");
+        }
+        for (const auto& [key, value] :
+             preference.at("breakdown").items()) {
+          static_cast<void>(key);
+          if (!value.is_number() ||
+              !std::isfinite(value.get<double>())) {
+            throw std::runtime_error(
+                "OneStep teacher preference breakdown is non-finite");
+          }
+        }
+        if (index == 0) continue;
+        const Json& current = action_preferences.at(best_index);
+        const int current_ordinal =
+            current.at("tactical_rank_ordinal").get<int>();
+        const double current_total =
+            current.at("breakdown").at("total").get<double>();
+        if (ordinal > current_ordinal ||
+            (ordinal == current_ordinal &&
+             (total > current_total + 1e-12 ||
+              (std::abs(total - current_total) <= 1e-12 &&
+               legal[index] < legal[best_index])))) {
+          best_index = index;
+        }
+      }
+      if (legal[best_index] != teacher_action ||
+          action_preferences.at(best_index).at("breakdown") !=
+              teacher_verbose.at("breakdown") ||
+          action_preferences.at(best_index).at("tactical_rank") !=
+              teacher_verbose.at("tactical_rank") ||
+          action_preferences.at(best_index).at("opponent_response") !=
+              teacher_verbose.at("opponent_response")) {
+        throw std::runtime_error(
+            "OneStep teacher preference argmax differs");
+      }
+    }
+    const Json teacher_trace =
+        include_preferences
+            ? Json({{"action_preferences", action_preferences},
+                    {"teacher_verbose", teacher_verbose}})
+            : teacher_verbose;
     teacher_trace_hash = protocol::StableTraceAppend(
         teacher_trace_hash,
-        protocol::CanonicalTraceRecord(player_decisions, teacher_verbose));
-    target << Json({{"kind", "label"},
-                    {"decision_index", player_decisions},
-                    {"actor", actor},
-                    {"source_action_id", source_action},
-                    {"teacher_action_id", teacher_action},
-                    {"teacher_verbose", std::move(teacher_verbose)}})
-                  .dump()
-           << '\n';
+        protocol::CanonicalTraceRecord(player_decisions, teacher_trace));
+    Json label{{"kind", "label"},
+               {"decision_index", player_decisions},
+               {"actor", actor},
+               {"source_action_id", source_action},
+               {"teacher_action_id", teacher_action},
+               {"teacher_verbose", std::move(teacher_verbose)}};
+    if (include_preferences) {
+      label["action_preferences"] = std::move(action_preferences);
+    }
+    target << label.dump() << '\n';
     transcript_hash = protocol::StableTraceAppend(
         transcript_hash, Json::array({actor, source_action}).dump());
     state->ApplyAction(source_action);
@@ -2256,7 +2337,12 @@ int main(int argc, char** argv) {
     }
     if (mode && *mode == "one-step-relabel") {
       CheckArgumentNames(arguments, {"mode", "input", "output"});
-      std::cout << RunOneStepRelabel(arguments).dump() << '\n';
+      std::cout << RunOneStepRelabel(arguments, false).dump() << '\n';
+      return 0;
+    }
+    if (mode && *mode == "one-step-preference-relabel") {
+      CheckArgumentNames(arguments, {"mode", "input", "output"});
+      std::cout << RunOneStepRelabel(arguments, true).dump() << '\n';
       return 0;
     }
     if (mode && *mode == "serve") {

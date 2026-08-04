@@ -2446,4 +2446,71 @@ std::pair<Action, std::string> OneStepBot::StepVerbose(
   return {best_action, detail.dump()};
 }
 
+std::pair<Action, std::string> OneStepBot::StepAllActionsVerbose(
+    const State& state) {
+  const auto* duel_state = dynamic_cast<const DuelState*>(&state);
+  if (!duel_state || state.IsTerminal() || state.IsChanceNode()) {
+    throw std::invalid_argument(
+        "OneStepBot requires a duel player decision node");
+  }
+  const Player player = state.CurrentPlayer();
+  std::vector<Action> legal = state.LegalActions();
+  if (legal.empty()) {
+    throw std::runtime_error("OneStepBot has no legal action");
+  }
+  std::sort(legal.begin(), legal.end());
+  SearchContext context;
+  const std::vector<WeightedWorld> worlds =
+      context.sampler.Sample(
+          *duel_state, player,
+          duel_state->Age() == 0 ? 1 : kBeliefWorldLimit);
+  const std::uint64_t knowledge_hash =
+      KnowledgeHash(*duel_state, player);
+  std::vector<OneStepEvaluation> evaluations =
+      EvaluateOneStepActions(player, legal, worlds, knowledge_hash);
+  std::size_t best_index = 0;
+  for (std::size_t index = 1; index < legal.size(); ++index) {
+    if (Better(evaluations[index].evaluation, legal[index],
+               evaluations[best_index].evaluation,
+               legal[best_index])) {
+      best_index = index;
+    }
+  }
+  const Action best_action = legal[best_index];
+  const OneStepEvaluation& best = evaluations[best_index];
+  Json preferences = Json::array();
+  for (std::size_t index = 0; index < legal.size(); ++index) {
+    const OneStepEvaluation& evaluation = evaluations[index];
+    preferences.push_back({
+        {"action_id", legal[index]},
+        {"breakdown", BreakdownJson(evaluation.evaluation.breakdown)},
+        {"opponent_response",
+         evaluation.opponent_response
+             ? Json(*evaluation.opponent_response)
+             : Json(nullptr)},
+        {"tactical_rank",
+         TacticalRankName(evaluation.evaluation.rank)},
+        {"tactical_rank_ordinal",
+         static_cast<int>(evaluation.evaluation.rank)},
+    });
+  }
+  Json detail{
+      {"action", best_action},
+      {"action_preferences", std::move(preferences)},
+      {"belief_hash", BeliefHash(worlds)},
+      {"breakdown", BreakdownJson(best.evaluation.breakdown)},
+      {"knowledge_hash", knowledge_hash},
+      {"policy_hash", OneStepPolicyHash()},
+      {"response_belief_worlds", 1},
+      {"response_policy", "canonical_world_greedy_rollout_v1"},
+      {"response_second_order_threats", false},
+      {"tactical_rank", TacticalRankName(best.evaluation.rank)},
+  };
+  detail["opponent_response"] =
+      best.opponent_response
+          ? Json(*best.opponent_response)
+          : Json(nullptr);
+  return {best_action, detail.dump()};
+}
+
 }

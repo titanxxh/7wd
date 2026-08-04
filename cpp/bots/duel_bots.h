@@ -66,6 +66,8 @@ class OneStepBot final : public open_spiel::Bot {
   Action Step(const State& state) override;
   std::pair<Action, std::string> StepVerbose(
       const State& state) override;
+  std::pair<Action, std::string> StepAllActionsVerbose(
+      const State& state);
 };
 
 }
