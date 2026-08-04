@@ -1,6 +1,9 @@
 # Rapid v15：跨代 OneStep 全动作偏好蒸馏
 
-状态：预注册，尚未生成 v15 sidecar、训练候选或读取 strength root。
+状态：15A 已正式通过并锁定唯一候选；15B strength 尚未读取。
+
+15A 结果与独立复核见
+[Rapid v15 离线资格 GO 报告](../../reports/ai-training/2026-08-05-rapid-v15-one-step-preference-offline-go.md)。
 
 ## 决策
 
@@ -194,4 +197,3 @@ correctness、Selection、fresh Validation、candidate binding、sealed Test、U
 - 15A terminal report 和 wall time；只有 GO 才存在 deployment bundle；
 - 15B 的 armed seals、root domain/count、W/D/L、paired CI/seat、P95/RSS 和报告 hash；
 - 枚举确认未读取 BGA supervised heldout、Selection、Validation 或 Test。
-
