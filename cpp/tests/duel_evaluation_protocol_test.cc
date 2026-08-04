@@ -149,9 +149,9 @@ int main() {
   Check(EvaluationRootDomain(EvaluationSet::kValidation) ==
         duel::evaluation::RootDomain{31664, 31920});
   Check(EvaluationRootDomain(EvaluationSet::kRapidTrend) ==
-        duel::evaluation::RootDomain{50000, 50128});
+        duel::evaluation::RootDomain{50000, 50032});
   Check(EvaluationRootDomain(EvaluationSet::kRapidConfirmation) ==
-        duel::evaluation::RootDomain{50128, 50384});
+        duel::evaluation::RootDomain{50128, 50192});
   Check(EvaluationRootDomain(EvaluationSet::kSelection) ==
         duel::evaluation::RootDomain{60000, 60512});
   Check(EvaluationRootDomain(EvaluationSet::kNeuralValidation) ==

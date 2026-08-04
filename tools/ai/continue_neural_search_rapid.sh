@@ -2,12 +2,12 @@
 set -euo pipefail
 
 DUEL_REPO_ROOT="$(git rev-parse --show-toplevel)"
-DUEL_RUN_ROOT="${DUEL_RAPID_RUN_ROOT:-${DUEL_REPO_ROOT}/artifacts/ai-training/rapid-da-is-exit-v1/seed-20260803-v1}"
+DUEL_RUN_ROOT="${DUEL_RAPID_RUN_ROOT:-${DUEL_REPO_ROOT}/artifacts/ai-training/rapid-da-is-exit-v2/seed-20260803-v1}"
 DUEL_IMAGE="${DUEL_DGX_IMAGE:-seven-wonders-duel-dgx:25.11-v1}"
 DUEL_BUILD_DIR="${DUEL_DGX_BUILD_DIR:-/tmp/seven-wonders-duel-dgx}"
 
 case "${DUEL_RUN_ROOT}" in
-  "${DUEL_REPO_ROOT}"/artifacts/ai-training/rapid-da-is-exit-v1/*) ;;
+  "${DUEL_REPO_ROOT}"/artifacts/ai-training/rapid-da-is-exit-v2/*) ;;
   *)
     echo "rapid run root must be under the frozen artifact namespace" >&2
     exit 1

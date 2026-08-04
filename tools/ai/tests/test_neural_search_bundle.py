@@ -132,8 +132,8 @@ class NeuralSearchBundleTest(unittest.TestCase):
 
     def test_neural_evaluation_root_domains_are_frozen(self):
         expected = {
-            "rapid-trend": (50000, 50128),
-            "rapid-confirmation": (50128, 50384),
+            "rapid-trend": (50000, 50032),
+            "rapid-confirmation": (50128, 50192),
             "selection": (60000, 60512),
             "neural-validation": (60512, 61536),
             "test-v1": (40000, 48192),

@@ -57,7 +57,7 @@ class NeuralSearchRunManifestTest(unittest.TestCase):
             with self.assertRaisesRegex(CompileGateError, "inconsistent"):
                 selected_precision(path)
 
-    def test_binds_first_hour_gates_data_and_schedule(self):
+    def test_binds_first_phase_gates_data_and_schedule(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source_commit = "a" * 40
@@ -159,7 +159,7 @@ class NeuralSearchRunManifestTest(unittest.TestCase):
             manifest = create_rapid_run_manifest(
                 source_commit=source_commit,
                 started_at="2026-08-03T00:00:00+00:00",
-                prepared_at="2026-08-03T00:50:00+00:00",
+                prepared_at="2026-08-03T00:25:00+00:00",
                 preflight_path=paths["preflight"],
                 precision_path=paths["precision"],
                 compile_path=paths["compile"],
@@ -168,7 +168,27 @@ class NeuralSearchRunManifestTest(unittest.TestCase):
                 split_path=paths["split"],
                 corpus_path=paths["corpus"],
             )
-            self.assertEqual(manifest["schedule"]["total_generations"], 21)
+            self.assertEqual(manifest["contract_id"], "rapid-da-is-exit-v2")
+            self.assertEqual(manifest["schedule"]["total_generations"], 4)
+            self.assertEqual(manifest["schedule"]["total_self_play_games"], 1_024)
+            self.assertEqual(manifest["schedule"]["total_learner_updates"], 256)
+            self.assertEqual(
+                manifest["schedule"]["milestone_generations"],
+                {"g0": 0, "g2": 2, "g4": 4},
+            )
+            self.assertEqual(
+                manifest["schedule"]["rapid_trend"],
+                {"root_start": 50_000, "root_count": 32},
+            )
+            self.assertEqual(
+                manifest["schedule"]["rapid_confirmation"],
+                {
+                    "root_start": 50_128,
+                    "root_count": 64,
+                    "read_once_after_g4_freeze": True,
+                },
+            )
+            self.assertEqual(manifest["wall_clock"]["maximum_seconds"], 18_900)
             self.assertEqual(manifest["runtime"]["selected_actor_count"], 16)
             self.assertEqual(
                 manifest["runtime"]["selected_actor_games_per_second"], 0.16
@@ -184,6 +204,20 @@ class NeuralSearchRunManifestTest(unittest.TestCase):
             )
             self.assertEqual(len(manifest["manifest_sha256"]), 64)
 
+            with self.assertRaisesRegex(RunManifestError, "30-minute window"):
+                create_rapid_run_manifest(
+                    source_commit=source_commit,
+                    started_at="2026-08-03T00:00:00+00:00",
+                    prepared_at="2026-08-03T00:31:00+00:00",
+                    preflight_path=paths["preflight"],
+                    precision_path=paths["precision"],
+                    compile_path=paths["compile"],
+                    actor_sweep_path=paths["actors"],
+                    resume_smoke_path=paths["resume"],
+                    split_path=paths["split"],
+                    corpus_path=paths["corpus"],
+                )
+
             actors["rows"][0]["maximum_wave_queue_wait_p95_ms"] = 51
             actors["report_sha256"] = semantic_sha256(
                 {key: value for key, value in actors.items() if key != "report_sha256"}
@@ -193,7 +227,7 @@ class NeuralSearchRunManifestTest(unittest.TestCase):
                 create_rapid_run_manifest(
                     source_commit=source_commit,
                     started_at="2026-08-03T00:00:00+00:00",
-                    prepared_at="2026-08-03T00:50:00+00:00",
+                    prepared_at="2026-08-03T00:25:00+00:00",
                     preflight_path=paths["preflight"],
                     precision_path=paths["precision"],
                     compile_path=paths["compile"],

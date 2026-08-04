@@ -22,7 +22,11 @@ from .rapid import (
     MILESTONE_GENERATIONS,
     RAPID_CONFIRMATION_ROOTS,
     RAPID_CONFIRMATION_START,
+    RAPID_FIRST_PHASE_MAXIMUM_SECONDS,
+    RAPID_MAXIMUM_SECONDS,
     RAPID_RUN_CONTRACT_ID,
+    RAPID_STAGE_DEADLINE_MINUTES,
+    RAPID_STAGE_START_MINUTES,
     RAPID_TREND_ROOTS,
     RAPID_TREND_START,
 )
@@ -95,8 +99,10 @@ def create_rapid_run_manifest(
         raise RunManifestError("rapid source commit is invalid")
     started = _parse_started_at(started_at)
     prepared = _parse_started_at(prepared_at)
-    if prepared < started or prepared > started + timedelta(minutes=60):
-        raise RunManifestError("first-hour gates finished outside the 60-minute window")
+    if prepared < started or prepared > started + timedelta(
+        seconds=RAPID_FIRST_PHASE_MAXIMUM_SECONDS
+    ):
+        raise RunManifestError("first-phase gates finished outside the 30-minute window")
     preflight = _json(preflight_path)
     precision = _sealed(precision_path, "report_sha256")
     compile_report = _sealed(compile_path, "report_sha256")
@@ -145,7 +151,7 @@ def create_rapid_run_manifest(
         or resume.get("resume_seconds", 61) > 60
         or resume.get("queue_wait_p95_ms", 51) > 50
     ):
-        raise RunManifestError("first-hour execution gates did not qualify")
+        raise RunManifestError("first-phase execution gates did not qualify")
     if (
         split.get("train", {}).get("groups") != TRAIN_GROUPS
         or split.get("recovery_supervised_heldout", {}).get("groups")
@@ -159,7 +165,7 @@ def create_rapid_run_manifest(
         != split.get("manifest_sha256")
     ):
         raise RunManifestError("demonstration split or train corpus contract differs")
-    deadline = started + timedelta(hours=12)
+    deadline = started + timedelta(seconds=RAPID_MAXIMUM_SECONDS)
     selected_actor_row = next(
         row
         for row in actors["rows"]
@@ -172,9 +178,9 @@ def create_rapid_run_manifest(
         "run_seed": RUN_SEED,
         "wall_clock": {
             "started_at": started.isoformat(),
-            "first_hour_gates_completed_at": prepared.isoformat(),
+            "first_phase_gates_completed_at": prepared.isoformat(),
             "deadline": deadline.isoformat(),
-            "maximum_seconds": 12 * 60 * 60,
+            "maximum_seconds": RAPID_MAXIMUM_SECONDS,
         },
         "runtime": {
             "image_id": RUNTIME_IMAGE_ID,
@@ -221,9 +227,11 @@ def create_rapid_run_manifest(
             "milestone_generations": MILESTONE_GENERATIONS,
             "games_per_generation": 256,
             "learner_updates_per_generation": 64,
-            "total_generations": 21,
-            "total_self_play_games": 5_376,
-            "total_learner_updates": 1_344,
+            "total_generations": 4,
+            "total_self_play_games": 1_024,
+            "total_learner_updates": 256,
+            "stage_start_minutes": RAPID_STAGE_START_MINUTES,
+            "stage_deadline_minutes": RAPID_STAGE_DEADLINE_MINUTES,
             "rapid_trend": {
                 "root_start": RAPID_TREND_START,
                 "root_count": RAPID_TREND_ROOTS,
@@ -231,7 +239,7 @@ def create_rapid_run_manifest(
             "rapid_confirmation": {
                 "root_start": RAPID_CONFIRMATION_START,
                 "root_count": RAPID_CONFIRMATION_ROOTS,
-                "read_once_after_t11_freeze": True,
+                "read_once_after_g4_freeze": True,
             },
             "test_v1": {
                 "root_start": 40_000,

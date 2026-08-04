@@ -76,8 +76,8 @@ class NeuralSearchRapidTest(unittest.TestCase):
     def test_confirmation_marker_makes_an_interrupted_read_invalid(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            t2 = self._bundle(root, "t2", 0)
-            t11 = self._bundle(root, "t11", 21)
+            g0 = self._bundle(root, "g0", 0)
+            g4 = self._bundle(root, "g4", 4)
             runner = root / "runner"
             runner.write_bytes(b"runner")
             orchestrator = object.__new__(RapidOrchestrator)
@@ -89,15 +89,15 @@ class NeuralSearchRapidTest(unittest.TestCase):
             )
             orchestrator._event = lambda stage, value: None
 
-            self.assertTrue(orchestrator._arm_confirmation(t11, t2))
+            self.assertTrue(orchestrator._arm_confirmation(g4, g0))
             with self.assertRaisesRegex(OrchestratorError, "cannot be resumed"):
-                orchestrator._arm_confirmation(t11, t2)
+                orchestrator._arm_confirmation(g4, g0)
 
             for directory in CONFIRMATION_EVALUATIONS.values():
                 report = root / "evaluations" / directory / "report.json"
                 report.parent.mkdir(parents=True, exist_ok=True)
                 report.write_text("{}", encoding="utf-8")
-            self.assertFalse(orchestrator._arm_confirmation(t11, t2))
+            self.assertFalse(orchestrator._arm_confirmation(g4, g0))
 
     def test_warm_start_uses_latest_checkpoint_before_publication(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -126,7 +126,7 @@ class NeuralSearchRapidTest(unittest.TestCase):
     def test_evaluation_identity_is_bound_to_runner_and_bundles(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            candidate = self._bundle(root, "candidate", 21)
+            candidate = self._bundle(root, "candidate", 4)
             opponent = self._bundle(root, "opponent", 0)
             candidate_manifest = json.loads(
                 (candidate / "manifest.json").read_text()
@@ -168,7 +168,7 @@ class NeuralSearchRapidTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self._bundle(root, "warm-start/bundle", 0)
-            for generation in range(1, 22):
+            for generation in range(1, 5):
                 self._bundle(
                     root,
                     f"generations/generation-{generation:06d}/bundle",
@@ -178,12 +178,12 @@ class NeuralSearchRapidTest(unittest.TestCase):
             orchestrator = object.__new__(RapidOrchestrator)
             orchestrator.root = root
             orchestrator.started = started
-            orchestrator.deadline = started.replace(hour=12)
+            orchestrator.deadline = started.replace(hour=5, minute=15)
             orchestrator.manifest = {
                 "manifest_sha256": "a" * 64,
                 "runtime": {"selected_actor_games_per_second": 1.0},
             }
-            orchestrator._now = lambda: started.replace(hour=11, minute=59)
+            orchestrator._now = lambda: started.replace(hour=5, minute=14)
             orchestrator._wait_until = lambda stage: None
             orchestrator._before = lambda stage: None
             orchestrator._warm_start = lambda: root / "warm-start/bundle"
@@ -193,22 +193,20 @@ class NeuralSearchRapidTest(unittest.TestCase):
 
             def evaluate(*, name, candidate, opponent, evaluation_set):
                 evaluations.append((name, evaluation_set))
-                if name == "trend-t2-vs-one-step":
-                    wins = 51
-                elif name == "trend-t4-vs-one-step":
-                    wins = 54
-                elif name == "trend-t8-vs-one-step":
-                    wins = 57
-                elif name == "trend-t11-vs-one-step":
-                    wins = 59
-                elif name == "confirmation-t2-vs-one-step":
-                    wins = 102
-                elif name == "confirmation-t11-vs-one-step":
-                    wins = 115
-                elif name == "confirmation-t11-vs-t2":
-                    wins = 154
+                if name == "trend-g0-vs-one-step":
+                    wins = 13
+                elif name == "trend-g2-vs-one-step":
+                    wins = 14
+                elif name == "trend-g4-vs-one-step":
+                    wins = 15
+                elif name == "confirmation-g0-vs-one-step":
+                    wins = 25
+                elif name == "confirmation-g4-vs-one-step":
+                    wins = 32
+                elif name == "confirmation-g4-vs-g0":
+                    wins = 44
                 else:
-                    wins = 70
+                    wins = 18
                 if evaluation_set == "rapid-trend":
                     return report(
                         evaluation_set,
@@ -226,19 +224,19 @@ class NeuralSearchRapidTest(unittest.TestCase):
             orchestrator._evaluation = evaluate
             armed = []
             orchestrator._arm_confirmation = (
-                lambda t11, t2: armed.append((t11, t2)) or True
+                lambda g4, g0: armed.append((g4, g0)) or True
             )
 
             result = orchestrator.run()
 
             self.assertEqual(result["verdict"], "GO")
             self.assertEqual(len(armed), 1)
-            self.assertEqual(len(evaluations), 10)
+            self.assertEqual(len(evaluations), 8)
             self.assertEqual(
                 set(result["evidence"]["direct_trend_reports"]),
-                {"t4", "t8", "t11"},
+                {"g2", "g4"},
             )
-            self.assertEqual(result["evidence"]["runtime_events"]["count"], 4)
+            self.assertEqual(result["evidence"]["runtime_events"]["count"], 3)
             self.assertNotIn("test-v1", {item[1] for item in evaluations})
 
     def test_evaluation_cli_writes_one_complete_private_report(self):
@@ -265,12 +263,12 @@ class NeuralSearchRapidTest(unittest.TestCase):
             ]
             self.assertEqual(evaluation_main(arguments), 0)
             report_value = json.loads(output.read_text())
-            self.assertEqual(report_value["summary"]["pair_count"], 128)
+            self.assertEqual(report_value["summary"]["pair_count"], 32)
             self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
             self.assertEqual(evaluation_main(arguments), 1)
 
     def test_validates_exact_domains_and_rejects_timing_or_hash_drift(self):
-        trend = report("rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 64)
+        trend = report("rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 16)
         validate_strength_report(
             trend,
             evaluation_set="rapid-trend",
@@ -303,52 +301,53 @@ class NeuralSearchRapidTest(unittest.TestCase):
 
     def test_mechanical_go_and_early_no_go_use_paired_roots(self):
         trend = {
-            "t2": report("rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 51),
-            "t4": report("rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 54),
-            "t8": report("rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 57),
-            "t11": report("rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 59),
+            "g0": report("rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 13),
+            "g2": report("rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 14),
+            "g4": report("rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 15),
         }
-        confirmation_t2 = report(
+        confirmation_g0 = report(
             "rapid-confirmation",
             RAPID_CONFIRMATION_START,
             RAPID_CONFIRMATION_ROOTS,
-            102,
+            25,
         )
-        confirmation_t11 = report(
+        confirmation_g4 = report(
             "rapid-confirmation",
             RAPID_CONFIRMATION_START,
             RAPID_CONFIRMATION_ROOTS,
-            115,
+            32,
         )
         direct = report(
             "rapid-confirmation",
             RAPID_CONFIRMATION_START,
             RAPID_CONFIRMATION_ROOTS,
-            154,
+            44,
         )
         verdict = final_verdict(
             trend_vs_one_step=trend,
-            confirmation_t11_vs_t2=direct,
-            confirmation_t2_vs_one_step=confirmation_t2,
-            confirmation_t11_vs_one_step=confirmation_t11,
+            confirmation_g4_vs_g0=direct,
+            confirmation_g0_vs_one_step=confirmation_g0,
+            confirmation_g4_vs_one_step=confirmation_g4,
         )
         self.assertEqual(verdict.verdict, "GO")
         self.assertGreater(
-            paired_score_delta(confirmation_t11, confirmation_t2).overall,
+            paired_score_delta(confirmation_g4, confirmation_g0).overall,
             0.03,
         )
 
         regressed = report(
-            "rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 44
+            "rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 13
         )
-        direct_t8 = report(
-            "rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 57
+        direct_g2 = report(
+            "rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 14
         )
         self.assertTrue(
             early_no_go(
-                t2_vs_one_step=trend["t2"],
-                t8_vs_one_step=regressed,
-                t8_vs_t2=direct_t8,
+                g0_vs_one_step=report(
+                    "rapid-trend", RAPID_TREND_START, RAPID_TREND_ROOTS, 16
+                ),
+                g2_vs_one_step=regressed,
+                g2_vs_g0=direct_g2,
             )
         )
 

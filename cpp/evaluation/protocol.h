@@ -156,9 +156,9 @@ inline constexpr RootDomain EvaluationRootDomain(EvaluationSet set) {
   case EvaluationSet::kValidation:
     return {31664, 31920};
   case EvaluationSet::kRapidTrend:
-    return {50000, 50128};
+    return {50000, 50032};
   case EvaluationSet::kRapidConfirmation:
-    return {50128, 50384};
+    return {50128, 50192};
   case EvaluationSet::kSelection:
     return {60000, 60512};
   case EvaluationSet::kNeuralValidation:

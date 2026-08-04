@@ -22,7 +22,7 @@ from tools.ai.neural_search.run_manifest import (  # noqa: E402
 
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser()
-    base = ROOT / "artifacts/ai-training/rapid-da-is-exit-v1"
+    data_base = ROOT / "artifacts/ai-training/rapid-da-is-exit-v1"
     result.add_argument("--started-at", default=datetime.now(timezone.utc).isoformat())
     result.add_argument("--preflight", type=Path, required=True)
     result.add_argument("--precision", type=Path, required=True)
@@ -32,12 +32,12 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument(
         "--split",
         type=Path,
-        default=base / "demonstration-split-v1/manifest.json",
+        default=data_base / "demonstration-split-v1/manifest.json",
     )
     result.add_argument(
         "--corpus",
         type=Path,
-        default=base / "demonstration-train-index-v1/manifest.json",
+        default=data_base / "demonstration-train-index-v1/manifest.json",
     )
     result.add_argument("--output", type=Path, required=True)
     return result

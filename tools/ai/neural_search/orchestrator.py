@@ -14,6 +14,10 @@ from .rapid import (
     MILESTONE_GENERATIONS,
     RAPID_CONFIRMATION_ROOTS,
     RAPID_CONFIRMATION_START,
+    RAPID_MAXIMUM_SECONDS,
+    RAPID_RUN_CONTRACT_ID,
+    RAPID_STAGE_DEADLINE_MINUTES,
+    RAPID_STAGE_START_MINUTES,
     RAPID_TREND_ROOTS,
     RAPID_TREND_START,
     early_no_go,
@@ -28,39 +32,12 @@ from .split import semantic_sha256
 
 STRENGTH_EVALUATION_WORKERS = 4
 CONFIRMATION_EVALUATIONS = {
-    "t11_vs_t2": "confirmation-t11-vs-t2",
-    "t2_vs_one_step": "confirmation-t2-vs-one-step",
-    "t11_vs_one_step": "confirmation-t11-vs-one-step",
+    "g4_vs_g0": "confirmation-g4-vs-g0",
+    "g0_vs_one_step": "confirmation-g0-vs-one-step",
+    "g4_vs_one_step": "confirmation-g4-vs-one-step",
 }
-STAGE_START_MINUTES = {
-    "warm-start": 60,
-    "t2-freeze": 110,
-    "t2-trend": 120,
-    "generation-1": 135,
-    "t4-freeze": 230,
-    "t4-trend": 240,
-    "generation-5": 260,
-    "t8-freeze": 470,
-    "t8-trend": 480,
-    "generation-15": 500,
-    "t11-freeze": 650,
-    "t11-trend": 660,
-    "confirmation": 680,
-    "report": 715,
-}
-STAGE_DEADLINE_MINUTES = {
-    "warm-start": 110,
-    "t2-freeze": 120,
-    "t2-trend": 135,
-    "generation-4": 230,
-    "t4-trend": 260,
-    "generation-14": 470,
-    "t8-trend": 500,
-    "generation-21": 650,
-    "t11-trend": 680,
-    "confirmation": 715,
-    "report": 720,
-}
+STAGE_START_MINUTES = RAPID_STAGE_START_MINUTES
+STAGE_DEADLINE_MINUTES = RAPID_STAGE_DEADLINE_MINUTES
 
 
 class OrchestratorError(RuntimeError):
@@ -150,6 +127,27 @@ class RapidOrchestrator:
         self.python = Path(python or sys.executable).resolve()
         self.repo = Path(__file__).resolve().parents[3]
         self.manifest = _load_sealed(self.run_manifest_path, "manifest_sha256")
+        schedule = self.manifest.get("schedule", {})
+        wall_clock = self.manifest.get("wall_clock", {})
+        if (
+            self.manifest.get("contract_id") != RAPID_RUN_CONTRACT_ID
+            or wall_clock.get("maximum_seconds") != RAPID_MAXIMUM_SECONDS
+            or schedule.get("milestone_generations") != MILESTONE_GENERATIONS
+            or schedule.get("total_generations") != 4
+            or schedule.get("total_self_play_games") != 1_024
+            or schedule.get("total_learner_updates") != 256
+            or schedule.get("stage_start_minutes") != STAGE_START_MINUTES
+            or schedule.get("stage_deadline_minutes") != STAGE_DEADLINE_MINUTES
+            or schedule.get("rapid_trend")
+            != {"root_start": RAPID_TREND_START, "root_count": RAPID_TREND_ROOTS}
+            or schedule.get("rapid_confirmation")
+            != {
+                "root_start": RAPID_CONFIRMATION_START,
+                "root_count": RAPID_CONFIRMATION_ROOTS,
+                "read_once_after_g4_freeze": True,
+            }
+        ):
+            raise OrchestratorError("rapid v2 manifest schedule differs")
         if not self.runner.is_file() or self.runner.is_symlink():
             raise OrchestratorError("rapid evaluation runner is missing or symlinked")
         if _sha256_file(self.runner) != self.manifest["runtime"][
@@ -158,6 +156,8 @@ class RapidOrchestrator:
             raise OrchestratorError("rapid runner differs from preflight")
         self.started = _utc(self.manifest["wall_clock"]["started_at"])
         self.deadline = _utc(self.manifest["wall_clock"]["deadline"])
+        if (self.deadline - self.started).total_seconds() != RAPID_MAXIMUM_SECONDS:
+            raise OrchestratorError("rapid v2 manifest deadline differs")
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.root.chmod(0o700)
         if self.run_manifest_path.parent != self.root:
@@ -200,7 +200,7 @@ class RapidOrchestrator:
             return
         index = len(list(events.glob("event-*.json")))
         event = {
-            "contract_id": "rapid-da-is-exit-event-v1",
+            "contract_id": "rapid-da-is-exit-event-v2",
             "index": index,
             "stage": stage,
             "recorded_at": self._now().isoformat(),
@@ -216,7 +216,7 @@ class RapidOrchestrator:
         if manifest["training"]["generation"] != expected_generation:
             raise OrchestratorError(f"rapid milestone {name} generation differs")
         value: dict[str, object] = {
-            "contract_id": "rapid-da-is-exit-milestone-v1",
+            "contract_id": "rapid-da-is-exit-milestone-v2",
             "name": name,
             "generation": expected_generation,
             "bundle": str(bundle_path.relative_to(self.root)),
@@ -275,7 +275,7 @@ class RapidOrchestrator:
         return bundle
 
     def _guide_parity(self, bundle: Path) -> None:
-        output = self.root / "runtime" / "t2-guide-parity.json"
+        output = self.root / "runtime" / "g0-guide-parity.json"
         if not output.exists():
             self._run(
                 [
@@ -291,7 +291,7 @@ class RapidOrchestrator:
         if not report.get("ok") or report.get("bundle_sha256") != load_bundle(bundle)[
             "bundle_sha256"
         ]:
-            raise OrchestratorError("t2 CPU/GPU guide parity failed")
+            raise OrchestratorError("g0 CPU/GPU guide parity failed")
 
     def _generation_checkpoint(self, generation: int) -> Path:
         return (
@@ -496,22 +496,22 @@ class RapidOrchestrator:
         ):
             raise OrchestratorError("rapid evaluation OneStep identity differs")
 
-    def _arm_confirmation(self, t11_bundle: Path, t2_bundle: Path) -> bool:
+    def _arm_confirmation(self, g4_bundle: Path, g0_bundle: Path) -> bool:
         marker_path = self.root / "confirmation" / "armed.json"
         evaluation_roots = {
             name: self.root / "evaluations" / directory
             for name, directory in CONFIRMATION_EVALUATIONS.items()
         }
         expected: dict[str, object] = {
-            "contract_id": "rapid-confirmation-read-once-v1",
+            "contract_id": "rapid-confirmation-read-once-v2",
             "run_manifest_sha256": self.manifest["manifest_sha256"],
             "runner_sha256": _sha256_file(self.runner),
             "evaluation_set": "rapid-confirmation",
             "root_start": RAPID_CONFIRMATION_START,
             "root_count": RAPID_CONFIRMATION_ROOTS,
             "workers": STRENGTH_EVALUATION_WORKERS,
-            "t2_bundle_sha256": load_bundle(t2_bundle)["bundle_sha256"],
-            "t11_bundle_sha256": load_bundle(t11_bundle)["bundle_sha256"],
+            "g0_bundle_sha256": load_bundle(g0_bundle)["bundle_sha256"],
+            "g4_bundle_sha256": load_bundle(g4_bundle)["bundle_sha256"],
             "one_step_policy": "one_step:v1",
             "outputs": {
                 name: str((root / "report.json").relative_to(self.root))
@@ -555,9 +555,9 @@ class RapidOrchestrator:
     def _terminal(self, verdict: str, reason: str, evidence: dict[str, object]) -> dict[str, object]:
         finished = self._now()
         if finished > self.deadline:
-            raise OrchestratorError("rapid terminal report exceeded the 12-hour deadline")
+            raise OrchestratorError("rapid terminal report exceeded the 5h15 deadline")
         report: dict[str, object] = {
-            "contract_id": "rapid-da-is-exit-report-v1",
+            "contract_id": "rapid-da-is-exit-report-v2",
             "schema_version": 1,
             "run_manifest_sha256": self.manifest["manifest_sha256"],
             "verdict": verdict,
@@ -588,32 +588,27 @@ class RapidOrchestrator:
         self._wait_until("warm-start")
         warm_bundle = self._warm_start()
         self._before("warm-start")
-        self._wait_until("t2-freeze")
+        self._wait_until("g0-freeze")
         self._guide_parity(warm_bundle)
-        self._freeze_milestone("t2", warm_bundle)
-        self._before("t2-freeze")
-        self._wait_until("t2-trend")
+        self._freeze_milestone("g0", warm_bundle)
+        self._before("g0-freeze")
+        self._wait_until("g0-trend")
         trend: dict[str, dict[str, object]] = {
-            "t2": self._evaluation(
-                name="trend-t2-vs-one-step",
+            "g0": self._evaluation(
+                name="trend-g0-vs-one-step",
                 candidate=warm_bundle,
                 opponent="one_step:v1",
                 evaluation_set="rapid-trend",
             )
         }
         direct_trend: dict[str, dict[str, object]] = {}
-        self._before("t2-trend")
+        self._before("g0-trend")
 
         generation_durations = []
-        for generation in range(1, 22):
-            if generation in (1, 5, 15):
+        for generation in range(1, 5):
+            if generation in (1, 3):
                 self._wait_until(f"generation-{generation}")
-            if generation <= 4:
-                window_end = 4
-            elif generation <= 14:
-                window_end = 14
-            else:
-                window_end = 21
+            window_end = 2 if generation <= 2 else 4
             if not self._generation_bundle(generation).exists():
                 positive = [value for value in generation_durations if value > 0]
                 estimate = (
@@ -632,10 +627,10 @@ class RapidOrchestrator:
                         f"checkpoint guard refused generation {generation}"
                     )
             generation_durations.append(self._run_generation(generation))
-            if generation in (4, 14, 21):
+            if generation in (2, 4):
                 stage = f"generation-{generation}"
                 self._before(stage)
-                name = {4: "t4", 14: "t8", 21: "t11"}[generation]
+                name = {2: "g2", 4: "g4"}[generation]
                 self._wait_until(f"{name}-freeze")
                 bundle = self._generation_bundle(generation)
                 self._freeze_milestone(name, bundle)
@@ -647,46 +642,46 @@ class RapidOrchestrator:
                     evaluation_set="rapid-trend",
                 )
                 direct = self._evaluation(
-                    name=f"trend-{name}-vs-t2",
+                    name=f"trend-{name}-vs-g0",
                     candidate=bundle,
                     opponent=warm_bundle,
                     evaluation_set="rapid-trend",
                 )
                 direct_trend[name] = direct
                 self._before(f"{name}-trend")
-                if name == "t8" and early_no_go(
-                    t2_vs_one_step=trend["t2"],
-                    t8_vs_one_step=trend["t8"],
-                    t8_vs_t2=direct,
+                if name == "g2" and early_no_go(
+                    g0_vs_one_step=trend["g0"],
+                    g2_vs_one_step=trend["g2"],
+                    g2_vs_g0=direct,
                 ):
                     return self._terminal(
                         "NO-GO",
-                        "pre-registered t8 two-seat regression gate fired",
+                        "pre-registered g2 two-seat regression gate fired",
                         {
-                            "t2_vs_one_step": trend["t2"]["report_sha256"],
-                            "t8_vs_one_step": trend["t8"]["report_sha256"],
-                            "t8_vs_t2": direct["report_sha256"],
+                            "g0_vs_one_step": trend["g0"]["report_sha256"],
+                            "g2_vs_one_step": trend["g2"]["report_sha256"],
+                            "g2_vs_g0": direct["report_sha256"],
                         },
                     )
 
         self._wait_until("confirmation")
-        t11_bundle = self._generation_bundle(21)
-        self._arm_confirmation(t11_bundle, warm_bundle)
+        g4_bundle = self._generation_bundle(4)
+        self._arm_confirmation(g4_bundle, warm_bundle)
         confirmation_direct = self._evaluation(
-            name=CONFIRMATION_EVALUATIONS["t11_vs_t2"],
-            candidate=t11_bundle,
+            name=CONFIRMATION_EVALUATIONS["g4_vs_g0"],
+            candidate=g4_bundle,
             opponent=warm_bundle,
             evaluation_set="rapid-confirmation",
         )
-        confirmation_t2 = self._evaluation(
-            name=CONFIRMATION_EVALUATIONS["t2_vs_one_step"],
+        confirmation_g0 = self._evaluation(
+            name=CONFIRMATION_EVALUATIONS["g0_vs_one_step"],
             candidate=warm_bundle,
             opponent="one_step:v1",
             evaluation_set="rapid-confirmation",
         )
-        confirmation_t11 = self._evaluation(
-            name=CONFIRMATION_EVALUATIONS["t11_vs_one_step"],
-            candidate=t11_bundle,
+        confirmation_g4 = self._evaluation(
+            name=CONFIRMATION_EVALUATIONS["g4_vs_one_step"],
+            candidate=g4_bundle,
             opponent="one_step:v1",
             evaluation_set="rapid-confirmation",
         )
@@ -706,9 +701,9 @@ class RapidOrchestrator:
         )
         verdict = final_verdict(
             trend_vs_one_step=trend,
-            confirmation_t11_vs_t2=confirmation_direct,
-            confirmation_t2_vs_one_step=confirmation_t2,
-            confirmation_t11_vs_one_step=confirmation_t11,
+            confirmation_g4_vs_g0=confirmation_direct,
+            confirmation_g0_vs_one_step=confirmation_g0,
+            confirmation_g4_vs_one_step=confirmation_g4,
         )
         evidence = {
             "milestone_bundle_contract_sha256": bundle_contract[
@@ -722,9 +717,9 @@ class RapidOrchestrator:
                 for name, report in direct_trend.items()
             },
             "confirmation_reports": {
-                "t11_vs_t2": confirmation_direct["report_sha256"],
-                "t2_vs_one_step": confirmation_t2["report_sha256"],
-                "t11_vs_one_step": confirmation_t11["report_sha256"],
+                "g4_vs_g0": confirmation_direct["report_sha256"],
+                "g0_vs_one_step": confirmation_g0["report_sha256"],
+                "g4_vs_one_step": confirmation_g4["report_sha256"],
             },
             "gates": {
                 "direct": verdict.direct_gate,
@@ -749,7 +744,7 @@ def invalid_report(root: Path, run_manifest_path: Path, reason: str) -> dict[str
             "status": "event evidence is unavailable or invalid",
         }
     report: dict[str, object] = {
-        "contract_id": "rapid-da-is-exit-report-v1",
+        "contract_id": "rapid-da-is-exit-report-v2",
         "schema_version": 1,
         "run_manifest_sha256": manifest["manifest_sha256"],
         "verdict": "INVALID",

@@ -49,12 +49,14 @@ class RuntimeLauncherContractTest(unittest.TestCase):
         self.assertIn("-DCMAKE_CXX_COMPILER=/usr/bin/clang++-17", text)
 
 
-class FirstHourLauncherContractTest(unittest.TestCase):
+class FirstPhaseLauncherContractTest(unittest.TestCase):
     def test_prepares_run_manifest_inside_the_pinned_runtime(self):
         launcher = Path(__file__).parents[1] / "run_neural_search_first_hour.sh"
         text = launcher.read_text(encoding="utf-8")
 
         self.assertIn("python tools/ai/prepare_neural_search_run.py", text)
+        self.assertIn("rapid-da-is-exit-v2/seed-20260803-v1", text)
+        self.assertNotIn("rapid-da-is-exit-v1/seed-20260803-v1", text)
         self.assertNotIn(
             'python3 "${DUEL_REPO_ROOT}/tools/ai/prepare_neural_search_run.py"',
             text,

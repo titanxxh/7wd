@@ -11,12 +11,38 @@ from .bundle import load_bundle
 from .split import semantic_sha256
 
 
-RAPID_RUN_CONTRACT_ID = "rapid-da-is-exit-v1"
+RAPID_RUN_CONTRACT_ID = "rapid-da-is-exit-v2"
 RAPID_TREND_START = 50_000
-RAPID_TREND_ROOTS = 128
+RAPID_TREND_ROOTS = 32
 RAPID_CONFIRMATION_START = 50_128
-RAPID_CONFIRMATION_ROOTS = 256
-MILESTONE_GENERATIONS = {"t2": 0, "t4": 4, "t8": 14, "t11": 21}
+RAPID_CONFIRMATION_ROOTS = 64
+MILESTONE_GENERATIONS = {"g0": 0, "g2": 2, "g4": 4}
+RAPID_FIRST_PHASE_MAXIMUM_SECONDS = 30 * 60
+RAPID_MAXIMUM_SECONDS = 5 * 60 * 60 + 15 * 60
+RAPID_STAGE_START_MINUTES = {
+    "warm-start": 30,
+    "g0-freeze": 40,
+    "g0-trend": 40,
+    "generation-1": 50,
+    "g2-freeze": 120,
+    "g2-trend": 125,
+    "generation-3": 150,
+    "g4-freeze": 220,
+    "g4-trend": 225,
+    "confirmation": 250,
+    "report": 310,
+}
+RAPID_STAGE_DEADLINE_MINUTES = {
+    "warm-start": 40,
+    "g0-freeze": 40,
+    "g0-trend": 50,
+    "generation-2": 120,
+    "g2-trend": 150,
+    "generation-4": 220,
+    "g4-trend": 250,
+    "confirmation": 310,
+    "report": 315,
+}
 DECISION_P95_LIMIT_NS = 500_000_000
 RSS_LIMIT_KB = 4 * 1024 * 1024
 
@@ -74,7 +100,7 @@ def bundle_comparison_contract(manifest: dict[str, object]) -> dict[str, object]
 
 def validate_milestone_bundles(paths: dict[str, Path]) -> dict[str, object]:
     if set(paths) != set(MILESTONE_GENERATIONS):
-        raise RapidError("rapid milestone bundle set must be exactly t2/t4/t8/t11")
+        raise RapidError("rapid milestone bundle set must be exactly g0/g2/g4")
     manifests = {name: load_bundle(path) for name, path in paths.items()}
     contracts = {
         name: bundle_comparison_contract(manifest)
@@ -86,8 +112,8 @@ def validate_milestone_bundles(paths: dict[str, Path]) -> dict[str, object]:
         if manifests[name]["training"]["generation"] != generation:
             raise RapidError(f"rapid milestone {name} has the wrong generation")
     return {
-        "comparison_contract": contracts["t2"],
-        "comparison_contract_sha256": _canonical_sha256(contracts["t2"]),
+        "comparison_contract": contracts["g0"],
+        "comparison_contract_sha256": _canonical_sha256(contracts["g0"]),
         "bundles": {
             name: {
                 "generation": manifest["training"]["generation"],
@@ -200,12 +226,12 @@ def paired_score_delta(
 
 def early_no_go(
     *,
-    t2_vs_one_step: dict[str, object],
-    t8_vs_one_step: dict[str, object],
-    t8_vs_t2: dict[str, object],
+    g0_vs_one_step: dict[str, object],
+    g2_vs_one_step: dict[str, object],
+    g2_vs_g0: dict[str, object],
 ) -> bool:
-    delta = paired_score_delta(t8_vs_one_step, t2_vs_one_step)
-    direct = t8_vs_t2["summary"]
+    delta = paired_score_delta(g2_vs_one_step, g0_vs_one_step)
+    direct = g2_vs_g0["summary"]
     return (
         direct["paired_mean_score"] <= 0.45
         and delta.overall <= -0.05
@@ -216,31 +242,31 @@ def early_no_go(
 def final_verdict(
     *,
     trend_vs_one_step: dict[str, dict[str, object]],
-    confirmation_t11_vs_t2: dict[str, object],
-    confirmation_t2_vs_one_step: dict[str, object],
-    confirmation_t11_vs_one_step: dict[str, object],
+    confirmation_g4_vs_g0: dict[str, object],
+    confirmation_g0_vs_one_step: dict[str, object],
+    confirmation_g4_vs_one_step: dict[str, object],
 ) -> RapidVerdict:
-    if tuple(trend_vs_one_step) != ("t2", "t4", "t8", "t11"):
-        raise RapidError("rapid trend reports are not ordered t2/t4/t8/t11")
-    direct = confirmation_t11_vs_t2["summary"]
+    if tuple(trend_vs_one_step) != ("g0", "g2", "g4"):
+        raise RapidError("rapid trend reports are not ordered g0/g2/g4")
+    direct = confirmation_g4_vs_g0["summary"]
     direct_gate = (
         direct["paired_mean_score"] >= 0.55
         and direct["paired_confidence_interval_95"][0] > 0.50
         and all(direct["by_seat"][str(seat)]["mean_score"] > 0.50 for seat in (0, 1))
     )
     one_step_delta = paired_score_delta(
-        confirmation_t11_vs_one_step, confirmation_t2_vs_one_step
+        confirmation_g4_vs_one_step, confirmation_g0_vs_one_step
     )
     one_step_gate = one_step_delta.overall >= 0.03 and all(
         value >= -0.01 for value in one_step_delta.by_seat
     )
     trend_scores = [
         trend_vs_one_step[name]["summary"]["paired_mean_score"]
-        for name in ("t2", "t4", "t8", "t11")
+        for name in ("g0", "g2", "g4")
     ]
     adjacent = [right - left for left, right in zip(trend_scores, trend_scores[1:])]
     trend_gate = (
-        sum(value > 0 for value in adjacent) >= 2
+        all(value > 0 for value in adjacent)
         and trend_scores[-1] - trend_scores[0] >= 0.03
         and all(value >= -0.03 for value in adjacent)
     )
