@@ -37,6 +37,7 @@ EVALUATION_SETS = (
     "learner-recovery-v1-confirmation",
     "learner-recovery-v2-screen",
     "learner-recovery-v2-confirmation",
+    "learner-multigeneration-v1-confirmation",
     "selection",
     "neural-validation",
     "test-v1",
@@ -98,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
                 "learner-ablation-",
                 "learner-replication-",
                 "learner-recovery-",
+                "learner-multigeneration-",
             )
         ):
             validate_strength_report(
