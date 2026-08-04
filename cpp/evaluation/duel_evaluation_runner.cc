@@ -443,6 +443,10 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerAblationV1Screen;
   if (value == "learner-ablation-v1-confirmation")
     return protocol::EvaluationSet::kLearnerAblationV1Confirmation;
+  if (value == "learner-ablation-v2-screen")
+    return protocol::EvaluationSet::kLearnerAblationV2Screen;
+  if (value == "learner-ablation-v2-confirmation")
+    return protocol::EvaluationSet::kLearnerAblationV2Confirmation;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -470,6 +474,10 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-ablation-v1-screen";
   case protocol::EvaluationSet::kLearnerAblationV1Confirmation:
     return "learner-ablation-v1-confirmation";
+  case protocol::EvaluationSet::kLearnerAblationV2Screen:
+    return "learner-ablation-v2-screen";
+  case protocol::EvaluationSet::kLearnerAblationV2Confirmation:
+    return "learner-ablation-v2-confirmation";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:

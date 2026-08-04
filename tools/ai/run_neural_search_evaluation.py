@@ -30,6 +30,8 @@ EVALUATION_SETS = (
     "rapid-confirmation",
     "learner-ablation-v1-screen",
     "learner-ablation-v1-confirmation",
+    "learner-ablation-v2-screen",
+    "learner-ablation-v2-confirmation",
     "selection",
     "neural-validation",
     "test-v1",

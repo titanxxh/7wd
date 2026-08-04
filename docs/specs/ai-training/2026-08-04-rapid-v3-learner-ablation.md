@@ -1,6 +1,36 @@
 # Rapid v3：冻结自博弈 shard 的 Learner 快速消融
 
-状态：已冻结并实现，等待新源提交上的正式运行。
+状态：v1 正式运行因资源计量污染为 `INVALID`；v2 隔离修正版已冻结并实现，
+等待新源提交上的正式运行。
+
+## v1 失败记录与 v2 冻结修正
+
+v1 在源提交
+`231245235df1665d9278d04d04f717338bffbf35` 上完成四档训练和 `current`
+的 16-root screen 后，于 445.32 秒产生 `INVALID`：
+
+- terminal report SHA256：
+  `2bc9f82769824ca8526e606c1c0b0ba01118597319cd60dd2c74bb1a4f1639ad`；
+- 只读取了 `learner-ablation-v1-screen` 的 `[50256, 50272)`，没有读取其余
+  三档 screen 或任何 confirmation root；
+- 四档训练进程的最终 peak RSS 是 `5,177,492 KiB`；随后 16 个独立 runner
+  shard 逐个报告完全相同的 `5,177,492 KiB`。这证明 runner 的
+  `ru_maxrss` 继承了同一编排进程的训练高水位，不能解释为评估自身内存。
+
+v2 不改动数据、profile、loss、sample 顺序、门限或时间预算，只冻结以下
+执行修正：
+
+- 每档训练在一个全新子进程内完成并退出；低水位主进程不得加载训练模型，
+  只负责启动 evaluation runner；
+- v2 只读取上述密封 `INVALID` terminal report，不读取 v1 的比赛 payload；
+- 输出根改为
+  `artifacts/ai-training/rapid-v3-learner-ablation/seed-20260803-v2`；
+- screen 改用 `learner-ablation-v2-screen` 的 `[50512, 50528)`；
+- confirmation 改用 `learner-ablation-v2-confirmation` 的
+  `[50640, 50672)`。
+
+v1 的已读根永久停用。v2 的 runner RSS 必须来自不带训练高水位历史的评估
+进程；其他原冻结合同继续适用，文中后续 v1 名称只保留为首次尝试的历史定义。
 
 ## 问题与目标
 

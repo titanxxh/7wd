@@ -34,14 +34,14 @@ def one_step_report(seat_zero_wins, seat_one_wins, roots=32):
     for offset in range(roots):
         games.append(
             {
-                "root_seed": 50384 + offset,
+                "root_seed": 50640 + offset,
                 "candidate_seat": 0,
                 "candidate_score": float(offset < seat_zero_wins),
             }
         )
         games.append(
             {
-                "root_seed": 50384 + offset,
+                "root_seed": 50640 + offset,
                 "candidate_seat": 1,
                 "candidate_score": float(offset < seat_one_wins),
             }

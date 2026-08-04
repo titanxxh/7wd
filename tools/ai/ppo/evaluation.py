@@ -21,6 +21,8 @@ ROOT_DOMAINS = {
     "rapid-confirmation": (50128, 50192),
     "learner-ablation-v1-screen": (50256, 50272),
     "learner-ablation-v1-confirmation": (50384, 50416),
+    "learner-ablation-v2-screen": (50512, 50528),
+    "learner-ablation-v2-confirmation": (50640, 50672),
     "selection": (60000, 60512),
     "neural-validation": (60512, 61536),
     "test-v1": (40000, 48192),

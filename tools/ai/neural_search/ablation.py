@@ -27,13 +27,13 @@ from .split import RUN_SEED, semantic_sha256
 from .warmstart import semantic_state_sha256
 
 
-ABLATION_CONTRACT_ID = "rapid-v3-learner-ablation-v1"
-ABLATION_REPORT_CONTRACT_ID = "rapid-v3-learner-ablation-report-v1"
-SCREEN_EVALUATION_SET = "learner-ablation-v1-screen"
-CONFIRMATION_EVALUATION_SET = "learner-ablation-v1-confirmation"
-SCREEN_ROOT_START = 50_256
+ABLATION_CONTRACT_ID = "rapid-v3-learner-ablation-v2"
+ABLATION_REPORT_CONTRACT_ID = "rapid-v3-learner-ablation-report-v2"
+SCREEN_EVALUATION_SET = "learner-ablation-v2-screen"
+CONFIRMATION_EVALUATION_SET = "learner-ablation-v2-confirmation"
+SCREEN_ROOT_START = 50_512
 SCREEN_ROOT_COUNT = 16
-CONFIRMATION_ROOT_START = 50_384
+CONFIRMATION_ROOT_START = 50_640
 CONFIRMATION_ROOT_COUNT = 32
 MAXIMUM_SECONDS = 65 * 60
 EXPECTED_PARENT_REPORT_SHA256 = (
@@ -59,6 +59,9 @@ EXPECTED_CORPUS_SHA256 = (
 )
 EXPECTED_SPLIT_SHA256 = (
     "6018139d9dbd2dca9359db5f2f34f439563b6439ec955da9d1a66c6d271daeda"
+)
+EXPECTED_V1_INVALID_REPORT_SHA256 = (
+    "2bc9f82769824ca8526e606c1c0b0ba01118597319cd60dd2c74bb1a4f1639ad"
 )
 
 

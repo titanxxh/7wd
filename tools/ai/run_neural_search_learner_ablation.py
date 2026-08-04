@@ -32,6 +32,7 @@ from tools.ai.neural_search.ablation import (  # noqa: E402
     EXPECTED_PARENT_REPORT_SHA256,
     EXPECTED_PARENT_RUN_MANIFEST_SHA256,
     EXPECTED_SPLIT_SHA256,
+    EXPECTED_V1_INVALID_REPORT_SHA256,
     EXPECTED_WARM_START_MANIFEST_SHA256,
     MAXIMUM_SECONDS,
     PROFILES,
@@ -83,6 +84,10 @@ PARENT_ROOT = (
 )
 DEFAULT_OUTPUT = (
     ROOT
+    / "artifacts/ai-training/rapid-v3-learner-ablation/seed-20260803-v2"
+)
+FAILED_V1_ROOT = (
+    ROOT
     / "artifacts/ai-training/rapid-v3-learner-ablation/seed-20260803-v1"
 )
 DEFAULT_CORPUS = (
@@ -98,6 +103,10 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     result.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     result.add_argument("--workers", type=int, default=3)
+    result.add_argument(
+        "--training-worker-profile",
+        choices=tuple(profile.profile_id for profile in PROFILES),
+    )
     return result
 
 
@@ -228,6 +237,13 @@ def _evaluate(
 def _validate_inputs(
     *, parent_root: Path, corpus_root: Path, runner: Path
 ) -> dict[str, object]:
+    failed_v1 = _sealed(FAILED_V1_ROOT / "rapid-v3-report.json", "report_sha256")
+    if (
+        failed_v1["report_sha256"] != EXPECTED_V1_INVALID_REPORT_SHA256
+        or failed_v1.get("verdict") != "INVALID"
+        or failed_v1.get("reason") != "strength report exceeded the 4 GiB RSS limit"
+    ):
+        raise AblationError("Rapid v3 v1 failure report differs from the frozen input")
     parent_report = _sealed(parent_root / "rapid-report.json", "report_sha256")
     if (
         parent_report["report_sha256"] != EXPECTED_PARENT_REPORT_SHA256
@@ -278,6 +294,7 @@ def _validate_inputs(
     if not runner.is_file() or runner.is_symlink():
         raise AblationError("evaluation runner is missing or symlinked")
     return {
+        "failed_v1": failed_v1,
         "parent_report": parent_report,
         "parent_manifest": parent_manifest,
         "warm_start_manifest": warm_start_manifest,
@@ -289,17 +306,148 @@ def _validate_inputs(
     }
 
 
+def _run_training_worker(arguments: argparse.Namespace) -> int:
+    if _git("status", "--porcelain"):
+        raise AblationError("formal learner ablation requires a clean worktree")
+    output = arguments.output.resolve()
+    run_manifest = _sealed(output / "run-manifest.json", "manifest_sha256")
+    if (
+        run_manifest.get("contract_id") != ABLATION_CONTRACT_ID
+        or run_manifest.get("source_commit") != _git("rev-parse", "HEAD")
+    ):
+        raise AblationError("training worker run manifest differs")
+    inputs = _validate_inputs(
+        parent_root=arguments.parent_root.resolve(),
+        corpus_root=arguments.corpus.resolve(),
+        runner=arguments.runner.resolve(),
+    )
+    profile = next(
+        item
+        for item in PROFILES
+        if item.profile_id == arguments.training_worker_profile
+    )
+    profile_root = output / "profiles" / profile.profile_id
+    if profile_root.exists():
+        raise AblationError("learner ablation profile output already exists")
+    profile_root.mkdir(parents=True, mode=0o700)
+
+    model, _, warm_progress = load_warm_start_checkpoint(
+        arguments.parent_root.resolve() / "warm-start/checkpoint-000256",
+        device=torch.device("cuda"),
+        run_manifest_sha256=EXPECTED_WARM_START_MANIFEST_SHA256,
+    )
+    if not isinstance(warm_progress, WarmStartProgress) or warm_progress.step != 256:
+        raise AblationError("warm-start checkpoint is incomplete")
+    optimizer = learner_from_warm_start(model)
+    trained = train_profile(
+        profile=profile,
+        model=model,
+        optimizer=optimizer,
+        corpus=inputs["corpus"],
+        self_play=MappedSelfPlayWindow(
+            [inputs["self_play_root"]], verify_hashes=True
+        ),
+        device=torch.device("cuda"),
+    )
+    mix = create_training_mix(
+        profile=profile,
+        parent_run_manifest_sha256=EXPECTED_PARENT_RUN_MANIFEST_SHA256,
+        demonstration_corpus_sha256=EXPECTED_CORPUS_SHA256,
+        split_manifest_sha256=EXPECTED_SPLIT_SHA256,
+        self_play_manifest_sha256=EXPECTED_G1_SELF_PLAY_SHA256,
+    )
+    if profile.profile_id == "current":
+        reference_checkpoint = (
+            arguments.parent_root.resolve()
+            / "generations/generation-000001/learner/checkpoints"
+            / "generation-000001-update-064"
+        )
+        reference_checkpoint_manifest = _json(
+            reference_checkpoint / "manifest.json"
+        )
+        reference_model, reference_optimizer, reference_progress = (
+            load_learner_checkpoint(
+                reference_checkpoint,
+                device=torch.device("cuda"),
+                expected_training_mix_sha256=reference_checkpoint_manifest[
+                    "training_mix_sha256"
+                ],
+            )
+        )
+        if (
+            trained["model_state_sha256"]
+            != semantic_state_sha256(reference_model.state_dict())
+            or trained["optimizer_state_sha256"]
+            != semantic_state_sha256(reference_optimizer.state_dict())
+            or trained["progress"] != reference_progress
+        ):
+            raise AblationError(
+                "current profile did not exactly reproduce the v2 g1 state"
+            )
+        bundle_manifest = inputs["g1"]
+        checkpoint_sha256 = reference_checkpoint_manifest["checkpoint_sha256"]
+    else:
+        checkpoints = profile_root / "checkpoints"
+        checkpoints.mkdir(mode=0o700)
+        checkpoint = save_learner_checkpoint(
+            checkpoints,
+            model=trained["model"],
+            optimizer=trained["optimizer"],
+            progress=trained["progress"],
+            training_mix_sha256=mix["manifest_sha256"],
+        )
+        checkpoint_manifest = _json(checkpoint / "manifest.json")
+        checkpoint_sha256 = checkpoint_manifest["checkpoint_sha256"]
+        bundle_manifest = publish_ablation_bundle(
+            output=profile_root / "bundle",
+            model=trained["model"],
+            checkpoint_sha256=checkpoint_sha256,
+            training_mix_sha256=mix["manifest_sha256"],
+        )
+    profile_report: dict[str, object] = {
+        "contract_id": ABLATION_CONTRACT_ID,
+        "schema_version": 1,
+        "profile": asdict(profile),
+        "training_mix": mix,
+        "model_state_sha256": trained["model_state_sha256"],
+        "optimizer_state_sha256": trained["optimizer_state_sha256"],
+        "checkpoint_sha256": checkpoint_sha256,
+        "bundle_sha256": bundle_manifest["bundle_sha256"],
+        "progress": asdict(trained["progress"]),
+        "metrics": trained["metrics"],
+        "runtime": trained["runtime"],
+    }
+    profile_report["report_sha256"] = semantic_sha256(profile_report)
+    write_json_once(profile_root / "training-report.json", profile_report)
+    print(
+        json.dumps(
+            {
+                "profile": profile.profile_id,
+                "report_sha256": profile_report["report_sha256"],
+                "process_peak_rss_kb": trained["runtime"]["snapshot"][
+                    "process_peak_rss_kb"
+                ],
+            },
+            sort_keys=True,
+        ),
+        flush=True,
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = parser().parse_args(argv)
     started = datetime.now(timezone.utc)
     output = arguments.output.resolve()
     manifest_sha256: str | None = None
-    if output.exists():
-        print("learner ablation output root already exists", file=sys.stderr)
-        return 1
     try:
         if arguments.workers != 3:
             raise AblationError("formal learner ablation requires exactly 3 workers")
+        if arguments.training_worker_profile is not None:
+            return _run_training_worker(arguments)
+        if output.exists():
+            print("learner ablation output root already exists", file=sys.stderr)
+            return 1
         if _git("status", "--porcelain"):
             raise AblationError("formal learner ablation requires a clean worktree")
         source_commit = _git("rev-parse", "HEAD")
@@ -321,6 +469,7 @@ def main(argv: list[str] | None = None) -> int:
                 "maximum_seconds": MAXIMUM_SECONDS,
             },
             "inputs": {
+                "v1_invalid_report_sha256": EXPECTED_V1_INVALID_REPORT_SHA256,
                 "parent_report_sha256": EXPECTED_PARENT_REPORT_SHA256,
                 "parent_run_manifest_sha256": EXPECTED_PARENT_RUN_MANIFEST_SHA256,
                 "warm_start_manifest_sha256": EXPECTED_WARM_START_MANIFEST_SHA256,
@@ -332,6 +481,11 @@ def main(argv: list[str] | None = None) -> int:
                 "evaluation_runner_sha256": inputs["runner_sha256"],
             },
             "profiles": [asdict(profile) for profile in PROFILES],
+            "orchestration": {
+                "training_process": "one-fresh-child-per-profile",
+                "evaluation_process": "low-water-parent-spawns-runner",
+                "resource_accounting": "runner-ru_maxrss-without-training-history",
+            },
             "root_domains": {
                 SCREEN_EVALUATION_SET: [
                     SCREEN_ROOT_START,
@@ -345,6 +499,8 @@ def main(argv: list[str] | None = None) -> int:
             "isolation": {
                 "replay_heldout_read": False,
                 "rapid_v2_evaluation_payloads_read": False,
+                "learner_ablation_v1_terminal_report_read": True,
+                "learner_ablation_v1_evaluation_payloads_read": False,
                 "selection_read": False,
                 "validation_read": False,
                 "test_v1_read": False,
@@ -354,119 +510,61 @@ def main(argv: list[str] | None = None) -> int:
         manifest_sha256 = str(run_manifest["manifest_sha256"])
         write_json_once(output / "run-manifest.json", run_manifest)
 
-        corpus = inputs["corpus"]
-        self_play = MappedSelfPlayWindow(
-            [inputs["self_play_root"]], verify_hashes=True
-        )
-        warm_checkpoint = (
-            arguments.parent_root.resolve() / "warm-start/checkpoint-000256"
-        )
-        reference_checkpoint = (
-            arguments.parent_root.resolve()
-            / "generations/generation-000001/learner/checkpoints"
-            / "generation-000001-update-064"
-        )
-        reference_checkpoint_manifest = _json(reference_checkpoint / "manifest.json")
-        reference_model, reference_optimizer, reference_progress = (
-            load_learner_checkpoint(
-                reference_checkpoint,
-                device=torch.device("cuda"),
-                expected_training_mix_sha256=reference_checkpoint_manifest[
-                    "training_mix_sha256"
-                ],
-            )
-        )
-        reference_model_sha256 = semantic_state_sha256(reference_model.state_dict())
-        reference_optimizer_sha256 = semantic_state_sha256(
-            reference_optimizer.state_dict()
-        )
         bundles: dict[str, Path] = {}
         training_evidence: dict[str, object] = {}
         for profile in PROFILES:
-            model, _, warm_progress = load_warm_start_checkpoint(
-                warm_checkpoint,
-                device=torch.device("cuda"),
-                run_manifest_sha256=EXPECTED_WARM_START_MANIFEST_SHA256,
-            )
-            if not isinstance(warm_progress, WarmStartProgress) or warm_progress.step != 256:
-                raise AblationError("warm-start checkpoint is incomplete")
-            optimizer = learner_from_warm_start(model)
-            trained = train_profile(
-                profile=profile,
-                model=model,
-                optimizer=optimizer,
-                corpus=corpus,
-                self_play=self_play,
-                device=torch.device("cuda"),
-            )
-            mix = create_training_mix(
-                profile=profile,
-                parent_run_manifest_sha256=EXPECTED_PARENT_RUN_MANIFEST_SHA256,
-                demonstration_corpus_sha256=EXPECTED_CORPUS_SHA256,
-                split_manifest_sha256=EXPECTED_SPLIT_SHA256,
-                self_play_manifest_sha256=EXPECTED_G1_SELF_PLAY_SHA256,
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "--runner",
+                    str(arguments.runner.resolve()),
+                    "--parent-root",
+                    str(arguments.parent_root.resolve()),
+                    "--corpus",
+                    str(arguments.corpus.resolve()),
+                    "--output",
+                    str(output),
+                    "--workers",
+                    str(arguments.workers),
+                    "--training-worker-profile",
+                    profile.profile_id,
+                ],
+                cwd=ROOT,
+                check=True,
             )
             profile_root = output / "profiles" / profile.profile_id
-            profile_root.mkdir(parents=True, mode=0o700)
             if profile.profile_id == "current":
-                if (
-                    trained["model_state_sha256"] != reference_model_sha256
-                    or trained["optimizer_state_sha256"]
-                    != reference_optimizer_sha256
-                    or trained["progress"] != reference_progress
-                ):
-                    raise AblationError(
-                        "current profile did not exactly reproduce the v2 g1 state"
-                    )
                 bundle_path = (
                     arguments.parent_root.resolve()
                     / "generations/generation-000001/bundle"
                 )
-                bundle_manifest = inputs["g1"]
-                checkpoint_sha256 = reference_checkpoint_manifest[
-                    "checkpoint_sha256"
-                ]
             else:
-                checkpoints = profile_root / "checkpoints"
-                checkpoints.mkdir(mode=0o700)
-                checkpoint = save_learner_checkpoint(
-                    checkpoints,
-                    model=trained["model"],
-                    optimizer=trained["optimizer"],
-                    progress=trained["progress"],
-                    training_mix_sha256=mix["manifest_sha256"],
-                )
-                checkpoint_manifest = _json(checkpoint / "manifest.json")
-                checkpoint_sha256 = checkpoint_manifest["checkpoint_sha256"]
                 bundle_path = profile_root / "bundle"
-                bundle_manifest = publish_ablation_bundle(
-                    output=bundle_path,
-                    model=trained["model"],
-                    checkpoint_sha256=checkpoint_sha256,
-                    training_mix_sha256=mix["manifest_sha256"],
-                )
             bundles[profile.profile_id] = bundle_path
-            profile_report: dict[str, object] = {
-                "contract_id": ABLATION_CONTRACT_ID,
-                "schema_version": 1,
-                "profile": asdict(profile),
-                "training_mix": mix,
-                "model_state_sha256": trained["model_state_sha256"],
-                "optimizer_state_sha256": trained["optimizer_state_sha256"],
-                "checkpoint_sha256": checkpoint_sha256,
-                "bundle_sha256": bundle_manifest["bundle_sha256"],
-                "progress": asdict(trained["progress"]),
-                "metrics": trained["metrics"],
-                "runtime": trained["runtime"],
-            }
-            profile_report["report_sha256"] = semantic_sha256(profile_report)
-            write_json_once(profile_root / "training-report.json", profile_report)
+            profile_report = _sealed(
+                profile_root / "training-report.json", "report_sha256"
+            )
+            bundle_manifest = load_bundle(bundle_path)
+            if (
+                profile_report.get("contract_id") != ABLATION_CONTRACT_ID
+                or profile_report.get("profile") != asdict(profile)
+                or profile_report.get("bundle_sha256")
+                != bundle_manifest["bundle_sha256"]
+            ):
+                raise AblationError("training worker report differs")
+            if (
+                profile.profile_id == "current"
+                and bundle_manifest["bundle_sha256"] != EXPECTED_G1_BUNDLE_SHA256
+            ):
+                raise AblationError("current profile bundle differs from v2 g1")
             training_evidence[profile.profile_id] = {
                 "report_sha256": profile_report["report_sha256"],
                 "bundle_sha256": bundle_manifest["bundle_sha256"],
+                "training_process_peak_rss_kb": profile_report["runtime"][
+                    "snapshot"
+                ]["process_peak_rss_kb"],
             }
-            del model, optimizer, trained
-            torch.cuda.empty_cache()
 
         screen_reports: dict[str, dict[str, object]] = {}
         for profile in PROFILES:
@@ -485,7 +583,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         selected = select_screen_profile(screen_reports)
         screen: dict[str, object] = {
-            "contract_id": "rapid-v3-learner-ablation-screen-v1",
+            "contract_id": "rapid-v3-learner-ablation-screen-v2",
             "schema_version": 1,
             "selected_profile": selected,
             "reports": {
@@ -512,7 +610,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         armed: dict[str, object] = {
-            "contract_id": "rapid-v3-learner-ablation-confirmation-read-once-v1",
+            "contract_id": "rapid-v3-learner-ablation-confirmation-read-once-v2",
             "schema_version": 1,
             "selected_profile": selected,
             "screen_sha256": screen["screen_sha256"],
@@ -612,6 +710,9 @@ def main(argv: list[str] | None = None) -> int:
         ValueError,
         WarmStartError,
     ) as error:
+        if arguments.training_worker_profile is not None:
+            print(f"learner ablation training worker failed: {error}", file=sys.stderr)
+            return 1
         if output.exists() and not (output / "rapid-v3-report.json").exists():
             report = _terminal(
                 output,
