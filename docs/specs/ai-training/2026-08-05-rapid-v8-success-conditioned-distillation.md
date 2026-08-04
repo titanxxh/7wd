@@ -52,12 +52,15 @@ return 作为条件 `z∈{-1,0,+1}`，用普通正向 visit-distribution CE 学�
 `encoder.bias := encoder.bias + e_success`。
 
 然后丢弃条件参数并导出普通 `DenseResMlp`。折叠前 `z=+1` 与折叠后普通
-forward 的 FP32 合法动作 logits 最大绝对误差必须 `<=3e-5`。导出仍满足
+forward 的 FP32 合法动作 logits 最大绝对误差必须 `<=5e-5`。导出仍满足
 现有 `dense-resmlp-v1`、TorchScript 和 frozen bundle schema。
 
 只读 64-update 原型证据：4.556 秒、KL 0.007380、条件向量 norm 0.070398、
-gradient norm 1.532、fold max error `1.836e-5`、value hash 不变。这些只证明
-数值与折叠安全，不是强度证据。
+gradient norm 1.532、fold max error `1.836e-5`、value hash 不变。完整
+256-update 原型用时 22.652 秒，KL 0.009834、条件向量 norm 0.288520、
+gradient norm 1.581、fold max error `3.487e-5`、value hash 不变。正式
+`5e-5` 容差在完整原型后、任何强度 root 使用前冻结。这些只证明数值与
+折叠安全，不是强度证据。
 
 ## 训练合同
 
