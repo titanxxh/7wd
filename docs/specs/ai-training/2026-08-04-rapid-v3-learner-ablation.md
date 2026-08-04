@@ -1,6 +1,6 @@
 # Rapid v3：冻结自博弈 shard 的 Learner 快速消融
 
-状态：已冻结，等待实现与新源提交上的正式运行。
+状态：已冻结并实现，等待新源提交上的正式运行。
 
 ## 问题与目标
 
@@ -24,6 +24,9 @@ split 和 generation-1 self-play shard，对两个 learner 因子做一次 2×2
   `22d1c40224f0ba8fbeba50e31c391ba776ab9662a34fd4c996b93158fa5972ee`。
 - g0 bundle SHA256：
   `41be5a08402cdf405d767783c6a3d121e88610ecbbfa5d937db8c601f0d0a776`。
+- warm-start run manifest SHA256：
+  `7bbe64e005394874490e705734b996a6a2ad862d98a2d0fc0395b8a58393389f`；
+  它必须回指上述 parent run manifest 和 demonstration corpus。
 - generation-1 self-play manifest SHA256：
   `a6320892c03e11c6e0b53fbb3f0cd5b2d5ee9cb098c66c1a0b1f8827c4e540cb`。
 - demonstration corpus SHA256：

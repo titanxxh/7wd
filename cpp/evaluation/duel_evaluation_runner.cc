@@ -439,6 +439,10 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kRapidTrend;
   if (value == "rapid-confirmation")
     return protocol::EvaluationSet::kRapidConfirmation;
+  if (value == "learner-ablation-v1-screen")
+    return protocol::EvaluationSet::kLearnerAblationV1Screen;
+  if (value == "learner-ablation-v1-confirmation")
+    return protocol::EvaluationSet::kLearnerAblationV1Confirmation;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -462,6 +466,10 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "rapid-trend";
   case protocol::EvaluationSet::kRapidConfirmation:
     return "rapid-confirmation";
+  case protocol::EvaluationSet::kLearnerAblationV1Screen:
+    return "learner-ablation-v1-screen";
+  case protocol::EvaluationSet::kLearnerAblationV1Confirmation:
+    return "learner-ablation-v1-confirmation";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:

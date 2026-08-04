@@ -134,6 +134,8 @@ class NeuralSearchBundleTest(unittest.TestCase):
         expected = {
             "rapid-trend": (50000, 50032),
             "rapid-confirmation": (50128, 50192),
+            "learner-ablation-v1-screen": (50256, 50272),
+            "learner-ablation-v1-confirmation": (50384, 50416),
             "selection": (60000, 60512),
             "neural-validation": (60512, 61536),
             "test-v1": (40000, 48192),

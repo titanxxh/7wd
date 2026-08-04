@@ -28,6 +28,8 @@ from tools.ai.ppo.evaluation import (  # noqa: E402
 EVALUATION_SETS = (
     "rapid-trend",
     "rapid-confirmation",
+    "learner-ablation-v1-screen",
+    "learner-ablation-v1-confirmation",
     "selection",
     "neural-validation",
     "test-v1",
@@ -83,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
             progress=progress,
         )
         report = seal_evaluation_report(result)
-        if arguments.evaluation_set.startswith("rapid-"):
+        if arguments.evaluation_set.startswith(("rapid-", "learner-ablation-")):
             validate_strength_report(
                 report,
                 evaluation_set=arguments.evaluation_set,
