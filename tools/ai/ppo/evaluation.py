@@ -33,6 +33,8 @@ ROOT_DOMAINS = {
     "learner-multigeneration-replication-v1": (51712, 51776),
     "learner-success-conditioning-v1-screen": (51840, 51856),
     "learner-success-conditioning-v1-confirmation": (51968, 52000),
+    "learner-one-step-dagger-v1-screen": (52096, 52112),
+    "learner-one-step-dagger-v1-confirmation": (52224, 52256),
     "selection": (60000, 60512),
     "neural-validation": (60512, 61536),
     "test-v1": (40000, 48192),

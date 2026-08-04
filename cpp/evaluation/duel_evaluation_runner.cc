@@ -467,6 +467,10 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerSuccessConditioningV1Screen;
   if (value == "learner-success-conditioning-v1-confirmation")
     return protocol::EvaluationSet::kLearnerSuccessConditioningV1Confirmation;
+  if (value == "learner-one-step-dagger-v1-screen")
+    return protocol::EvaluationSet::kLearnerOneStepDaggerV1Screen;
+  if (value == "learner-one-step-dagger-v1-confirmation")
+    return protocol::EvaluationSet::kLearnerOneStepDaggerV1Confirmation;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -518,6 +522,10 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-success-conditioning-v1-screen";
   case protocol::EvaluationSet::kLearnerSuccessConditioningV1Confirmation:
     return "learner-success-conditioning-v1-confirmation";
+  case protocol::EvaluationSet::kLearnerOneStepDaggerV1Screen:
+    return "learner-one-step-dagger-v1-screen";
+  case protocol::EvaluationSet::kLearnerOneStepDaggerV1Confirmation:
+    return "learner-one-step-dagger-v1-confirmation";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:
@@ -1554,6 +1562,293 @@ Json RunSelfPlayActor(
           {"peak_rss_kb", usage.ru_maxrss}};
 }
 
+Json RunOneStepRelabel(
+    const std::map<std::string, std::string>& arguments) {
+  const std::filesystem::path input =
+      std::filesystem::absolute(Required(arguments, "input"))
+          .lexically_normal();
+  const std::filesystem::path output =
+      std::filesystem::absolute(Required(arguments, "output"))
+          .lexically_normal();
+  const std::filesystem::path partial = output.string() + ".partial";
+  std::error_code file_error;
+  if (!std::filesystem::is_regular_file(input, file_error) || file_error ||
+      std::filesystem::is_symlink(input)) {
+    throw std::invalid_argument("OneStep relabel input is missing or symlinked");
+  }
+  if (std::filesystem::exists(output) || std::filesystem::exists(partial)) {
+    throw std::invalid_argument("OneStep relabel output already exists");
+  }
+  std::ifstream source(input, std::ios::binary | std::ios::in);
+  if (!source) throw std::runtime_error("cannot open OneStep relabel input");
+  std::string line;
+  if (!std::getline(source, line) || line.empty()) {
+    throw std::runtime_error("OneStep relabel input has no header");
+  }
+  const Json header = Json::parse(line);
+  if (!header.is_object() || header.value("kind", "") != "header" ||
+      header.value("contract_id", "") !=
+          "neural-search-self-play-game-v1" ||
+      header.value("search_contract", "") != "rapid-search-v1" ||
+      !header.contains("root_seed") ||
+      !header.at("root_seed").is_number_unsigned() ||
+      !header.contains("seat_swap") ||
+      !header.at("seat_swap").is_number_unsigned() ||
+      !header.contains("policy_hash") ||
+      !header.at("policy_hash").is_string()) {
+    throw std::runtime_error("OneStep relabel source header differs");
+  }
+  const std::uint64_t root_seed = header.at("root_seed").get<std::uint64_t>();
+  const std::uint64_t seat_swap = header.at("seat_swap").get<std::uint64_t>();
+  if (root_seed == 0 || seat_swap > 1) {
+    throw std::runtime_error("OneStep relabel source identity is invalid");
+  }
+  const std::string source_policy_hash =
+      header.at("policy_hash").get<std::string>();
+  const auto game_instance = open_spiel::LoadGame("seven_wonders_duel");
+  std::unique_ptr<open_spiel::State> state = game_instance->NewInitialState();
+  game::OneStepBot teacher;
+  std::filesystem::create_directories(output.parent_path());
+  std::ofstream target(partial, std::ios::binary | std::ios::out);
+  if (!target) throw std::runtime_error("cannot create OneStep relabel partial");
+  std::filesystem::permissions(
+      partial, std::filesystem::perms::owner_read |
+                   std::filesystem::perms::owner_write,
+      std::filesystem::perm_options::replace);
+  target << Json({{"kind", "header"},
+                  {"contract_id", "one-step-relabel-sidecar-v1"},
+                  {"source_contract_id", header.at("contract_id")},
+                  {"root_seed", root_seed},
+                  {"seat_swap", seat_swap},
+                  {"source_policy_hash", source_policy_hash},
+                  {"teacher_policy", "one_step:v1"},
+                  {"teacher_policy_hash",
+                   std::string(game::OneStepPolicyHash())}})
+                .dump()
+         << '\n';
+
+  std::uint64_t player_decisions = 0;
+  std::uint64_t branching_choices = 0;
+  std::uint64_t chance_count = 0;
+  std::uint64_t transcript_hash = protocol::StableTraceStart();
+  std::uint64_t teacher_trace_hash = protocol::StableTraceStart();
+  const auto consume_chance = [&] {
+    while (state->IsChanceNode()) {
+      if (state->History().size() >=
+          static_cast<std::size_t>(game_instance->MaxHistoryLength())) {
+        throw std::runtime_error(
+            "OneStep relabel source exceeded MaxHistoryLength");
+      }
+      const int actor = state->CurrentPlayer();
+      const auto& duel_state = dynamic_cast<const game::DuelState&>(*state);
+      const auto descriptor = duel_state.CurrentChanceDescriptor();
+      if (!descriptor) {
+        throw std::runtime_error(
+            "OneStep relabel chance node has no descriptor");
+      }
+      open_spiel::ActionsAndProbs outcomes = state->ChanceOutcomes();
+      std::sort(outcomes.begin(), outcomes.end());
+      if (outcomes.size() != descriptor->sorted_material_ids.size()) {
+        throw std::runtime_error(
+            "OneStep relabel chance descriptor size differs");
+      }
+      std::vector<double> probabilities;
+      probabilities.reserve(outcomes.size());
+      for (const auto& [candidate, probability] : outcomes) {
+        static_cast<void>(candidate);
+        probabilities.push_back(probability);
+      }
+      const open_spiel::Action action =
+          outcomes[protocol::SampleIndex(
+              probabilities,
+              protocol::UnitInterval(protocol::ChanceWord(
+                  root_seed,
+                  static_cast<std::uint32_t>(descriptor->scope),
+                  descriptor->invocation_index,
+                  descriptor->sorted_material_ids)))]
+              .first;
+      transcript_hash = protocol::StableTraceAppend(
+          transcript_hash, Json::array({actor, action}).dump());
+      state->ApplyAction(action);
+      ++chance_count;
+    }
+  };
+
+  std::optional<Json> source_terminal;
+  while (std::getline(source, line)) {
+    if (line.empty()) {
+      throw std::runtime_error("OneStep relabel source contains an empty row");
+    }
+    if (source_terminal) {
+      throw std::runtime_error(
+          "OneStep relabel source contains data after terminal");
+    }
+    const Json row = Json::parse(line);
+    if (row.value("kind", "") == "terminal") {
+      consume_chance();
+      if (!state->IsTerminal()) {
+        throw std::runtime_error(
+            "OneStep relabel source ended before the game terminal");
+      }
+      source_terminal = row;
+      continue;
+    }
+    consume_chance();
+    if (state->IsTerminal() || state->IsChanceNode() ||
+        row.value("kind", "") != "decision") {
+      throw std::runtime_error(
+          "OneStep relabel source decision boundary differs");
+    }
+    if (state->History().size() >=
+        static_cast<std::size_t>(game_instance->MaxHistoryLength())) {
+      throw std::runtime_error(
+          "OneStep relabel source exceeded MaxHistoryLength");
+    }
+    const int actor = state->CurrentPlayer();
+    std::vector<open_spiel::Action> legal = state->LegalActions();
+    std::sort(legal.begin(), legal.end());
+    const bool branching = legal.size() > 1;
+    const double expected_temperature = branching_choices < 24 ? 1.0 : 0.25;
+    if (row.value("decision_index", UINT64_MAX) != player_decisions ||
+        row.value("actor", -2) != actor ||
+        row.value("branching_index", UINT64_MAX) != branching_choices ||
+        row.value("temperature", -1.0) != expected_temperature ||
+        row.value("legal_action_ids", std::vector<open_spiel::Action>{}) !=
+            legal ||
+        !row.contains("chosen_action_id") ||
+        !row.at("chosen_action_id").is_number_integer()) {
+      throw std::runtime_error(
+          "OneStep relabel source decision identity differs");
+    }
+    const open_spiel::Action source_action =
+        row.at("chosen_action_id").get<open_spiel::Action>();
+    if (!std::binary_search(legal.begin(), legal.end(), source_action)) {
+      throw std::runtime_error(
+          "OneStep relabel source chose an illegal action");
+    }
+    const Json& root_actions = row.at("root_actions");
+    std::uint64_t visits = 0;
+    if (!root_actions.is_array() || root_actions.size() != legal.size()) {
+      throw std::runtime_error(
+          "OneStep relabel source root actions differ");
+    }
+    for (std::size_t index = 0; index < legal.size(); ++index) {
+      const Json& root = root_actions.at(index);
+      if (root.value("action", open_spiel::kInvalidAction) != legal[index] ||
+          !root.contains("visits") ||
+          !root.at("visits").is_number_unsigned()) {
+        throw std::runtime_error(
+            "OneStep relabel source root action identity differs");
+      }
+      visits += root.at("visits").get<std::uint64_t>();
+    }
+    if (visits != 256) {
+      throw std::runtime_error(
+          "OneStep relabel source root visits differ");
+    }
+    std::vector<float> raw_information =
+        state->InformationStateTensor(actor);
+    std::vector<std::int16_t> information;
+    information.reserve(raw_information.size());
+    for (float value : raw_information) {
+      if (!std::isfinite(value) || value < -32768 || value > 32767 ||
+          value != std::trunc(value)) {
+        throw std::runtime_error(
+            "OneStep relabel information is not exact int16");
+      }
+      information.push_back(static_cast<std::int16_t>(value));
+    }
+    if (!row.contains("information_state") ||
+        row.at("information_state") != information) {
+      throw std::runtime_error(
+          "OneStep relabel information state differs");
+    }
+    const auto [teacher_action, teacher_verbose_text] =
+        teacher.StepVerbose(*state);
+    if (!std::binary_search(legal.begin(), legal.end(), teacher_action)) {
+      throw std::runtime_error("OneStep teacher returned an illegal action");
+    }
+    Json teacher_verbose = Json::parse(teacher_verbose_text);
+    if (!teacher_verbose.is_object() ||
+        teacher_verbose.value("action", open_spiel::kInvalidAction) !=
+            teacher_action ||
+        teacher_verbose.value("policy_hash", "") !=
+            game::OneStepPolicyHash()) {
+      throw std::runtime_error("OneStep teacher verbose identity differs");
+    }
+    teacher_trace_hash = protocol::StableTraceAppend(
+        teacher_trace_hash,
+        protocol::CanonicalTraceRecord(player_decisions, teacher_verbose));
+    target << Json({{"kind", "label"},
+                    {"decision_index", player_decisions},
+                    {"actor", actor},
+                    {"source_action_id", source_action},
+                    {"teacher_action_id", teacher_action},
+                    {"teacher_verbose", std::move(teacher_verbose)}})
+                  .dump()
+           << '\n';
+    transcript_hash = protocol::StableTraceAppend(
+        transcript_hash, Json::array({actor, source_action}).dump());
+    state->ApplyAction(source_action);
+    ++player_decisions;
+    if (branching) ++branching_choices;
+    if (player_decisions >
+        static_cast<std::uint64_t>(game_instance->MaxGameLength())) {
+      throw std::runtime_error(
+          "OneStep relabel source exceeded MaxGameLength");
+    }
+  }
+  if (!source_terminal || !state->IsTerminal()) {
+    throw std::runtime_error("OneStep relabel source has no terminal");
+  }
+  const auto& terminal_state = dynamic_cast<const game::DuelState&>(*state);
+  const game::TerminalResult terminal = terminal_state.Terminal();
+  const std::vector<double> returns = state->Returns();
+  if (source_terminal->value("root_seed", std::uint64_t{0}) != root_seed ||
+      source_terminal->value("seat_swap", std::uint64_t{2}) != seat_swap ||
+      source_terminal->value("returns", std::vector<double>{}) != returns ||
+      source_terminal->value("terminal_reason", "") !=
+          TerminalReasonName(terminal.reason) ||
+      source_terminal->value("winner", -2) != terminal.winner ||
+      source_terminal->value("chance_count", UINT64_MAX) != chance_count ||
+      source_terminal->value("player_decisions", UINT64_MAX) !=
+          player_decisions ||
+      source_terminal->value("search_decisions", UINT64_MAX) !=
+          player_decisions ||
+      source_terminal->value("branching_choices", UINT64_MAX) !=
+          branching_choices ||
+      source_terminal->value("transcript_hash", "") !=
+          HexId(transcript_hash)) {
+    throw std::runtime_error("OneStep relabel source terminal differs");
+  }
+  target << Json({{"kind", "terminal"},
+                  {"root_seed", root_seed},
+                  {"seat_swap", seat_swap},
+                  {"labels", player_decisions},
+                  {"source_transcript_hash", HexId(transcript_hash)},
+                  {"teacher_trace_hash", HexId(teacher_trace_hash)},
+                  {"source_verified", true}})
+                .dump()
+         << '\n';
+  target.close();
+  if (!target) throw std::runtime_error("cannot finish OneStep relabel output");
+  std::filesystem::rename(partial, output);
+  rusage usage{};
+  if (getrusage(RUSAGE_SELF, &usage) != 0) {
+    throw std::runtime_error("cannot read OneStep relabel peak RSS");
+  }
+  return {{"ok", true},
+          {"output", output.string()},
+          {"root_seed", root_seed},
+          {"seat_swap", seat_swap},
+          {"source_policy_hash", source_policy_hash},
+          {"teacher_policy_hash", std::string(game::OneStepPolicyHash())},
+          {"labels", player_decisions},
+          {"source_transcript_hash", HexId(transcript_hash)},
+          {"teacher_trace_hash", HexId(teacher_trace_hash)},
+          {"peak_rss_kb", usage.ru_maxrss}};
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -1589,6 +1884,11 @@ int main(int argc, char** argv) {
           {"mode", "policy-bundle", "inference-socket", "root-seed",
            "seat-swap", "output"});
       std::cout << RunSelfPlayActor(arguments).dump() << '\n';
+      return 0;
+    }
+    if (mode && *mode == "one-step-relabel") {
+      CheckArgumentNames(arguments, {"mode", "input", "output"});
+      std::cout << RunOneStepRelabel(arguments).dump() << '\n';
       return 0;
     }
     if (mode && *mode == "serve") {

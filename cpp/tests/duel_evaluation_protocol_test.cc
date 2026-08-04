@@ -184,6 +184,11 @@ int main() {
   Check(EvaluationRootDomain(
             EvaluationSet::kLearnerSuccessConditioningV1Confirmation) ==
         duel::evaluation::RootDomain{51968, 52000});
+  Check(EvaluationRootDomain(EvaluationSet::kLearnerOneStepDaggerV1Screen) ==
+        duel::evaluation::RootDomain{52096, 52112});
+  Check(EvaluationRootDomain(
+            EvaluationSet::kLearnerOneStepDaggerV1Confirmation) ==
+        duel::evaluation::RootDomain{52224, 52256});
   Check(EvaluationRootDomain(EvaluationSet::kSelection) ==
         duel::evaluation::RootDomain{60000, 60512});
   Check(EvaluationRootDomain(EvaluationSet::kNeuralValidation) ==
@@ -222,6 +227,10 @@ int main() {
                             51840, 16));
   Check(IsRootRangeInDomain(
       EvaluationSet::kLearnerSuccessConditioningV1Confirmation, 51968, 32));
+  Check(IsRootRangeInDomain(EvaluationSet::kLearnerOneStepDaggerV1Screen,
+                            52096, 16));
+  Check(IsRootRangeInDomain(
+      EvaluationSet::kLearnerOneStepDaggerV1Confirmation, 52224, 32));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24224, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 24352, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24480, 128));
