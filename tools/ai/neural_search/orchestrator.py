@@ -587,11 +587,10 @@ class RapidOrchestrator:
             return _load_sealed(self.root / "rapid-report.json", "report_sha256")
         self._wait_until("warm-start")
         warm_bundle = self._warm_start()
+        self._guide_parity(warm_bundle)
         self._before("warm-start")
         self._wait_until("g0-freeze")
-        self._guide_parity(warm_bundle)
         self._freeze_milestone("g0", warm_bundle)
-        self._before("g0-freeze")
         self._wait_until("g0-trend")
         trend: dict[str, dict[str, object]] = {
             "g0": self._evaluation(

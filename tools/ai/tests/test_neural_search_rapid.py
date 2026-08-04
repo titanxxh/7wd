@@ -184,10 +184,15 @@ class NeuralSearchRapidTest(unittest.TestCase):
                 "runtime": {"selected_actor_games_per_second": 1.0},
             }
             orchestrator._now = lambda: started.replace(hour=5, minute=14)
-            orchestrator._wait_until = lambda stage: None
-            orchestrator._before = lambda stage: None
+            stage_order = []
+            orchestrator._wait_until = lambda stage: stage_order.append(
+                f"wait:{stage}"
+            )
+            orchestrator._before = lambda stage: stage_order.append(
+                f"before:{stage}"
+            )
             orchestrator._warm_start = lambda: root / "warm-start/bundle"
-            orchestrator._guide_parity = lambda bundle: None
+            orchestrator._guide_parity = lambda bundle: stage_order.append("parity")
             orchestrator._run_generation = lambda generation: 0.0
             evaluations = []
 
@@ -230,6 +235,11 @@ class NeuralSearchRapidTest(unittest.TestCase):
             result = orchestrator.run()
 
             self.assertEqual(result["verdict"], "GO")
+            self.assertLess(
+                stage_order.index("parity"),
+                stage_order.index("wait:g0-freeze"),
+            )
+            self.assertNotIn("before:g0-freeze", stage_order)
             self.assertEqual(len(armed), 1)
             self.assertEqual(len(evaluations), 8)
             self.assertEqual(

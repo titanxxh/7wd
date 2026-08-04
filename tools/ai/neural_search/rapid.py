@@ -34,7 +34,6 @@ RAPID_STAGE_START_MINUTES = {
 }
 RAPID_STAGE_DEADLINE_MINUTES = {
     "warm-start": 40,
-    "g0-freeze": 40,
     "g0-trend": 50,
     "generation-2": 120,
     "g2-trend": 150,
