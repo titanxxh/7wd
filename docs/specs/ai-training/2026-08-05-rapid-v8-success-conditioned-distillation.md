@@ -1,6 +1,7 @@
 # Rapid v8：成功条件化离线蒸馏
 
-状态：已冻结，等待实现与新源提交上的正式运行。
+状态：正式运行完成，`NO-GO`（2026-08-05）。验收证据见
+[Rapid v8 成功条件化离线蒸馏报告](../../reports/ai-training/2026-08-05-rapid-v8-success-conditioned-distillation.md)。
 
 ## 问题与唯一新学习信号
 
