@@ -1,6 +1,13 @@
 # Rapid v4：Demo-heavy 独立强度复现
 
-状态：已冻结，等待实现与新源提交上的正式运行。
+状态：已完成；正式复现为有效 `NO-GO`。
+
+正式结果见
+[Rapid v4 Demo-heavy 独立强度复现报告](../../reports/ai-training/2026-08-04-rapid-v4-demo-heavy-replication.md)。
+`demo-heavy` 对 g0 仅为 52.34375%，两座为 54.6875% / 50.0000%；
+对 OneStep 的同根同座配对增量为 -8.59375pp，两座为
+-10.9375pp / -6.2500pp。75/25 权重配方因此停止，不授权新的
+流式自博弈。
 
 ## 目的与执行边界
 
