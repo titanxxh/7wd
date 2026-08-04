@@ -1,6 +1,7 @@
 # Rapid v14：神经先验与规则叶值搜索
 
-状态：已预注册，尚未读取 v14 strength roots（2026-08-05）
+状态：正式运行完成，`NO-GO`（2026-08-05）。验收证据见
+[Rapid v14 结果报告](../../reports/ai-training/2026-08-05-rapid-v14-neural-prior-heuristic-leaf.md)。
 
 ## 决策
 
