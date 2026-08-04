@@ -216,6 +216,15 @@ int main() {
   Check(EvaluationRootDomain(
             EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Confirmation) ==
         duel::evaluation::RootDomain{53504, 53536});
+  Check(EvaluationRootDomain(
+            EvaluationSet::kLearnerOneStepPreferenceV1Screen) ==
+        duel::evaluation::RootDomain{53632, 53648});
+  Check(EvaluationRootDomain(
+            EvaluationSet::kLearnerOneStepPreferenceV1Confirmation) ==
+        duel::evaluation::RootDomain{53760, 53792});
+  Check(EvaluationRootDomain(
+            EvaluationSet::kLearnerOneStepPreferenceV1Replication) ==
+        duel::evaluation::RootDomain{53888, 53952});
   Check(EvaluationRootDomain(EvaluationSet::kSelection) ==
         duel::evaluation::RootDomain{60000, 60512});
   Check(EvaluationRootDomain(EvaluationSet::kNeuralValidation) ==
@@ -279,6 +288,18 @@ int main() {
   Check(IsRootRangeInDomain(
       EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Confirmation,
       53504, 32));
+  Check(IsRootRangeInDomain(
+      EvaluationSet::kLearnerOneStepPreferenceV1Screen, 53632, 16));
+  Check(IsRootRangeInDomain(
+      EvaluationSet::kLearnerOneStepPreferenceV1Confirmation, 53760, 32));
+  Check(IsRootRangeInDomain(
+      EvaluationSet::kLearnerOneStepPreferenceV1Replication, 53888, 64));
+  Check(!IsRootRangeInDomain(
+      EvaluationSet::kLearnerOneStepPreferenceV1Screen, 53631, 16));
+  Check(!IsRootRangeInDomain(
+      EvaluationSet::kLearnerOneStepPreferenceV1Confirmation, 53760, 33));
+  Check(!IsRootRangeInDomain(
+      EvaluationSet::kLearnerOneStepPreferenceV1Replication, 53951, 2));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24224, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 24352, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24480, 128));

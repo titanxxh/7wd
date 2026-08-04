@@ -5,6 +5,7 @@ from pathlib import Path
 
 from tools.ai.ppo.evaluation import (
     EvaluationError,
+    ROOT_DOMAINS,
     policy_id_from_checkpoint,
     run_validation,
     summarize_runner_output,
@@ -19,6 +20,20 @@ from tools.ai.tests.test_agent_evaluation import (
 
 
 class PpoEvaluationTest(unittest.TestCase):
+    def test_rapid_v15_root_domains_are_registered_exactly(self):
+        self.assertEqual(
+            ROOT_DOMAINS["learner-one-step-preference-v1-screen"],
+            (53_632, 53_648),
+        )
+        self.assertEqual(
+            ROOT_DOMAINS["learner-one-step-preference-v1-confirmation"],
+            (53_760, 53_792),
+        )
+        self.assertEqual(
+            ROOT_DOMAINS["learner-one-step-preference-v1-replication"],
+            (53_888, 53_952),
+        )
+
     def test_bc_ppo_v1_root_domains_replace_sealed_domains(self):
         for evaluation_set, root_start in (
             ("development", 31280),

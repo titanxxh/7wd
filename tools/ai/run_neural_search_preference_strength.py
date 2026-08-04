@@ -56,7 +56,7 @@ OFFLINE_ROOT = (
 )
 DEFAULT_OUTPUT = (
     ROOT
-    / "artifacts/ai-training/rapid-v15-one-step-preference-strength/seed-20260803-v1"
+    / "artifacts/ai-training/rapid-v15-one-step-preference-strength/seed-20260803-v2"
 )
 
 

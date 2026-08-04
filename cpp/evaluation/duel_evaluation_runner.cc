@@ -700,6 +700,12 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Screen;
   if (value == "learner-neural-prior-heuristic-leaf-v1-confirmation")
     return protocol::EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Confirmation;
+  if (value == "learner-one-step-preference-v1-screen")
+    return protocol::EvaluationSet::kLearnerOneStepPreferenceV1Screen;
+  if (value == "learner-one-step-preference-v1-confirmation")
+    return protocol::EvaluationSet::kLearnerOneStepPreferenceV1Confirmation;
+  if (value == "learner-one-step-preference-v1-replication")
+    return protocol::EvaluationSet::kLearnerOneStepPreferenceV1Replication;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -775,6 +781,12 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-neural-prior-heuristic-leaf-v1-screen";
   case protocol::EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Confirmation:
     return "learner-neural-prior-heuristic-leaf-v1-confirmation";
+  case protocol::EvaluationSet::kLearnerOneStepPreferenceV1Screen:
+    return "learner-one-step-preference-v1-screen";
+  case protocol::EvaluationSet::kLearnerOneStepPreferenceV1Confirmation:
+    return "learner-one-step-preference-v1-confirmation";
+  case protocol::EvaluationSet::kLearnerOneStepPreferenceV1Replication:
+    return "learner-one-step-preference-v1-replication";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:
