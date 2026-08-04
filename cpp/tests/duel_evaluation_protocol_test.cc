@@ -210,6 +210,12 @@ int main() {
   Check(EvaluationRootDomain(
             EvaluationSet::kLearnerResidualCompositionV1Confirmation) ==
         duel::evaluation::RootDomain{53248, 53280});
+  Check(EvaluationRootDomain(
+            EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Screen) ==
+        duel::evaluation::RootDomain{53376, 53392});
+  Check(EvaluationRootDomain(
+            EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Confirmation) ==
+        duel::evaluation::RootDomain{53504, 53536});
   Check(EvaluationRootDomain(EvaluationSet::kSelection) ==
         duel::evaluation::RootDomain{60000, 60512});
   Check(EvaluationRootDomain(EvaluationSet::kNeuralValidation) ==
@@ -268,6 +274,11 @@ int main() {
       EvaluationSet::kLearnerResidualCompositionV1Screen, 53120, 16));
   Check(IsRootRangeInDomain(
       EvaluationSet::kLearnerResidualCompositionV1Confirmation, 53248, 32));
+  Check(IsRootRangeInDomain(
+      EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Screen, 53376, 16));
+  Check(IsRootRangeInDomain(
+      EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Confirmation,
+      53504, 32));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24224, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 24352, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24480, 128));

@@ -43,6 +43,8 @@ R23 在 256-root OneStep Validation 的总分 `0.5546875` 和 95% CI 下界
 
 ### v6 源模型
 
+- g0 opponent bundle：
+  `41be5a08402cdf405d767783c6a3d121e88610ecbbfa5d937db8c601f0d0a776`；
 - source bundle：
   `a5432019bfae41c11b3376f84aba35624bbd08f5e4161432443278608ee95b31`；
 - TorchScript file：
@@ -85,9 +87,15 @@ mix；bundle identity 只因下面的新 search contract 改变。
 新合同可走 heuristic leaf。trace 必须公开 search contract、leaf evaluator、
 leaf scale、heuristic/terminal leaf 计数，且新合同的 neural leaf 计数恒为零。
 
-实现后必须从源 bundle 构造两次并得到完全一致的派生 bundle/policy ID；预期
-bundle、policy ID 与任何新增语义 seal 在第一次 strength root 前写回本规格并
-提交冻结。
+实现后从源 bundle 构造两次得到完全一致的派生身份：
+
+- candidate bundle：
+  `f32e12c370e0161dd596ff3c7a5773d85926cefa48d816806268e5a475365854`；
+- candidate policy ID：`17522963830766835229`；
+- candidate model file 仍为：
+  `9c2740f4fba26b1f2e74eb4184b6eac3cf5cb0ccbe8627e6c36365a3ed493071`。
+
+任何实现或环境不能复现上述身份时必须 `INVALID`，不得读取 strength root。
 
 ## 无 strength-root 资格门
 

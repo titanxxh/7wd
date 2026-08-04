@@ -696,6 +696,10 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerResidualCompositionV1Screen;
   if (value == "learner-residual-composition-v1-confirmation")
     return protocol::EvaluationSet::kLearnerResidualCompositionV1Confirmation;
+  if (value == "learner-neural-prior-heuristic-leaf-v1-screen")
+    return protocol::EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Screen;
+  if (value == "learner-neural-prior-heuristic-leaf-v1-confirmation")
+    return protocol::EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Confirmation;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -767,6 +771,10 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-residual-composition-v1-screen";
   case protocol::EvaluationSet::kLearnerResidualCompositionV1Confirmation:
     return "learner-residual-composition-v1-confirmation";
+  case protocol::EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Screen:
+    return "learner-neural-prior-heuristic-leaf-v1-screen";
+  case protocol::EvaluationSet::kLearnerNeuralPriorHeuristicLeafV1Confirmation:
+    return "learner-neural-prior-heuristic-leaf-v1-confirmation";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:

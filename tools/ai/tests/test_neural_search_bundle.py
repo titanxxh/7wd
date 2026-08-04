@@ -8,6 +8,7 @@ from tools.ai.neural_search.bundle import (
     BELIEF_PROPOSAL_CONTRACT,
     BUNDLE_SCHEMA_VERSION,
     BundleError,
+    HEURISTIC_LEAF_SEARCH_CONTRACT,
     RAPID_SEARCH_CONTRACT,
     RNG_CONTRACT,
     SEARCH_CONTRACT,
@@ -84,10 +85,50 @@ class NeuralSearchBundleTest(unittest.TestCase):
         with self.assertRaisesRegex(BundleError, "search contract"):
             validate_manifest(drifted)
 
+        unknown_search = copy.deepcopy(manifest)
+        unknown_search["search"]["id"] = "release-search-unknown-v1"
+        with self.assertRaisesRegex(BundleError, "search contract"):
+            validate_manifest(unknown_search)
+
         target_drift = copy.deepcopy(manifest)
         target_drift["targets"]["belief"] = "policy-conditioned"
         with self.assertRaisesRegex(BundleError, "targets contract"):
             validate_manifest(target_drift)
+
+    def test_heuristic_leaf_search_contract_round_trip_is_exact(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        model = root / "policy.ts"
+        model.write_bytes(b"deterministic heuristic leaf model")
+        manifest = create_manifest(
+            model,
+            generation=1,
+            run_seed=20260803,
+            checkpoint_sha256=ZEROS,
+            training_mix_sha256=ONES,
+            search_contract=HEURISTIC_LEAF_SEARCH_CONTRACT,
+        )
+        write_manifest(root, manifest)
+
+        loaded = load_bundle(root)
+
+        self.assertEqual(loaded["search"], HEURISTIC_LEAF_SEARCH_CONTRACT)
+        self.assertEqual(loaded["search"]["leaf_scale"], 8192)
+        self.assertEqual(
+            loaded["search"]["neural_actor_value"],
+            "disabled-for-search-backup",
+        )
+
+        wrong_scale = copy.deepcopy(loaded)
+        wrong_scale["search"]["leaf_scale"] = 7168
+        with self.assertRaisesRegex(BundleError, "search contract"):
+            validate_manifest(wrong_scale)
+
+        extra = copy.deepcopy(loaded)
+        extra["search"]["top_k"] = 2
+        with self.assertRaisesRegex(BundleError, "search fields"):
+            validate_manifest(extra)
 
     def test_manifest_is_written_once(self):
         temporary, root, manifest = self._bundle()
@@ -158,6 +199,11 @@ class NeuralSearchBundleTest(unittest.TestCase):
             "learner-seat-router-v1-confirmation": (52992, 53024),
             "learner-residual-composition-v1-screen": (53120, 53136),
             "learner-residual-composition-v1-confirmation": (53248, 53280),
+            "learner-neural-prior-heuristic-leaf-v1-screen": (53376, 53392),
+            "learner-neural-prior-heuristic-leaf-v1-confirmation": (
+                53504,
+                53536,
+            ),
             "selection": (60000, 60512),
             "neural-validation": (60512, 61536),
             "test-v1": (40000, 48192),

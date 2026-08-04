@@ -30,6 +30,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "cpp/bots/duel_heuristic.h"
 #include "cpp/bots/duel_search.h"
 #include "cpp/evaluation/protocol.h"
 #include "cpp/game/seven_wonders_duel.h"
@@ -47,12 +48,15 @@ constexpr std::string_view kAlgorithmId = "da_is_exit_v1";
 constexpr std::string_view kModelFile = "policy.ts";
 constexpr std::string_view kModelArchitecture = "dense-resmlp-v1";
 constexpr std::string_view kSearchContract = "release-search-v1";
+constexpr std::string_view kHeuristicLeafSearchContract =
+    "release-search-neural-prior-heuristic-leaf-v1";
 constexpr std::size_t kBeliefWorlds = 16;
 constexpr std::uint64_t kSimulations = 256;
 constexpr std::uint64_t kMaximumChoiceDepth = 8;
 constexpr double kCPuct = 1.5;
 constexpr std::uint64_t kProofTransitionsPerRootAction = 256;
 constexpr std::size_t kSearchWorkers = 16;
+constexpr double kHeuristicLeafScale = 8192.0;
 constexpr std::uint64_t kSimulationsPerWorker =
     kSimulations / kSearchWorkers;
 static_assert(kSimulations % kSearchWorkers == 0);
@@ -261,17 +265,25 @@ void RequireEqual(const Json& value, const Json& expected,
   if (value != expected) throw std::runtime_error(std::string(message));
 }
 
-Json ExpectedSearch() {
-  return {{"id", kSearchContract},
-          {"belief_worlds", kBeliefWorlds},
-          {"simulations", kSimulations},
-          {"maximum_choice_depth", kMaximumChoiceDepth},
-          {"c_puct", kCPuct},
-          {"proof_transitions_per_root_action",
-           kProofTransitionsPerRootAction},
-          {"root_actions", "all"},
-          {"selection", "argmax_visits"},
-          {"search_workers", kSearchWorkers}};
+Json ExpectedSearch(std::string_view contract) {
+  Json result{{"id", contract},
+              {"belief_worlds", kBeliefWorlds},
+              {"simulations", kSimulations},
+              {"maximum_choice_depth", kMaximumChoiceDepth},
+              {"c_puct", kCPuct},
+              {"proof_transitions_per_root_action",
+               kProofTransitionsPerRootAction},
+              {"root_actions", "all"},
+              {"selection", "argmax_visits"},
+              {"search_workers", kSearchWorkers}};
+  if (contract == kSearchContract) return result;
+  if (contract == kHeuristicLeafSearchContract) {
+    result["leaf_evaluation"] = "player-zero-tanh-difference-v1";
+    result["leaf_scale"] = static_cast<std::uint64_t>(kHeuristicLeafScale);
+    result["neural_actor_value"] = "disabled-for-search-backup";
+    return result;
+  }
+  throw std::runtime_error("search contract is not supported");
 }
 
 Json SealContract(Json value) {
@@ -396,11 +408,34 @@ struct SearchMetrics {
   std::uint64_t expanded_nodes = 0;
   std::uint64_t inference_calls = 0;
   std::uint64_t chance_samples = 0;
+  std::uint64_t heuristic_leaf_evaluations = 0;
+  std::uint64_t neural_leaf_evaluations = 0;
+  std::uint64_t terminal_leaf_evaluations = 0;
   std::uint64_t maximum_choice_depth = 0;
   std::uint64_t maximum_transition_count = 0;
   std::set<std::tuple<std::uint64_t, std::uint64_t, open_spiel::Action>>
       chance_outcomes;
 };
+
+std::array<double, 2> HeuristicLeafValue(
+    const game::DuelState& state) {
+  if (state.IsTerminal() || state.IsChanceNode() ||
+      SortedLegalActions(state).size() < 2) {
+    throw std::runtime_error(
+        "neural heuristic leaf is not a choice boundary");
+  }
+  const game::DuelHeuristic heuristic;
+  const double player_zero = heuristic.EvaluateState(state, 0).Total();
+  const double player_one = heuristic.EvaluateState(state, 1).Total();
+  const double difference = player_zero - player_one;
+  const double value = std::tanh(difference / kHeuristicLeafScale);
+  if (!std::isfinite(player_zero) || !std::isfinite(player_one) ||
+      !std::isfinite(difference) || !std::isfinite(value) ||
+      value < -1.0 || value > 1.0) {
+    throw std::runtime_error("neural heuristic leaf value is invalid");
+  }
+  return {value, -value};
+}
 
 struct GuideOutput {
   std::vector<double> priors;
@@ -665,7 +700,7 @@ class SearchEngine final {
                          proofs[index].transitions, was_retained,
                          search_prior, value_mean, visits});
     }
-    const Json trace{
+    Json trace{
         {"action", selected->action},
         {"algorithm_id", contract_.algorithm_id},
         {"belief_hash", belief_hash},
@@ -689,10 +724,24 @@ class SearchEngine final {
         {"simulation_schedule", "fixed-worker-stride-v1"},
         {"simulations", kSimulations},
     };
+    if (UsesHeuristicLeaf()) {
+      trace["heuristic_leaf_evaluations"] =
+          metrics.heuristic_leaf_evaluations;
+      trace["leaf_evaluation"] = "player-zero-tanh-difference-v1";
+      trace["leaf_scale"] =
+          static_cast<std::uint64_t>(kHeuristicLeafScale);
+      trace["neural_leaf_evaluations"] = metrics.neural_leaf_evaluations;
+      trace["terminal_leaf_evaluations"] =
+          metrics.terminal_leaf_evaluations;
+    }
     return {selected->action, std::move(targets), trace.dump()};
   }
 
  private:
+  bool UsesHeuristicLeaf() const noexcept {
+    return contract_.search_contract == kHeuristicLeafSearchContract;
+  }
+
   GuideOutput Evaluate(const game::DuelState& state,
                        const std::vector<open_spiel::Action>& legal,
                        SearchMetrics& metrics, int search_worker = -1,
@@ -925,7 +974,13 @@ class SearchEngine final {
           SearchNode node = BuildNode(player, legal, legal, guide);
           tree.emplace(key, std::move(node));
           ++metrics.expanded_nodes;
-          leaf = guide.values;
+          if (UsesHeuristicLeaf()) {
+            leaf = HeuristicLeafValue(*state);
+            ++metrics.heuristic_leaf_evaluations;
+          } else {
+            leaf = guide.values;
+            ++metrics.neural_leaf_evaluations;
+          }
           break;
         }
         SearchNode& node = found->second;
@@ -952,13 +1007,20 @@ class SearchEngine final {
                 "neural search terminal value is invalid");
           }
           leaf = {returns[0], returns[1]};
+          ++metrics.terminal_leaf_evaluations;
           break;
         }
         if (choice_depth >= kMaximumChoiceDepth) {
-          leaf = Evaluate(
-                     *state, SortedLegalActions(*state), metrics,
-                     static_cast<int>(worker), simulation_index)
-                     .values;
+          if (UsesHeuristicLeaf()) {
+            leaf = HeuristicLeafValue(*state);
+            ++metrics.heuristic_leaf_evaluations;
+          } else {
+            leaf = Evaluate(
+                       *state, SortedLegalActions(*state), metrics,
+                       static_cast<int>(worker), simulation_index)
+                       .values;
+            ++metrics.neural_leaf_evaluations;
+          }
           break;
         }
       }
@@ -982,6 +1044,10 @@ class SearchEngine final {
     target.expanded_nodes += source.expanded_nodes;
     target.inference_calls += source.inference_calls;
     target.chance_samples += source.chance_samples;
+    target.heuristic_leaf_evaluations +=
+        source.heuristic_leaf_evaluations;
+    target.neural_leaf_evaluations += source.neural_leaf_evaluations;
+    target.terminal_leaf_evaluations += source.terminal_leaf_evaluations;
     target.maximum_choice_depth =
         std::max(target.maximum_choice_depth,
                  source.maximum_choice_depth);
@@ -1022,6 +1088,11 @@ NeuralInformationSetSearchGame NeuralInformationSetSearchGame::Open(
       !route) {
     throw std::invalid_argument(
         "neural information-set search contract is invalid");
+  }
+  if (contract.search_contract != kSearchContract &&
+      contract.search_contract != kHeuristicLeafSearchContract) {
+    throw std::invalid_argument(
+        "neural information-set search contract is not supported");
   }
   return NeuralInformationSetSearchGame(std::make_unique<Impl>(Impl{
       std::move(contract), game_seed, std::move(route), execution, 0}));
@@ -1124,15 +1195,33 @@ FrozenPolicyBundle FrozenPolicyBundle::Open(
   RequireEqual(model.at("output"), "masked_policy_logits_actor_value",
                "model output contract does not match");
 
-  const Json expected_search = ExpectedSearch();
-  RequireExactKeys(manifest.at("search"),
-                   {"id", "belief_worlds", "simulations",
-                    "maximum_choice_depth", "c_puct",
-                    "proof_transitions_per_root_action", "root_actions",
-                    "selection", "search_workers"},
-                   "search");
-  RequireEqual(manifest.at("search"), expected_search,
-               "search contract does not match release-search-v1");
+  const Json& search = manifest.at("search");
+  if (!search.is_object() || !search.contains("id") ||
+      !search.at("id").is_string()) {
+    throw std::runtime_error(
+        "search fields do not match the frozen contract");
+  }
+  const std::string search_contract = search.at("id").get<std::string>();
+  if (search_contract == kSearchContract) {
+    RequireExactKeys(search,
+                     {"id", "belief_worlds", "simulations",
+                      "maximum_choice_depth", "c_puct",
+                      "proof_transitions_per_root_action", "root_actions",
+                      "selection", "search_workers"},
+                     "search");
+  } else if (search_contract == kHeuristicLeafSearchContract) {
+    RequireExactKeys(search,
+                     {"id", "belief_worlds", "simulations",
+                      "maximum_choice_depth", "c_puct",
+                      "proof_transitions_per_root_action", "root_actions",
+                      "selection", "search_workers", "leaf_evaluation",
+                      "leaf_scale", "neural_actor_value"},
+                     "search");
+  } else {
+    throw std::runtime_error("search contract is not supported");
+  }
+  RequireEqual(search, ExpectedSearch(search_contract),
+               "search contract does not match its frozen definition");
 
   const Json expected_belief = ExpectedBeliefProposal();
   RequireExactKeys(manifest.at("belief_proposal"),
@@ -1213,7 +1302,7 @@ FrozenPolicyBundle FrozenPolicyBundle::Open(
       bundle_sha256,
       std::string(kCandidateKind),
       std::string(kAlgorithmId),
-      std::string(kSearchContract),
+      search_contract,
       std::filesystem::absolute(bundle_path).lexically_normal(),
       static_cast<int>(generation),
       run_seed};

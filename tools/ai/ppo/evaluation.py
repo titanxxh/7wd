@@ -44,6 +44,8 @@ ROOT_DOMAINS = {
     "learner-seat-router-v1-confirmation": (52992, 53024),
     "learner-residual-composition-v1-screen": (53120, 53136),
     "learner-residual-composition-v1-confirmation": (53248, 53280),
+    "learner-neural-prior-heuristic-leaf-v1-screen": (53376, 53392),
+    "learner-neural-prior-heuristic-leaf-v1-confirmation": (53504, 53536),
     "selection": (60000, 60512),
     "neural-validation": (60512, 61536),
     "test-v1": (40000, 48192),

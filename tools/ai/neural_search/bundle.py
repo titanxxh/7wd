@@ -31,6 +31,17 @@ SEARCH_CONTRACT = {
     "id": "release-search-v1",
     **SEARCH_PARAMETERS,
 }
+HEURISTIC_LEAF_SEARCH_CONTRACT = {
+    "id": "release-search-neural-prior-heuristic-leaf-v1",
+    **SEARCH_PARAMETERS,
+    "leaf_evaluation": "player-zero-tanh-difference-v1",
+    "leaf_scale": 8192,
+    "neural_actor_value": "disabled-for-search-backup",
+}
+SUPPORTED_SEARCH_CONTRACTS = {
+    contract["id"]: contract
+    for contract in (SEARCH_CONTRACT, HEURISTIC_LEAF_SEARCH_CONTRACT)
+}
 
 
 def _canonical_json(value):
@@ -177,6 +188,7 @@ def create_manifest(
     run_seed,
     checkpoint_sha256,
     training_mix_sha256,
+    search_contract=SEARCH_CONTRACT,
     root=ROOT,
 ):
     model_path = Path(model_path)
@@ -200,7 +212,7 @@ def create_manifest(
             "action_count": ACTION_COUNT,
             "output": "masked_policy_logits_actor_value",
         },
-        "search": dict(SEARCH_CONTRACT),
+        "search": dict(search_contract),
         "belief_proposal": dict(BELIEF_PROPOSAL_CONTRACT),
         "rng": dict(RNG_CONTRACT),
         "targets": dict(TARGET_CONTRACT),
@@ -263,9 +275,15 @@ def validate_manifest(manifest, *, model_path=None, root=ROOT):
             raise BundleError(f"model {name} does not match")
     _require_digest(manifest["model"].get("sha256"), "model SHA256")
 
-    _require_exact_keys(manifest["search"], SEARCH_CONTRACT, "search")
-    if manifest["search"] != SEARCH_CONTRACT:
-        raise BundleError("search contract does not match release-search-v1")
+    search = manifest["search"]
+    if not isinstance(search, dict):
+        raise BundleError("search must be an object")
+    expected_search = SUPPORTED_SEARCH_CONTRACTS.get(search.get("id"))
+    if expected_search is None:
+        raise BundleError("search contract is not supported")
+    _require_exact_keys(search, expected_search, "search")
+    if search != expected_search:
+        raise BundleError("search contract does not match its frozen definition")
 
     for name, expected in (
         ("belief_proposal", BELIEF_PROPOSAL_CONTRACT),
