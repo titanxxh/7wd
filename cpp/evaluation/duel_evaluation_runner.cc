@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cctype>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -42,6 +43,19 @@ namespace protocol = ::duel::evaluation;
 namespace testing = open_spiel::seven_wonders_duel::testing;
 using Json = nlohmann::json;
 
+constexpr std::string_view kSeatRouterContractId =
+    "seat-routed-neural-search-v1";
+constexpr std::string_view kSeatRouterBundleSha256 =
+    "e5fb8e711029520f0492be1b2d6c0843b4031f57cb1229053a1d04b27d14e761";
+constexpr std::string_view kSeatZeroBundleSha256 =
+    "41be5a08402cdf405d767783c6a3d121e88610ecbbfa5d937db8c601f0d0a776";
+constexpr std::string_view kSeatOneBundleSha256 =
+    "379e5110f1fef15de86e98b5ef74858ff290784328536360b6e23a13798972ec";
+constexpr std::string_view kRapidV11ReportSha256 =
+    "a7104a27ff33858a1df27404d83d842980e6ec0ab563cc09fd41d0d293a1a9e6";
+constexpr std::string_view kRapidV11CandidateLockSha256 =
+    "41ac46c72d8ec8653750496cce885cd016bcfb0324ea5fadff78c22493dec4e4";
+
 struct PolicyTiming {
   std::optional<std::vector<std::int64_t>> information_state_ns;
   std::optional<std::vector<std::int64_t>> inference_ns;
@@ -52,6 +66,50 @@ std::string HexId(std::uint64_t value) {
   std::ostringstream stream;
   stream << std::hex << std::setfill('0') << std::setw(16) << value;
   return stream.str();
+}
+
+Json ReadJsonFile(const std::filesystem::path& path,
+                  std::string_view description) {
+  std::ifstream source(path);
+  if (!source) {
+    throw std::runtime_error("cannot read " + std::string(description));
+  }
+  try {
+    return Json::parse(source);
+  } catch (const Json::exception& error) {
+    throw std::runtime_error("cannot parse " + std::string(description) +
+                             ": " + error.what());
+  }
+}
+
+void RequireExactJsonKeys(const Json& value,
+                          std::initializer_list<std::string_view> keys,
+                          std::string_view description) {
+  if (!value.is_object() || value.size() != keys.size()) {
+    throw std::runtime_error(std::string(description) +
+                             " fields do not match");
+  }
+  for (std::string_view key : keys) {
+    if (!value.contains(key)) {
+      throw std::runtime_error(std::string(description) +
+                               " fields do not match");
+    }
+  }
+}
+
+std::string RequireDigest(const Json& value, std::string_view description) {
+  if (!value.is_string()) {
+    throw std::runtime_error(std::string(description) + " is not a SHA256");
+  }
+  const std::string digest = value.get<std::string>();
+  if (digest.size() != 64 ||
+      !std::all_of(digest.begin(), digest.end(), [](unsigned char character) {
+        return std::isdigit(character) ||
+               (character >= 'a' && character <= 'f');
+      })) {
+    throw std::runtime_error(std::string(description) + " is not a SHA256");
+  }
+  return digest;
 }
 
 class Policy {
@@ -89,6 +147,12 @@ class Policy {
   }
 
   static Policy Frozen(const std::string& path) {
+    const std::filesystem::path root(path);
+    const Json header = ReadJsonFile(root / "manifest.json", "policy manifest");
+    if (header.is_object() &&
+        header.value("contract_id", "") == kSeatRouterContractId) {
+      return SeatRoutedFrozen(root, header);
+    }
     duel::ai::FrozenPolicyBundle bundle =
         duel::ai::FrozenPolicyBundle::Open(path);
     const duel::ai::FrozenPolicyIdentity identity = bundle.identity();
@@ -97,6 +161,118 @@ class Policy {
                   std::nullopt, identity.bundle_sha256);
     policy.bundle_.emplace(std::move(bundle));
     return policy;
+  }
+
+  static Policy SeatRoutedFrozen(const std::filesystem::path& root,
+                                 const Json& manifest) {
+    const auto root_status = std::filesystem::symlink_status(root);
+    const auto manifest_status =
+        std::filesystem::symlink_status(root / "manifest.json");
+    if (!std::filesystem::is_directory(root_status) ||
+        std::filesystem::is_symlink(root_status) ||
+        !std::filesystem::is_regular_file(manifest_status) ||
+        std::filesystem::is_symlink(manifest_status)) {
+      throw std::runtime_error(
+          "seat router paths must be regular and non-symlinked");
+    }
+    RequireExactJsonKeys(
+        manifest,
+        {"contract_id", "schema_version", "candidate_kind", "routing",
+         "children", "source", "bundle_sha256", "policy_id"},
+        "seat router manifest");
+    if (manifest.at("contract_id") != kSeatRouterContractId ||
+        manifest.at("schema_version") != 1 ||
+        manifest.at("candidate_kind") !=
+            "neural_search_deterministic" ||
+        manifest.at("routing") != "absolute-acting-seat-v1") {
+      throw std::runtime_error("seat router contract differs");
+    }
+    const Json& children = manifest.at("children");
+    RequireExactJsonKeys(children, {"0", "1"}, "seat router children");
+    constexpr std::array<std::string_view, 2> directories{"seat-0",
+                                                          "seat-1"};
+    std::array<std::string, 2> child_hashes;
+    std::array<std::unique_ptr<duel::ai::FrozenPolicyBundle>, 2> bundles;
+    for (std::size_t seat = 0; seat < bundles.size(); ++seat) {
+      const std::string key = std::to_string(seat);
+      const Json& child = children.at(key);
+      RequireExactJsonKeys(child, {"directory", "bundle_sha256"},
+                           "seat router child");
+      if (!child.at("directory").is_string() ||
+          child.at("directory").get<std::string>() != directories[seat]) {
+        throw std::runtime_error("seat router child directory differs");
+      }
+      child_hashes[seat] =
+          RequireDigest(child.at("bundle_sha256"), "child bundle SHA256");
+      duel::ai::FrozenPolicyBundle bundle = duel::ai::FrozenPolicyBundle::Open(
+          root / std::string(directories[seat]));
+      if (bundle.identity().bundle_sha256 != child_hashes[seat]) {
+        throw std::runtime_error("seat router child bundle differs");
+      }
+      bundles[seat] =
+          std::make_unique<duel::ai::FrozenPolicyBundle>(std::move(bundle));
+    }
+    if (child_hashes[0] == child_hashes[1]) {
+      throw std::runtime_error("seat router children must differ");
+    }
+    if (child_hashes[0] != kSeatZeroBundleSha256 ||
+        child_hashes[1] != kSeatOneBundleSha256) {
+      throw std::runtime_error("seat router frozen child identity differs");
+    }
+    const Json& source = manifest.at("source");
+    RequireExactJsonKeys(
+        source,
+        {"rapid_v11_report_sha256", "rapid_v11_candidate_lock_sha256"},
+        "seat router source");
+    const std::string report_hash =
+        RequireDigest(source.at("rapid_v11_report_sha256"),
+                      "Rapid v11 report SHA256");
+    const std::string lock_hash = RequireDigest(
+        source.at("rapid_v11_candidate_lock_sha256"),
+        "Rapid v11 candidate lock SHA256");
+    if (report_hash != kRapidV11ReportSha256 ||
+        lock_hash != kRapidV11CandidateLockSha256) {
+      throw std::runtime_error("seat router frozen source identity differs");
+    }
+    const std::string policy_hash =
+        RequireDigest(manifest.at("bundle_sha256"), "router bundle SHA256");
+    Json identity_payload = manifest;
+    identity_payload.erase("bundle_sha256");
+    identity_payload.erase("policy_id");
+    if (duel::ai::CanonicalSha256(identity_payload.dump()) != policy_hash ||
+        policy_hash != kSeatRouterBundleSha256) {
+      throw std::runtime_error("seat router bundle SHA256 differs");
+    }
+    if (!manifest.at("policy_id").is_string()) {
+      throw std::runtime_error("seat router policy ID is invalid");
+    }
+    const std::string policy_id_text =
+        manifest.at("policy_id").get<std::string>();
+    std::size_t consumed = 0;
+    std::uint64_t policy_id = 0;
+    try {
+      policy_id = std::stoull(policy_id_text, &consumed, 10);
+    } catch (const std::exception&) {
+      throw std::runtime_error("seat router policy ID is invalid");
+    }
+    if (consumed != policy_id_text.size() ||
+        policy_id != std::stoull(policy_hash.substr(0, 16), nullptr, 16)) {
+      throw std::runtime_error("seat router policy ID differs");
+    }
+    Policy policy(
+        policy_id, std::filesystem::absolute(root).lexically_normal().string(),
+        Kind::kSeatRoutedFrozen, std::nullopt, policy_hash, std::nullopt,
+        policy_hash);
+    policy.seat_bundles_ = std::move(bundles);
+    return policy;
+  }
+
+  duel::ai::FrozenPolicyDecision FrozenDecisionForContract(
+      const game::DuelState& state, int seat, std::uint64_t root_seed) {
+    if (kind_ != Kind::kFrozen && kind_ != Kind::kSeatRoutedFrozen) {
+      throw std::logic_error("policy is not a frozen search policy");
+    }
+    return SearchGame(seat, root_seed).Decide(state);
   }
 
   std::uint64_t id() const { return policy_id_; }
@@ -120,6 +296,7 @@ class Policy {
     case Kind::kScripted:
       return protocol::PolicyKind::kTorchscriptStochastic;
     case Kind::kFrozen:
+    case Kind::kSeatRoutedFrozen:
       return protocol::PolicyKind::kNeuralSearchDeterministic;
     }
     throw std::logic_error("unknown policy kind");
@@ -132,16 +309,23 @@ class Policy {
   bool is_calibration() const { return kind_ == Kind::kIsmcts; }
 
   void BeginGame(std::uint64_t root_seed) {
-    if (kind_ != Kind::kFrozen) return;
-    if (!bundle_) throw std::logic_error("frozen policy bundle is absent");
-    search_game_.emplace(bundle_->OpenGame(
-        root_seed, duel::ai::NeuralSearchExecution::kParallelRelease));
+    if (kind_ != Kind::kFrozen && kind_ != Kind::kSeatRoutedFrozen) return;
+    search_game_.reset();
+    routed_seat_.reset();
     search_game_seed_ = root_seed;
+    if (kind_ == Kind::kFrozen) {
+      if (!bundle_) throw std::logic_error("frozen policy bundle is absent");
+      search_game_.emplace(bundle_->OpenGame(
+          root_seed, duel::ai::NeuralSearchExecution::kParallelRelease));
+    } else if (!seat_bundles_[0] || !seat_bundles_[1]) {
+      throw std::logic_error("seat router child bundle is absent");
+    }
   }
 
   void EndGame() {
     search_game_.reset();
     search_game_seed_.reset();
+    routed_seat_.reset();
   }
 
   PolicyTiming NewTiming() const {
@@ -173,17 +357,14 @@ class Policy {
 
     const protocol::PolicyRuntime runtime =
         protocol::PolicyRuntimeContract(protocol_kind());
-    if (kind_ == Kind::kFrozen) {
+    if (kind_ == Kind::kFrozen || kind_ == Kind::kSeatRoutedFrozen) {
       const auto* duel_state = dynamic_cast<const game::DuelState*>(&state);
-      if (!bundle_ || !duel_state || timing.information_state_ns ||
-          timing.inference_ns || !trace) {
+      if (!duel_state || timing.information_state_ns || timing.inference_ns ||
+          !trace) {
         throw std::logic_error("frozen policy state is invalid");
       }
-      if (!search_game_ || search_game_seed_ != root_seed) {
-        BeginGame(root_seed);
-      }
       const duel::ai::FrozenPolicyDecision decision =
-          search_game_->Decide(*duel_state);
+          FrozenDecisionForContract(*duel_state, seat, root_seed);
       Json verbose;
       try {
         verbose = Json::parse(decision.trace);
@@ -330,7 +511,33 @@ class Policy {
     kIsmcts,
     kScripted,
     kFrozen,
+    kSeatRoutedFrozen,
   };
+
+  duel::ai::NeuralInformationSetSearchGame& SearchGame(
+      int seat, std::uint64_t root_seed) {
+    if (kind_ == Kind::kFrozen) {
+      if (!bundle_) throw std::logic_error("frozen policy bundle is absent");
+      if (!search_game_ || search_game_seed_ != root_seed) {
+        BeginGame(root_seed);
+      }
+      return *search_game_;
+    }
+    if (kind_ != Kind::kSeatRoutedFrozen || seat < 0 || seat > 1) {
+      throw std::logic_error("seat router requires absolute seat 0 or 1");
+    }
+    if (!seat_bundles_[seat]) {
+      throw std::logic_error("seat router child bundle is absent");
+    }
+    if (!search_game_ || search_game_seed_ != root_seed ||
+        routed_seat_ != seat) {
+      search_game_.emplace(seat_bundles_[seat]->OpenGame(
+          root_seed, duel::ai::NeuralSearchExecution::kParallelRelease));
+      search_game_seed_ = root_seed;
+      routed_seat_ = seat;
+    }
+    return *search_game_;
+  }
 
   Policy(std::uint64_t policy_id, std::string token, Kind kind,
          const std::optional<std::string>& path,
@@ -361,8 +568,10 @@ class Policy {
   std::unique_ptr<open_spiel::Bot> bot_;
   std::optional<torch::jit::Module> module_;
   std::optional<duel::ai::FrozenPolicyBundle> bundle_;
+  std::array<std::unique_ptr<duel::ai::FrozenPolicyBundle>, 2> seat_bundles_;
   std::optional<duel::ai::NeuralInformationSetSearchGame> search_game_;
   std::optional<std::uint64_t> search_game_seed_;
+  std::optional<int> routed_seat_;
 };
 
 std::map<std::string, std::string> ParseArguments(int argc, char** argv) {
@@ -479,6 +688,10 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerOneStepHalfstepV1Screen;
   if (value == "learner-one-step-halfstep-v1-confirmation")
     return protocol::EvaluationSet::kLearnerOneStepHalfstepV1Confirmation;
+  if (value == "learner-seat-router-v1-screen")
+    return protocol::EvaluationSet::kLearnerSeatRouterV1Screen;
+  if (value == "learner-seat-router-v1-confirmation")
+    return protocol::EvaluationSet::kLearnerSeatRouterV1Confirmation;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -542,6 +755,10 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-one-step-halfstep-v1-screen";
   case protocol::EvaluationSet::kLearnerOneStepHalfstepV1Confirmation:
     return "learner-one-step-halfstep-v1-confirmation";
+  case protocol::EvaluationSet::kLearnerSeatRouterV1Screen:
+    return "learner-seat-router-v1-screen";
+  case protocol::EvaluationSet::kLearnerSeatRouterV1Confirmation:
+    return "learner-seat-router-v1-confirmation";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:
@@ -1299,6 +1516,120 @@ Json CheckFrozenPolicySearch(
   };
 }
 
+Json CheckSeatRouterContract(
+    const std::map<std::string, std::string>& arguments) {
+  const std::filesystem::path root = std::filesystem::absolute(
+      Required(arguments, "policy-bundle")).lexically_normal();
+  Policy router = Policy::Frozen(root.string());
+  if (router.hash() != kSeatRouterBundleSha256 ||
+      router.kind() != "neural_search_deterministic") {
+    throw std::runtime_error("seat router policy identity differs");
+  }
+  std::array<Policy, 2> children{
+      Policy::Frozen((root / "seat-0").string()),
+      Policy::Frozen((root / "seat-1").string()),
+  };
+  constexpr std::array<std::string_view, 2> expected_child_hashes{
+      kSeatZeroBundleSha256, kSeatOneBundleSha256};
+  for (std::size_t seat = 0; seat < children.size(); ++seat) {
+    if (children[seat].hash() != expected_child_hashes[seat]) {
+      throw std::runtime_error("seat router direct child identity differs");
+    }
+  }
+
+  const auto game_instance = open_spiel::LoadGame("seven_wonders_duel");
+  const testing::DuelSubgameFixture fixture =
+      testing::BuildAgeThreeHiddenBuildingFixture(game_instance);
+  if (fixture.counterfactuals.empty()) {
+    throw std::runtime_error("seat router fixture has no counterfactual");
+  }
+  std::unique_ptr<game::DuelState> state = testing::ReplayFixtureWorld(
+      game_instance, fixture.counterfactuals.front().provenance[0]);
+  constexpr std::uint64_t kContractRootSeed = 20260805;
+  Json cycles = Json::array();
+  std::array<std::optional<std::string>, 2> first_trace_hash;
+  std::array<std::optional<std::string>, 2> first_target_hash;
+  std::array<std::optional<open_spiel::Action>, 2> first_action;
+  for (int cycle = 0; cycle < 2; ++cycle) {
+    Json seats = Json::array();
+    for (int seat = 0; seat < 2; ++seat) {
+      router.BeginGame(kContractRootSeed);
+      children[seat].BeginGame(kContractRootSeed);
+      const duel::ai::FrozenPolicyDecision routed =
+          router.FrozenDecisionForContract(*state, seat, kContractRootSeed);
+      const duel::ai::FrozenPolicyDecision direct =
+          children[seat].FrozenDecisionForContract(
+              *state, seat, kContractRootSeed);
+      router.EndGame();
+      children[seat].EndGame();
+      if (routed.action != direct.action || routed.trace != direct.trace) {
+        throw std::runtime_error("seat router route differs from direct child");
+      }
+      const Json trace = Json::parse(routed.trace);
+      if (!trace.is_object() ||
+          trace.value("policy_hash", "") != expected_child_hashes[seat] ||
+          !trace.contains("root_actions") ||
+          !trace.at("root_actions").is_array()) {
+        throw std::runtime_error("seat router verbose trace identity differs");
+      }
+      const std::string trace_hash =
+          duel::ai::CanonicalSha256(routed.trace);
+      const std::string target_hash =
+          duel::ai::CanonicalSha256(trace.at("root_actions").dump());
+      if (cycle == 0) {
+        first_action[seat] = routed.action;
+        first_trace_hash[seat] = trace_hash;
+        first_target_hash[seat] = target_hash;
+      } else if (first_action[seat] != routed.action ||
+                 first_trace_hash[seat] != trace_hash ||
+                 first_target_hash[seat] != target_hash) {
+        throw std::runtime_error(
+            "seat router begin/end reset is not deterministic");
+      }
+      seats.push_back({
+          {"seat", seat},
+          {"action", routed.action},
+          {"child_policy_hash", expected_child_hashes[seat]},
+          {"targets_sha256", target_hash},
+          {"verbose_trace_sha256", trace_hash},
+          {"verbose_trace", std::move(trace)},
+          {"direct_child_exact", true},
+      });
+    }
+    cycles.push_back({{"cycle", cycle}, {"seats", std::move(seats)}});
+  }
+
+  Json rejected_seats = Json::array();
+  for (int seat : {-1, 2}) {
+    bool rejected = false;
+    router.BeginGame(kContractRootSeed);
+    try {
+      static_cast<void>(
+          router.FrozenDecisionForContract(*state, seat, kContractRootSeed));
+    } catch (const std::logic_error&) {
+      rejected = true;
+    }
+    router.EndGame();
+    if (!rejected) {
+      throw std::runtime_error("seat router accepted an invalid seat");
+    }
+    rejected_seats.push_back(seat);
+  }
+  return {
+      {"ok", true},
+      {"contract_id", kSeatRouterContractId},
+      {"router_policy_id", std::to_string(router.id())},
+      {"router_policy_hash", router.hash()},
+      {"fixture", fixture.name},
+      {"fixture_current_player", state->CurrentPlayer()},
+      {"root_seed", kContractRootSeed},
+      {"decision_index", 0},
+      {"cycles", std::move(cycles)},
+      {"invalid_seats_rejected", std::move(rejected_seats)},
+      {"begin_end_reset_exact", true},
+  };
+}
+
 Json CheckFrozenPolicyRouteParity(
     const std::map<std::string, std::string>& arguments) {
   duel::ai::FrozenPolicyBundle bundle =
@@ -1881,6 +2212,11 @@ int main(int argc, char** argv) {
     if (mode && *mode == "bundle-search-contract") {
       CheckArgumentNames(arguments, {"mode", "policy-bundle"});
       std::cout << CheckFrozenPolicySearch(arguments).dump() << '\n';
+      return 0;
+    }
+    if (mode && *mode == "seat-router-contract") {
+      CheckArgumentNames(arguments, {"mode", "policy-bundle"});
+      std::cout << CheckSeatRouterContract(arguments).dump() << '\n';
       return 0;
     }
     if (mode && *mode == "bundle-route-parity") {

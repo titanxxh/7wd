@@ -48,6 +48,8 @@ EVALUATION_SETS = (
     "learner-one-step-crossfit-v1-confirmation",
     "learner-one-step-halfstep-v1-screen",
     "learner-one-step-halfstep-v1-confirmation",
+    "learner-seat-router-v1-screen",
+    "learner-seat-router-v1-confirmation",
     "selection",
     "neural-validation",
     "test-v1",

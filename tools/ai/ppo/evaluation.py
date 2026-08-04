@@ -8,7 +8,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from tools.ai.neural_search.bundle import BundleError, load_bundle
+from tools.ai.neural_search.bundle import BundleError
+from tools.ai.neural_search.seat_router import load_neural_policy_bundle
 from tools.ai.ppo.contract import MASK64, STREAM_TAGS, splitmix64
 
 
@@ -39,6 +40,8 @@ ROOT_DOMAINS = {
     "learner-one-step-crossfit-v1-confirmation": (52480, 52512),
     "learner-one-step-halfstep-v1-screen": (52608, 52624),
     "learner-one-step-halfstep-v1-confirmation": (52736, 52768),
+    "learner-seat-router-v1-screen": (52864, 52880),
+    "learner-seat-router-v1-confirmation": (52992, 53024),
     "selection": (60000, 60512),
     "neural-validation": (60512, 61536),
     "test-v1": (40000, 48192),
@@ -171,7 +174,7 @@ def _policy_argument(value, policy_id, name):
     path = Path(value)
     if path.is_dir():
         try:
-            manifest = load_bundle(path)
+            manifest = load_neural_policy_bundle(path)
         except (BundleError, OSError) as error:
             raise EvaluationError(
                 f"invalid {name} policy bundle: {error}"
@@ -196,7 +199,7 @@ def _policy_artifact_sha256(token, name):
     path = Path(token)
     if path.is_dir():
         try:
-            return load_bundle(path)["bundle_sha256"]
+            return load_neural_policy_bundle(path)["bundle_sha256"]
         except (BundleError, OSError) as error:
             raise EvaluationError(
                 f"cannot validate {name} policy bundle: {error}"

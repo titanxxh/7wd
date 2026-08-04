@@ -1001,6 +1001,10 @@ class SearchEngine final {
 
 }  // namespace
 
+std::string CanonicalSha256(std::string_view value) {
+  return Sha256String(value);
+}
+
 struct NeuralInformationSetSearchGame::Impl {
   NeuralPolicyContract contract;
   std::uint64_t game_seed;

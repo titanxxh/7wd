@@ -154,6 +154,8 @@ class NeuralSearchBundleTest(unittest.TestCase):
             "learner-one-step-crossfit-v1-confirmation": (52480, 52512),
             "learner-one-step-halfstep-v1-screen": (52608, 52624),
             "learner-one-step-halfstep-v1-confirmation": (52736, 52768),
+            "learner-seat-router-v1-screen": (52864, 52880),
+            "learner-seat-router-v1-confirmation": (52992, 53024),
             "selection": (60000, 60512),
             "neural-validation": (60512, 61536),
             "test-v1": (40000, 48192),

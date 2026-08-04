@@ -152,6 +152,8 @@ enum class EvaluationSet {
   kLearnerOneStepCrossfitV1Confirmation,
   kLearnerOneStepHalfstepV1Screen,
   kLearnerOneStepHalfstepV1Confirmation,
+  kLearnerSeatRouterV1Screen,
+  kLearnerSeatRouterV1Confirmation,
   kSelection,
   kNeuralValidation,
   kTestV1,
@@ -219,6 +221,10 @@ inline constexpr RootDomain EvaluationRootDomain(EvaluationSet set) {
     return {52608, 52624};
   case EvaluationSet::kLearnerOneStepHalfstepV1Confirmation:
     return {52736, 52768};
+  case EvaluationSet::kLearnerSeatRouterV1Screen:
+    return {52864, 52880};
+  case EvaluationSet::kLearnerSeatRouterV1Confirmation:
+    return {52992, 53024};
   case EvaluationSet::kSelection:
     return {60000, 60512};
   case EvaluationSet::kNeuralValidation:

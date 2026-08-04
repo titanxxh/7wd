@@ -5,11 +5,14 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "cpp/ai/neural_information_set_search.h"
 #include "cpp/game/seven_wonders_duel.h"
 
 namespace duel::ai {
+
+std::string CanonicalSha256(std::string_view value);
 
 struct FrozenPolicyIdentity {
   std::uint64_t policy_id;
