@@ -1,6 +1,7 @@
 # Rapid v10：交叉分层的 OneStep 早停蒸馏
 
-状态：已冻结，等待实现与正式运行。
+状态：正式运行完成，`NO-GO`（2026-08-05）。验收证据见
+[Rapid v10 报告](../../reports/ai-training/2026-08-05-rapid-v10-cross-fitted-one-step-distillation.md)。
 
 ## 决策
 
