@@ -150,6 +150,8 @@ class NeuralSearchBundleTest(unittest.TestCase):
             "learner-success-conditioning-v1-confirmation": (51968, 52000),
             "learner-one-step-dagger-v1-screen": (52096, 52112),
             "learner-one-step-dagger-v1-confirmation": (52224, 52256),
+            "learner-one-step-crossfit-v1-screen": (52352, 52368),
+            "learner-one-step-crossfit-v1-confirmation": (52480, 52512),
             "selection": (60000, 60512),
             "neural-validation": (60512, 61536),
             "test-v1": (40000, 48192),

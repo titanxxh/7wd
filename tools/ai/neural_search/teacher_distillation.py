@@ -421,6 +421,7 @@ def relabel_teacher_sidecars(
                 progress(len(completed), len(games))
     completed.sort(key=lambda item: (item["pair_index"], item["seat_swap"]))
     elapsed = time.monotonic() - started
+    pair_count = len({int(game["pair_index"]) for game in completed})
     manifest: dict[str, object] = {
         "contract_id": "one-step-dagger-sidecar-set-v1",
         "schema_version": 1,
@@ -431,7 +432,7 @@ def relabel_teacher_sidecars(
         "teacher_policy_hash": TEACHER_POLICY_HASH,
         "games": completed,
         "admission": {
-            "pairs": COLLECTION_PAIRS,
+            "pairs": pair_count,
             "games": len(completed),
             "labels": sum(int(game["decisions"]) for game in completed),
             "terminal_payload_in_training": False,
@@ -620,6 +621,13 @@ def build_teacher_index(
     diagnostic_games = [
         game for game in game_descriptors if game["partition"] == "diagnostic"
     ]
+    update_pairs = {int(game["pair_index"]) for game in update_games}
+    diagnostic_pairs = {int(game["pair_index"]) for game in diagnostic_games}
+    if update_pairs & diagnostic_pairs or any(
+        sum(int(game["pair_index"]) == pair for game in game_descriptors) != 2
+        for pair in update_pairs | diagnostic_pairs
+    ):
+        raise TeacherDistillationError("teacher index pair partition differs")
     manifest: dict[str, object] = {
         "contract_id": TEACHER_INDEX_CONTRACT_ID,
         "schema_version": 1,
@@ -632,9 +640,9 @@ def build_teacher_index(
             "teacher_policy_hash": TEACHER_POLICY_HASH,
         },
         "partition": {
-            "collection_pairs": COLLECTION_PAIRS,
-            "update_pairs": UPDATE_PAIRS,
-            "diagnostic_pairs": DIAGNOSTIC_PAIRS,
+            "collection_pairs": len(update_pairs | diagnostic_pairs),
+            "update_pairs": len(update_pairs),
+            "diagnostic_pairs": len(diagnostic_pairs),
             "games": len(game_descriptors),
             "update_games": len(update_games),
             "diagnostic_games": len(diagnostic_games),
