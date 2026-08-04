@@ -1,6 +1,12 @@
 # Rapid v5 v2：2-worker 资源恢复
 
-状态：已冻结，等待实现与新源提交上的正式运行。
+状态：已完成；正式裁决为有效 `NO-GO`。
+
+正式结果见
+[Rapid v5 v2 Outcome/KL 恢复报告](../../reports/ai-training/2026-08-04-rapid-v5-v2-outcome-kl-recovery.md)。
+`signed-kl2` 在 screen 为 68.75%，但在新 32-root confirmation 对 g0
+仅 48.4375%；对 OneStep 的配对增量为 0，因此保护门通过但
+direct 门失败。
 
 ## 目的与唯一变量
 
