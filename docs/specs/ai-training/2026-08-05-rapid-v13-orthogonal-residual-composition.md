@@ -1,6 +1,6 @@
 # Rapid v13：Outcome 与 OneStep 的正交残差组合
 
-状态：已冻结，等待实现与正式运行。
+状态：已冻结并完成实现，等待正式运行。
 
 ## 决策
 
@@ -77,6 +77,18 @@ teacher residual 范数约为 outcome residual 的 `2.683%`，方向弱正相关
 上述唯一公式生成的 model state SHA256 必须为：
 
 `6fa87c2c98500f4eb3b585d1aca58e773a2d7ff3f294a5464f67955acae12708`。
+
+派生 training mix、logical checkpoint 与可发布 bundle 身份分别冻结为：
+
+- training mix：
+  `793c7f1cf339050f2d5cc00d8986d8eb27fa332e39d0035444cc6fec5ac912cc`；
+- logical checkpoint：
+  `61b8d102488f4f26d63fc39df7463b9e35c88305ad9b096e61cd434637de03ae`；
+- TorchScript model file：
+  `6c8ece8e8e8ce5567ebf4ef046a698ebb2663b4bd1be966c304cb28a436d727e`；
+- bundle：
+  `6b5313a04c2422c86fcf0b747b480f4c352f474d86316d33dfae19d3f10a9368`；
+- policy ID：`7733546564318405320`。
 
 实现必须从三个自包含 bundle 分别加载 state dict，不能从内存中的历史训练对象、
 优化器或 checkpoint 恢复。候选构造两次且 identity 完全一致后，写入 candidate

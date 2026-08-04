@@ -50,6 +50,8 @@ EVALUATION_SETS = (
     "learner-one-step-halfstep-v1-confirmation",
     "learner-seat-router-v1-screen",
     "learner-seat-router-v1-confirmation",
+    "learner-residual-composition-v1-screen",
+    "learner-residual-composition-v1-confirmation",
     "selection",
     "neural-validation",
     "test-v1",
