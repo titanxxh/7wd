@@ -38,6 +38,7 @@ EVALUATION_SETS = (
     "learner-recovery-v2-screen",
     "learner-recovery-v2-confirmation",
     "learner-multigeneration-v1-confirmation",
+    "learner-multigeneration-v2-confirmation",
     "selection",
     "neural-validation",
     "test-v1",

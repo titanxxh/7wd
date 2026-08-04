@@ -7,6 +7,9 @@ from tools.ai.neural_search.multigeneration import (
     EXPECTED_SELF_PLAY_SHA256,
     GENERATIONS,
     MULTIGENERATION_EVALUATION_SET,
+    MULTIGENERATION_RETRY_EVALUATION_SET,
+    MULTIGENERATION_RETRY_ROOT_COUNT,
+    MULTIGENERATION_RETRY_ROOT_START,
     MULTIGENERATION_ROOT_COUNT,
     MULTIGENERATION_ROOT_START,
     SELF_PLAY_ROWS_PER_GENERATION_PER_UPDATE,
@@ -47,6 +50,17 @@ class NeuralSearchMultigenerationTest(unittest.TestCase):
         self.assertEqual(
             (MULTIGENERATION_ROOT_START, MULTIGENERATION_ROOT_COUNT),
             (51456, 32),
+        )
+        self.assertEqual(
+            MULTIGENERATION_RETRY_EVALUATION_SET,
+            "learner-multigeneration-v2-confirmation",
+        )
+        self.assertEqual(
+            (
+                MULTIGENERATION_RETRY_ROOT_START,
+                MULTIGENERATION_RETRY_ROOT_COUNT,
+            ),
+            (51584, 32),
         )
         self.assertEqual(UPDATES, 256)
         self.assertEqual(DEMONSTRATION_ROWS_PER_UPDATE, 512)

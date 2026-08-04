@@ -173,6 +173,9 @@ int main() {
   Check(EvaluationRootDomain(
             EvaluationSet::kLearnerMultigenerationV1Confirmation) ==
         duel::evaluation::RootDomain{51456, 51488});
+  Check(EvaluationRootDomain(
+            EvaluationSet::kLearnerMultigenerationV2Confirmation) ==
+        duel::evaluation::RootDomain{51584, 51616});
   Check(EvaluationRootDomain(EvaluationSet::kSelection) ==
         duel::evaluation::RootDomain{60000, 60512});
   Check(EvaluationRootDomain(EvaluationSet::kNeuralValidation) ==
@@ -203,6 +206,8 @@ int main() {
                             51328, 32));
   Check(IsRootRangeInDomain(
       EvaluationSet::kLearnerMultigenerationV1Confirmation, 51456, 32));
+  Check(IsRootRangeInDomain(
+      EvaluationSet::kLearnerMultigenerationV2Confirmation, 51584, 32));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24224, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 24352, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24480, 128));
