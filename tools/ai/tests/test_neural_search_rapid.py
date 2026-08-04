@@ -12,6 +12,7 @@ from tools.ai.neural_search.orchestrator import (
     CONFIRMATION_EVALUATIONS,
     OrchestratorError,
     RapidOrchestrator,
+    STRENGTH_EVALUATION_WORKERS,
 )
 from tools.ai.neural_search.rapid import (
     RAPID_CONFIRMATION_ROOTS,
@@ -58,6 +59,9 @@ def report(evaluation_set, root_start, root_count, wins):
 
 
 class NeuralSearchRapidTest(unittest.TestCase):
+    def test_strength_evaluations_use_three_workers_to_preserve_latency_gate(self):
+        self.assertEqual(STRENGTH_EVALUATION_WORKERS, 3)
+
     def _bundle(self, root, name, generation):
         bundle = root / name
         bundle.mkdir(parents=True)

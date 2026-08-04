@@ -30,7 +30,7 @@ from .runtime import runtime_snapshot
 from .split import semantic_sha256
 
 
-STRENGTH_EVALUATION_WORKERS = 4
+STRENGTH_EVALUATION_WORKERS = 3
 CONFIRMATION_EVALUATIONS = {
     "g4_vs_g0": "confirmation-g4-vs-g0",
     "g0_vs_one_step": "confirmation-g0-vs-one-step",

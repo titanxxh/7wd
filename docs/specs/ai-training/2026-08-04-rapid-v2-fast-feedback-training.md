@@ -17,6 +17,8 @@ Rapid v2 用现有对局数据和现有 DGX Spark 基础设施，在 5 小时 15
 
 旧运行在当前机器上测得 actor 吞吐为 0.149576 games/s；4-worker OneStep 对局评估为 0.088015 roots/s，神经网络对神经网络约为其 2.02 倍成本。旧 128-root trend 实际耗时 1454.3 秒，已经超过 15 分钟窗口。因此 v2 不靠增加 worker 掩盖 CPU/search 瓶颈，而是缩小 Rapid 的私有根域和训练代数，并把统计强度留给后续正式门。
 
+正式 strength evaluation 固定为 3 workers，并继续对双方强制 decision P95 `<=500 ms` 和 peak RSS `<4 GiB`。2026-08-04 的 4-worker g2 vs g0 诊断在相同确定性根上得到双方 P95 `505.28/510.71 ms`；3-worker 复测保持 paired score `0.453125` 不变，把 P95 降至 `393.82/391.74 ms`，耗时 837.8 秒。该修正只消除同机并发争用，不放宽资源门或强度判定。
+
 ## 冻结调度
 
 | 分钟 | 阶段 | 冻结产物或截止条件 |
@@ -52,7 +54,7 @@ Rapid `GO` 的含义只是“值得继续投入正式评估”，不是“模型
 | 需求 | 代码证据 | 新鲜验证 |
 | --- | --- | --- |
 | v2 身份、4 generations、5:15 截止 | `tools/ai/neural_search/rapid.py`、`run_manifest.py` | `test_neural_search_run_manifest.py` |
-| g0/g2/g4 调度和机械 verdict | `tools/ai/neural_search/orchestrator.py`、`rapid.py` | `test_neural_search_rapid.py` |
+| g0/g2/g4 调度、3-worker 资源合同和机械 verdict | `tools/ai/neural_search/orchestrator.py`、`rapid.py` | `test_neural_search_rapid.py` |
 | Python/C++ 根域一致 | `tools/ai/ppo/evaluation.py`、`cpp/evaluation/protocol.h` | `test_neural_search_bundle.py`、`duel_evaluation_protocol_test` |
 | v2 新根且不覆盖旧运行 | `run_neural_search_first_hour.sh`、`continue_neural_search_rapid.sh` | shell syntax 与 clean-root guard |
 | Test 在 Rapid 中保持关闭 | run manifest 的 `test_v1.read_during_rapid=false` | scheduler 测试不出现 `test-v1` |
