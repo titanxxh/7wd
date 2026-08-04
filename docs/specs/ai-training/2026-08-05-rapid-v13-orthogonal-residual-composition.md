@@ -1,6 +1,7 @@
 # Rapid v13：Outcome 与 OneStep 的正交残差组合
 
-状态：已冻结并完成实现，等待正式运行。
+状态：正式运行完成，`NO-GO`（2026-08-05）。验收证据见
+[Rapid v13 结果报告](../../reports/ai-training/2026-08-05-rapid-v13-orthogonal-residual-composition.md)。
 
 ## 决策
 
