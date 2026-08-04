@@ -475,6 +475,10 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerOneStepCrossfitV1Screen;
   if (value == "learner-one-step-crossfit-v1-confirmation")
     return protocol::EvaluationSet::kLearnerOneStepCrossfitV1Confirmation;
+  if (value == "learner-one-step-halfstep-v1-screen")
+    return protocol::EvaluationSet::kLearnerOneStepHalfstepV1Screen;
+  if (value == "learner-one-step-halfstep-v1-confirmation")
+    return protocol::EvaluationSet::kLearnerOneStepHalfstepV1Confirmation;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -534,6 +538,10 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-one-step-crossfit-v1-screen";
   case protocol::EvaluationSet::kLearnerOneStepCrossfitV1Confirmation:
     return "learner-one-step-crossfit-v1-confirmation";
+  case protocol::EvaluationSet::kLearnerOneStepHalfstepV1Screen:
+    return "learner-one-step-halfstep-v1-screen";
+  case protocol::EvaluationSet::kLearnerOneStepHalfstepV1Confirmation:
+    return "learner-one-step-halfstep-v1-confirmation";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:
