@@ -136,6 +136,7 @@ enum class EvaluationSet {
   kLearnerAblationV1Confirmation,
   kLearnerAblationV2Screen,
   kLearnerAblationV2Confirmation,
+  kLearnerReplicationV1,
   kSelection,
   kNeuralValidation,
   kTestV1,
@@ -171,6 +172,8 @@ inline constexpr RootDomain EvaluationRootDomain(EvaluationSet set) {
     return {50512, 50528};
   case EvaluationSet::kLearnerAblationV2Confirmation:
     return {50640, 50672};
+  case EvaluationSet::kLearnerReplicationV1:
+    return {50800, 50864};
   case EvaluationSet::kSelection:
     return {60000, 60512};
   case EvaluationSet::kNeuralValidation:

@@ -32,6 +32,7 @@ EVALUATION_SETS = (
     "learner-ablation-v1-confirmation",
     "learner-ablation-v2-screen",
     "learner-ablation-v2-confirmation",
+    "learner-replication-v1",
     "selection",
     "neural-validation",
     "test-v1",
@@ -87,7 +88,9 @@ def main(argv: list[str] | None = None) -> int:
             progress=progress,
         )
         report = seal_evaluation_report(result)
-        if arguments.evaluation_set.startswith(("rapid-", "learner-ablation-")):
+        if arguments.evaluation_set.startswith(
+            ("rapid-", "learner-ablation-", "learner-replication-")
+        ):
             validate_strength_report(
                 report,
                 evaluation_set=arguments.evaluation_set,
