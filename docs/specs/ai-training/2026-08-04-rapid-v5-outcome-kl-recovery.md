@@ -1,6 +1,12 @@
 # Rapid v5：Outcome-aware policy improvement + g0 KL 恢复
 
-状态：已冻结，等待实现与新源提交上的正式运行。
+状态：v1 已执行，资源门 `INVALID`（2026-08-04）。
+
+正式终态见
+[Rapid v5 v1 资源门 INVALID 报告](../../reports/ai-training/2026-08-04-rapid-v5-v1-invalid.md)。
+三档训练和 value 冻结都成功，但首档 screen 的 g0 对手 decision
+P95 为 501.670 ms，超过 500 ms 门 1.670 ms。本域已永久停用；
+后续只能按新合同和新根域恢复。
 
 ## 问题与恢复变量
 
