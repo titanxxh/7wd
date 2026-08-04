@@ -461,6 +461,8 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerMultigenerationV1Confirmation;
   if (value == "learner-multigeneration-v2-confirmation")
     return protocol::EvaluationSet::kLearnerMultigenerationV2Confirmation;
+  if (value == "learner-multigeneration-replication-v1")
+    return protocol::EvaluationSet::kLearnerMultigenerationReplicationV1;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -506,6 +508,8 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-multigeneration-v1-confirmation";
   case protocol::EvaluationSet::kLearnerMultigenerationV2Confirmation:
     return "learner-multigeneration-v2-confirmation";
+  case protocol::EvaluationSet::kLearnerMultigenerationReplicationV1:
+    return "learner-multigeneration-replication-v1";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:

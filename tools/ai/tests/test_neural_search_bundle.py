@@ -145,6 +145,7 @@ class NeuralSearchBundleTest(unittest.TestCase):
             "learner-recovery-v2-confirmation": (51328, 51360),
             "learner-multigeneration-v1-confirmation": (51456, 51488),
             "learner-multigeneration-v2-confirmation": (51584, 51616),
+            "learner-multigeneration-replication-v1": (51712, 51776),
             "selection": (60000, 60512),
             "neural-validation": (60512, 61536),
             "test-v1": (40000, 48192),
