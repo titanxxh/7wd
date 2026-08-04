@@ -26,6 +26,8 @@ ROOT_DOMAINS = {
     "learner-replication-v1": (50800, 50864),
     "learner-recovery-v1-screen": (50928, 50944),
     "learner-recovery-v1-confirmation": (51056, 51088),
+    "learner-recovery-v2-screen": (51200, 51216),
+    "learner-recovery-v2-confirmation": (51328, 51360),
     "selection": (60000, 60512),
     "neural-validation": (60512, 61536),
     "test-v1": (40000, 48192),

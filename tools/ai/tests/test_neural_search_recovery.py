@@ -10,6 +10,12 @@ from tools.ai.neural_search.recovery import (
     CONFIRMATION_ROOT_START,
     PROFILE_BY_ID,
     PROFILES,
+    RETRY_CONFIRMATION_EVALUATION_SET,
+    RETRY_CONFIRMATION_ROOT_COUNT,
+    RETRY_CONFIRMATION_ROOT_START,
+    RETRY_SCREEN_EVALUATION_SET,
+    RETRY_SCREEN_ROOT_COUNT,
+    RETRY_SCREEN_ROOT_START,
     SCREEN_EVALUATION_SET,
     SCREEN_ROOT_COUNT,
     SCREEN_ROOT_START,
@@ -78,6 +84,18 @@ class NeuralSearchRecoveryTest(unittest.TestCase):
         self.assertEqual(
             (CONFIRMATION_ROOT_START, CONFIRMATION_ROOT_COUNT),
             (51056, 32),
+        )
+        self.assertEqual(RETRY_SCREEN_EVALUATION_SET, "learner-recovery-v2-screen")
+        self.assertEqual(
+            (RETRY_SCREEN_ROOT_START, RETRY_SCREEN_ROOT_COUNT), (51200, 16)
+        )
+        self.assertEqual(
+            RETRY_CONFIRMATION_EVALUATION_SET,
+            "learner-recovery-v2-confirmation",
+        )
+        self.assertEqual(
+            (RETRY_CONFIRMATION_ROOT_START, RETRY_CONFIRMATION_ROOT_COUNT),
+            (51328, 32),
         )
 
     def test_outcome_step_keeps_value_head_frozen(self):
