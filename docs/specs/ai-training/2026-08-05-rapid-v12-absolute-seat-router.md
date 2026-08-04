@@ -1,6 +1,7 @@
 # Rapid v12：绝对座位路由的冻结策略组合
 
-状态：实现与聚焦验证完成，等待正式运行。
+状态：正式运行完成，`NO-GO`（2026-08-05）。验收证据见
+[Rapid v12 结果报告](../../reports/ai-training/2026-08-05-rapid-v12-absolute-seat-router.md)。
 
 ## 决策
 
