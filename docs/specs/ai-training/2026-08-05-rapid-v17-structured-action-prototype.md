@@ -1,6 +1,9 @@
 # Rapid v17：结构化状态与动作条件策略原型
 
-状态：历史 development 原型已预注册，尚未运行；不授权任何新 audit 或强度 root。
+状态：v1 执行因反馈时延门失败而 `INVALID`；没有产生模型指标，不构成
+`GO/NO-GO`。详见
+`docs/reports/ai-training/2026-08-05-rapid-v17-structured-action-prototype-v1-latency-invalid.md`。
+不授权任何新 audit 或强度 root。
 
 ## 决策
 

@@ -74,7 +74,8 @@ class StructuredActionPolicyTest(unittest.TestCase):
             model.descriptor_contract_sha256,
             self.descriptors.contract_sha256,
         )
-        self.assertEqual(MODEL_ARCHITECTURE, "structured-action-policy-v1")
+        self.assertEqual(MODEL_ARCHITECTURE, "structured-action-policy-v2")
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 953_606)
 
     def test_torchscript_round_trip_matches_eager(self):
         torch.manual_seed(11)
@@ -108,6 +109,22 @@ class StructuredActionPolicyTest(unittest.TestCase):
         logits, values = model(information, legal)
         self.assertTrue(torch.equal(logits[0], logits[1]))
         self.assertTrue(torch.equal(values[0], values[1]))
+
+    def test_event_encoder_keeps_full_summary_beyond_recent_window(self):
+        torch.manual_seed(17)
+        model = create_structured_action_policy().eval()
+        information = torch.zeros((2, INFORMATION_STATE_SIZE))
+        information[:, 0] = 1
+        event_offset = 138 + MATERIAL_COUNT * 6
+        for index in range(300):
+            base = event_offset + index * 14
+            information[:, base] = 1
+            information[:, base + 1] = index % 15 + 1
+            information[:, base + 3] = index % 41 + 1
+        information[1, event_offset + 13] = 7
+        recent, full = model._summarize_events(information)
+        self.assertTrue(torch.equal(recent[0], recent[1]))
+        self.assertFalse(torch.equal(full[0], full[1]))
 
 
 if __name__ == "__main__":

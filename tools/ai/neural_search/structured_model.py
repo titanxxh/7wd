@@ -21,7 +21,7 @@ from .bundle import ACTION_COUNT, INFORMATION_STATE_SIZE
 from .model import MASKED_LOGIT
 
 
-MODEL_ARCHITECTURE = "structured-action-policy-v1"
+MODEL_ARCHITECTURE = "structured-action-policy-v2"
 EXPECTED_ACTION_DESCRIPTOR_SHA256 = (
     "55cf7841c7b62bb59c1c83b197adfbbdff0c6f25b4553b23606e2543c58bb2f5"
 )
@@ -31,7 +31,9 @@ PLACEMENT_WIDTH = 6
 OBSERVATION_SIZE = HEADER_WIDTH + MATERIAL_COUNT * PLACEMENT_WIDTH
 EVENT_WIDTH = 14
 MAX_VISIBLE_EVENTS = (INFORMATION_STATE_SIZE - OBSERVATION_SIZE) // EVENT_WIDTH
+RECENT_EVENT_COUNT = 256
 ACTION_FAMILY_COUNT = 42
+FULL_EVENT_STAT_WIDTH = EVENT_WIDTH * 2 + 16 + ACTION_FAMILY_COUNT + 2
 ACTION_ARGUMENTS = 4
 ACTION_ARGUMENT_VALUE_OFFSET = 16
 ACTION_ARGUMENT_VOCABULARY = 128
@@ -40,8 +42,7 @@ PAYMENT_ACTION_COUNT = 6
 TOKEN_WIDTH = 64
 CONTEXT_WIDTH = 256
 EVENT_BIN_COUNT = 16
-EVENTS_PER_BIN = 76
-PADDED_EVENT_COUNT = EVENT_BIN_COUNT * EVENTS_PER_BIN
+EVENTS_PER_BIN = RECENT_EVENT_COUNT // EVENT_BIN_COUNT
 
 
 @dataclass(frozen=True)
@@ -176,13 +177,13 @@ class StructuredActionPolicy(nn.Module):
         "information_state_size",
         "action_count",
         "masked_logit",
-        "event_padding",
         "header_width",
         "material_count",
         "placement_width",
         "observation_size",
         "event_width",
         "max_visible_events",
+        "recent_event_count",
         "action_argument_count",
         "action_family_count",
         "token_width",
@@ -204,13 +205,13 @@ class StructuredActionPolicy(nn.Module):
         self.information_state_size = INFORMATION_STATE_SIZE
         self.action_count = ACTION_COUNT
         self.masked_logit = MASKED_LOGIT
-        self.event_padding = PADDED_EVENT_COUNT - MAX_VISIBLE_EVENTS
         self.header_width = HEADER_WIDTH
         self.material_count = MATERIAL_COUNT
         self.placement_width = PLACEMENT_WIDTH
         self.observation_size = OBSERVATION_SIZE
         self.event_width = EVENT_WIDTH
         self.max_visible_events = MAX_VISIBLE_EVENTS
+        self.recent_event_count = RECENT_EVENT_COUNT
         self.action_argument_count = ACTION_ARGUMENTS
         self.action_family_count = ACTION_FAMILY_COUNT
         self.token_width = TOKEN_WIDTH
@@ -270,10 +271,16 @@ class StructuredActionPolicy(nn.Module):
             nn.SiLU(),
             nn.Linear(CONTEXT_WIDTH, CONTEXT_WIDTH),
         )
+        self.full_event_summary = nn.Sequential(
+            nn.LayerNorm(FULL_EVENT_STAT_WIDTH),
+            nn.Linear(FULL_EVENT_STAT_WIDTH, TOKEN_WIDTH),
+            nn.SiLU(),
+            nn.Linear(TOKEN_WIDTH, TOKEN_WIDTH),
+        )
 
         self.context = nn.Sequential(
-            nn.LayerNorm(CONTEXT_WIDTH * 2 + TOKEN_WIDTH * 3),
-            nn.Linear(CONTEXT_WIDTH * 2 + TOKEN_WIDTH * 3, CONTEXT_WIDTH),
+            nn.LayerNorm(CONTEXT_WIDTH * 2 + TOKEN_WIDTH * 4),
+            nn.Linear(CONTEXT_WIDTH * 2 + TOKEN_WIDTH * 4, CONTEXT_WIDTH),
             nn.SiLU(),
             nn.Linear(CONTEXT_WIDTH, CONTEXT_WIDTH),
             nn.LayerNorm(CONTEXT_WIDTH),
@@ -345,11 +352,78 @@ class StructuredActionPolicy(nn.Module):
         attended = (token * attention.unsqueeze(-1)).sum(dim=1)
         return token, material, mean, maximum, attended
 
-    def _summarize_events(self, information_state: Tensor) -> Tensor:
+    def _summarize_events(
+        self, information_state: Tensor
+    ) -> tuple[Tensor, Tensor]:
         events = information_state[:, self.observation_size :].reshape(
             -1, self.max_visible_events, self.event_width
         )
-        valid = events[:, :, 0] > 0
+        full_valid = events[:, :, 0] > 0
+        full_weight = full_valid.to(events.dtype).unsqueeze(-1)
+        event_count = full_valid.sum(dim=1)
+        denominator = event_count.to(events.dtype).clamp_min(1.0).unsqueeze(-1)
+        transformed = self._signed_log1p(events)
+        full_mean = (transformed * full_weight).sum(dim=1) / denominator
+        full_maximum = torch.where(
+            full_valid.unsqueeze(-1),
+            transformed,
+            torch.full_like(transformed, -1.0e9),
+        ).amax(dim=1)
+        full_maximum = torch.where(
+            full_valid.any(dim=1, keepdim=True),
+            full_maximum,
+            torch.zeros_like(full_maximum),
+        )
+        event_kind = events[:, :, 1].to(torch.long).clamp(0, 15)
+        event_kind_axis = torch.arange(16, device=events.device)
+        event_kind_frequency = (
+            (event_kind.unsqueeze(-1) == event_kind_axis.view(1, 1, 16))
+            .to(events.dtype)
+            .mul(full_weight)
+            .sum(dim=1)
+            / denominator
+        )
+        action_kind = events[:, :, 3].to(torch.long).clamp(
+            0, self.action_family_count
+        )
+        action_kind_axis = torch.arange(
+            self.action_family_count + 1, device=events.device
+        )
+        action_kind_frequency = (
+            (
+                action_kind.unsqueeze(-1)
+                == action_kind_axis.view(1, 1, self.action_family_count + 1)
+            )
+            .to(events.dtype)
+            .mul(full_weight)
+            .sum(dim=1)
+            / denominator
+        )
+        full_summary = self.full_event_summary(
+            torch.cat(
+                (
+                    full_mean,
+                    full_maximum,
+                    event_kind_frequency,
+                    action_kind_frequency,
+                    torch.log1p(event_count.to(events.dtype)).unsqueeze(-1),
+                ),
+                dim=1,
+            )
+        )
+        recent_offset = torch.arange(
+            self.recent_event_count, device=events.device
+        ).unsqueeze(0)
+        recent_index = (
+            event_count.unsqueeze(1) - self.recent_event_count + recent_offset
+        )
+        valid = recent_index >= 0
+        events = events.gather(
+            1,
+            recent_index.clamp(0, self.max_visible_events - 1)
+            .unsqueeze(-1)
+            .expand(-1, -1, self.event_width),
+        )
         token = self.event_numeric(self._signed_log1p(events))
         token = token + self.event_kind_embedding(
             events[:, :, 1].to(torch.long).clamp(0, 15)
@@ -373,9 +447,6 @@ class StructuredActionPolicy(nn.Module):
             events[:, :, 13].to(torch.long).clamp(0, 255)
         )
         token = self.event_normalization(F.silu(token))
-        if self.event_padding:
-            token = F.pad(token, (0, 0, 0, self.event_padding))
-            valid = F.pad(valid, (0, self.event_padding))
         token = token.reshape(
             -1, self.event_bin_count, self.events_per_bin, self.token_width
         )
@@ -392,7 +463,7 @@ class StructuredActionPolicy(nn.Module):
             pooled + self.event_bin_embedding(bins).unsqueeze(0),
             torch.zeros_like(pooled),
         )
-        return self.event_summary(pooled.flatten(1))
+        return self.event_summary(pooled.flatten(1)), full_summary
 
     def _action_keys(self) -> Tensor:
         key = self.action_kind_embedding(self.action_kind)
@@ -434,7 +505,7 @@ class StructuredActionPolicy(nn.Module):
             or information_state.shape[1] != self.information_state_size
         ):
             raise ValueError(
-                "information state shape does not match structured-action-policy-v1"
+                "information state shape does not match structured-action-policy-v2"
             )
         if (
             legal_mask.dtype != torch.bool
@@ -443,7 +514,7 @@ class StructuredActionPolicy(nn.Module):
             or legal_mask.shape[1] != self.action_count
         ):
             raise ValueError(
-                "legal mask shape does not match structured-action-policy-v1"
+                "legal mask shape does not match structured-action-policy-v2"
             )
         header = self.header(
             self._signed_log1p(information_state[:, : self.header_width])
@@ -455,7 +526,7 @@ class StructuredActionPolicy(nn.Module):
             placement_max,
             placement_attention,
         ) = self._placement_tokens(information_state)
-        events = self._summarize_events(information_state)
+        recent_events, full_events = self._summarize_events(information_state)
         context = self.context(
             torch.cat(
                 (
@@ -463,7 +534,8 @@ class StructuredActionPolicy(nn.Module):
                     placement_mean,
                     placement_max,
                     placement_attention,
-                    events,
+                    recent_events,
+                    full_events,
                 ),
                 dim=1,
             )

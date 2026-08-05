@@ -39,6 +39,7 @@ from tools.ai.neural_search.sampling import (  # noqa: E402
 from tools.ai.neural_search.split import semantic_sha256  # noqa: E402
 from tools.ai.neural_search.structured_model import (  # noqa: E402
     EXPECTED_ACTION_DESCRIPTOR_SHA256,
+    MODEL_ARCHITECTURE,
     StructuredActionPolicy,
     create_action_descriptors,
 )
@@ -68,22 +69,25 @@ EXPECTED_BGA_SPLIT_SHA256 = (
 EXPECTED_PREFERENCE_SHA256 = (
     "ef063cb64283ac7cc33bd255b2d2ab863ad5fa9a213346352213deeeae826b34"
 )
-PROBE_CONTRACT_ID = "rapid-v17-structured-action-prototype-v1"
+PROBE_CONTRACT_ID = "rapid-v17-structured-action-prototype-v2"
 RUN_SEED = 20_260_805
-EXPERT_BATCH_SIZE = 512
-EXPERT_UPDATES = 1_024
-MIXED_EXPERT_BATCH_SIZE = 256
-MIXED_PREFERENCE_BATCH_SIZE = 256
+EXPERT_BATCH_SIZE = 256
+EXPERT_UPDATES = 256
+MIXED_EXPERT_BATCH_SIZE = 128
+MIXED_PREFERENCE_BATCH_SIZE = 128
 PREFERENCE_ROWS_PER_GENERATION = MIXED_PREFERENCE_BATCH_SIZE // 4
-PREFERENCE_UPDATES = 256
+PREFERENCE_UPDATES = 64
 PREFERENCE_GENERATIONS = (1, 2, 3, 4)
-ENDPOINTS = (16, 32, 64, 128, 256)
-CONTROL_SAMPLES = 4_096
+ENDPOINTS = (8, 16, 32, 64)
+CONTROL_SAMPLES = 2_048
 CONTROL_CHUNK_SIZE = 256
 EXPERT_LEARNING_RATE = 3.0e-4
 PREFERENCE_LEARNING_RATE = 1.0e-4
 WEIGHT_DECAY = 1.0e-4
 GRADIENT_CLIP = 1.0
+FIRST_PROGRESS_DEADLINE_SECONDS = 45
+WARMSTART_DEADLINE_SECONDS = 180
+TOTAL_DEADLINE_SECONDS = 480
 
 
 class StructuredProbeError(RuntimeError):
@@ -201,7 +205,7 @@ def _control_batches(
         corpus,
         bga_split,
         "control",
-        stream="structured-action-prototype-v1:bga-control",
+        stream="structured-action-prototype-v2:bga-control",
     )
     references = sampler.sample_batch(0, CONTROL_SAMPLES)
     bga_chunks = []
@@ -219,7 +223,7 @@ def _control_batches(
         partition="control",
         start_counter=0,
         rows_per_generation=CONTROL_SAMPLES // 4,
-        stream="structured-action-prototype-v1:teacher-control",
+        stream="structured-action-prototype-v2:teacher-control",
     )
     preference_chunks = []
     for start in range(0, len(rows), CONTROL_CHUNK_SIZE):
@@ -330,6 +334,7 @@ def _run_once(
     controls: Mapping[str, Sequence[Mapping[str, torch.Tensor]]],
     device: torch.device,
     repetition: int,
+    probe_started: float,
 ) -> dict[str, object]:
     torch.manual_seed(RUN_SEED)
     torch.cuda.manual_seed_all(RUN_SEED)
@@ -340,7 +345,7 @@ def _run_once(
         corpus,
         bga_split,
         "update",
-        stream="structured-action-prototype-v1:bga-update",
+        stream="structured-action-prototype-v2:bga-update",
     )
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -351,6 +356,10 @@ def _run_once(
     started = time.monotonic()
     final_expert_loss = None
     for update in range(EXPERT_UPDATES):
+        if time.monotonic() - probe_started > TOTAL_DEADLINE_SECONDS:
+            raise StructuredProbeError(
+                "structured prototype missed total runtime deadline"
+            )
         batch = corpus.batch(
             expert_sampler.sample_batch(
                 update * EXPERT_BATCH_SIZE, EXPERT_BATCH_SIZE
@@ -375,12 +384,28 @@ def _run_once(
             raise StructuredProbeError("expert warm-start is non-finite")
         optimizer.step()
         final_expert_loss = float(loss.detach().cpu())
-        if update + 1 in (256, 512, 768, 1_024):
+        if update + 1 in (64, 128, 192, 256):
+            if (
+                repetition == 1
+                and update + 1 == 64
+                and time.monotonic() - probe_started
+                > FIRST_PROGRESS_DEADLINE_SECONDS
+            ):
+                raise StructuredProbeError(
+                    "structured prototype missed first progress deadline"
+                )
             print(
                 f"structured prototype repetition {repetition} expert "
                 f"{update + 1}/{EXPERT_UPDATES}"
             )
     warmstart = _evaluate_control(compiled, controls)
+    if (
+        repetition == 1
+        and time.monotonic() - probe_started > WARMSTART_DEADLINE_SECONDS
+    ):
+        raise StructuredProbeError(
+            "structured prototype missed warm-start feedback deadline"
+        )
     warmstart["model_state_sha256"] = semantic_state_sha256(model.state_dict())
     warmstart["final_train_loss"] = final_expert_loss
     warmstart_gates = {
@@ -397,6 +422,10 @@ def _run_once(
     )
     endpoints = []
     for update in range(PREFERENCE_UPDATES):
+        if time.monotonic() - probe_started > TOTAL_DEADLINE_SECONDS:
+            raise StructuredProbeError(
+                "structured prototype missed total runtime deadline"
+            )
         expert = corpus.batch(
             expert_sampler.sample_batch(
                 EXPERT_UPDATES * EXPERT_BATCH_SIZE
@@ -409,7 +438,7 @@ def _run_once(
             partition="update",
             start_counter=update * PREFERENCE_ROWS_PER_GENERATION,
             rows_per_generation=PREFERENCE_ROWS_PER_GENERATION,
-            stream="structured-action-prototype-v1:teacher-update",
+            stream="structured-action-prototype-v2:teacher-update",
         )
         preference = preferences.batch(rows)
         information = torch.cat(
@@ -552,7 +581,12 @@ def main() -> int:
                     controls=controls,
                     device=device,
                     repetition=repetition,
+                    probe_started=started,
                 )
+            )
+        if time.monotonic() - started > TOTAL_DEADLINE_SECONDS:
+            raise StructuredProbeError(
+                "structured prototype missed total runtime deadline"
             )
     except Exception as error:
         failure = {
@@ -580,6 +614,7 @@ def main() -> int:
             "bga_split_sha256": EXPECTED_BGA_SPLIT_SHA256,
             "preference_index_sha256": EXPECTED_PREFERENCE_SHA256,
             "action_descriptor_sha256": EXPECTED_ACTION_DESCRIPTOR_SHA256,
+            "model_architecture": MODEL_ARCHITECTURE,
         },
         "isolation": {
             "bga_payload_partitions_read": ["update", "control"],
@@ -606,6 +641,9 @@ def main() -> int:
             "gradient_clip": GRADIENT_CLIP,
             "endpoints": list(ENDPOINTS),
             "torch_compile_fullgraph": True,
+            "first_progress_deadline_seconds": FIRST_PROGRESS_DEADLINE_SECONDS,
+            "warmstart_deadline_seconds": WARMSTART_DEADLINE_SECONDS,
+            "total_deadline_seconds": TOTAL_DEADLINE_SECONDS,
         },
         "control": {
             "bga_samples": CONTROL_SAMPLES,
