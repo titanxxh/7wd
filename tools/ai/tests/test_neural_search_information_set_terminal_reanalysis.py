@@ -149,6 +149,28 @@ class InformationSetTerminalReanalysisTest(unittest.TestCase):
         )
         self.assertTrue(view["missed_better_action"][0])
 
+    def test_partition_accepts_the_exact_four_quantile_q_lattice(self):
+        root = terminal.ReanalyzedRoot(
+            **{
+                **_root("tiny", 1, 0, 1.0, 0).__dict__,
+                "terminal_returns": (
+                    (-1, -1, -1, 0),
+                    (-1, 0, 0, 0),
+                    (0, 0, 0, 1),
+                ),
+            }
+        )
+        with (
+            patch.dict(terminal.EXPECTED_PARTITION_ROOTS, {"tiny": 1}),
+            patch.dict(terminal.EXPECTED_DISCORDANT_ROOTS, {"tiny": 1}),
+        ):
+            data = terminal.build_partition("tiny", (root,))
+        np.testing.assert_array_equal(data.q_value, [-0.75, -0.25, 0.25])
+        self.assertEqual(
+            terminal.TERMINAL_Q_LATTICE,
+            (-1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0),
+        )
+
     def test_combined_bootstrap_is_reproducible(self):
         control = _partition("control")
         audit = _partition("audit")

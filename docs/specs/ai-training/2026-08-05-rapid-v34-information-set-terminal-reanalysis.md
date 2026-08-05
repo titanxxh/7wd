@@ -4,6 +4,12 @@
 
 状态：**PREREGISTERED / DEVELOPMENT ONLY**。
 
+2026-08-05 首次正式执行在读取 source outcome 前以
+`terminal Q lattice differs` 判为 INVALID，且临时输出已清空。原因是校验器与下文
+把四个三值回报的均值误列为半步格点；四个等权 `{-1,0,+1}` 回报的精确均值实际为
+四分之一步长。本次修订只纠正该算术不变量，不改变 root、quantile、rollout、scale、
+效果门或隔离边界，随后必须继续从空 output root 按原合同重跑。
+
 能力审计见
 [information-set counterfactual terminal reanalysis feasibility](../../reports/ai-training/2026-08-05-counterfactual-terminal-reanalysis-feasibility.md)。
 
@@ -132,7 +138,8 @@ source actual serialized state不得作为额外 world。
 Q(s,a) = mean_four_quantile_terminal_return_for_root_actor
 ```
 
-Q 只能是 `{-1,-0.5,0,0.5,1}`，全部 action 相同的 row 保留并产生零 correction。不得
+Q 只能是 `{-1,-0.75,-0.5,-0.25,0,0.25,0.5,0.75,1}`，全部 action 相同的 row
+保留并产生零 correction。不得
 增加 chance lane、改 quantile、改 continuation policy、用 source outcome 选择 row、
 删除 tie、按 age/actor/generation 过滤或扫描 rollout 参数。
 

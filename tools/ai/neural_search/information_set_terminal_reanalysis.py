@@ -18,6 +18,10 @@ SCHEMA_VERSION = 1
 RUN_SEED = 20_260_805
 GENERATIONS = (1, 2, 3, 4)
 BELIEF_QUANTILES = (0.125, 0.375, 0.625, 0.875)
+TERMINAL_Q_LATTICE = tuple(
+    numerator / len(BELIEF_QUANTILES)
+    for numerator in range(-len(BELIEF_QUANTILES), len(BELIEF_QUANTILES) + 1)
+)
 TARGET_KL = 0.002
 SCALE_UPPER = 64.0
 BISECTION_STEPS = 64
@@ -321,7 +325,7 @@ def build_partition(
         if behavior[chosen_local] <= 0.0:
             raise TerminalReanalysisError("terminal chosen action has no support")
         q_value = returns.mean(axis=1, dtype=np.float64)
-        if not np.all(np.isin(q_value, (-1.0, -0.5, 0.0, 0.5, 1.0))):
+        if not np.all(np.isin(q_value, TERMINAL_Q_LATTICE)):
             raise TerminalReanalysisError("terminal Q lattice differs")
         action_chunks.append(actions)
         behavior_chunks.append(behavior)
