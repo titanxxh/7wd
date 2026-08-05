@@ -264,10 +264,12 @@ def _weighted_standardizer(
         second += np.sum(np.square(chunk) * chunk_weight, axis=0, dtype=np.float64)
     variance = np.maximum(0.0, second - np.square(mean))
     deviation = np.sqrt(variance)
-    inverse_scale = np.where(
-        deviation < STANDARD_DEVIATION_FLOOR,
+    inverse_scale = np.ones(FEATURE_COUNT, dtype=np.float64)
+    np.divide(
         1.0,
-        1.0 / deviation,
+        deviation,
+        out=inverse_scale,
+        where=deviation >= STANDARD_DEVIATION_FLOOR,
     )
     mean32 = mean.astype("<f4")
     inverse32 = inverse_scale.astype("<f4")

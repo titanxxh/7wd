@@ -1,4 +1,5 @@
 import unittest
+import warnings
 
 import numpy as np
 
@@ -15,6 +16,7 @@ from tools.ai.neural_search.structured_outcome_value import (
     view_gates,
     weighted_auc,
 )
+from tools.ai.probe_actor_relative_structured_value import _weighted_standardizer
 
 
 class StructuredOutcomeValueTest(unittest.TestCase):
@@ -97,6 +99,18 @@ class StructuredOutcomeValueTest(unittest.TestCase):
     def test_weighted_auc_uses_weighted_average_ties(self):
         self.assertEqual(weighted_auc([0, 0], [-1, 1], [1, 3]), 0.5)
         self.assertEqual(weighted_auc([-1, 1], [-1, 1], [9, 1]), 1.0)
+
+    def test_constant_feature_standardization_has_no_divide_warning(self):
+        features = np.zeros((2, FEATURE_COUNT), dtype=np.float32)
+        features[1, 0] = 1.0
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            mean, inverse, metadata = _weighted_standardizer(
+                features, np.asarray([0.5, 0.5])
+            )
+        self.assertTrue(np.isfinite(mean).all())
+        self.assertTrue(np.isfinite(inverse).all())
+        self.assertEqual(metadata["constant_features"], FEATURE_COUNT - 1)
 
     def test_starter_only_prediction_cannot_beat_start_aware_baseline(self):
         target = []
