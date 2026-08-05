@@ -116,7 +116,7 @@ gain = A * (log pi_candidate(chosen) - log pi_parent(chosen))
 ```
 
 concordant pair gain 固定为 0，不删除；bootstrap 单位为全部 64 root pairs，固定
-10,000 次、Hyndman-Fan type 7。必须同时满足：
+NumPy PCG64 seed `20260805`、10,000 次、Hyndman-Fan type 7。必须同时满足：
 
 1. 至少 32/64 pairs 为 discordant，且其中至少 70% 的 pair gain 严格 `>0`；
 2. 64-pair macro gain `>=0.0005`，bootstrap 95% CI 下界严格 `>0`；
