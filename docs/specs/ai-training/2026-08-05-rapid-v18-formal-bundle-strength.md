@@ -16,6 +16,14 @@ weighted pairwise accuracy 跨进程差 `1.25e-5`，又被行为等价门误按 
 8,192-state TorchScript parity 与三个 C++ runner 门全部通过，18A 正式 `GO`；
 strength roots 尚未读。证据见
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-offline-go.md`。
+首次 18B v1 在任何 root game 启动前因 C++ runner 漏注册三组 anchored
+evaluation set 而 `INVALID`；scratch root shard 数为 `0`，confirmation/replication
+未 arm。修复提交 `5401b53` 同时新增真实 runner CLI 回归，runner SHA256 变为
+`e7c36344…d7ee8c`。由于 v6 offline report 已封存旧 runner，不能只替换二进制；
+恢复必须从 clean commit 在全新 `seed-20260805-v7` output 完整重做 18A，并在
+formal report 内新增三组 C++ root-domain 证据。recipe、数据、seed、candidate/audit/
+bundle 门和 strength roots/阈值均不变。证据见
+`docs/reports/ai-training/2026-08-05-rapid-v18-strength-v1-runner-invalid.md`。
 证据见
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-v1-v2-invalid.md` 与
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-v3-diagnostic-invalid.md`、
