@@ -1,6 +1,6 @@
 # Rapid v38：末段条件信念 MCCFR 资格
 
-状态：**PREREGISTERED / QUALIFICATION INVALID-1 / NARROW RUNTIME FIX FROZEN**。
+状态：**CLOSED / INVALID (RUNTIME)**。
 
 ## INVALID-1 与冻结窄修
 
@@ -18,6 +18,14 @@ runtime INVALID，不是 stability/effect NO-GO。
 下表冻结 identity 排序，solver state、RNG seed、25k/50k checkpoints、simple average、
 16 worlds、所有门槛和全局 `<600 s` 均不变。这个调度只利用 DGX Spark CPU 并行度，
 不共享 solver state、不改变任何策略计算；下一次 clean run 是同一资格的唯一允许重跑。
+
+唯一允许的 clean rerun 从 `b685cd5` 启动。`seed_workers=3` 已生效，但首 root
+仍在 hard timeout 前没有返回；命令以 `real 62.31 s` 和同一 timeout 错误退出。
+`root_workers=4` 阶段因此从未启动，仍没有返回或解析任何 policy。scratch/runner 清理、
+空 artifact root mode `0700` 和禁止输入隔离均通过。由于同一冻结 teacher 在允许的窄
+调度修复后仍无法满足首 root `<60 s`，v38 以 runtime INVALID 关闭；不能据此声称
+teacher 无效。任何减少 worlds/iterations、改变 source depth/solver 或放宽时限的尝试
+都必须成为新的预注册假设。
 
 ## 独立假设与已关闭路线
 
