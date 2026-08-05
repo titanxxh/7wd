@@ -1,7 +1,7 @@
 # Rapid v17：结构化状态与动作条件策略原型 v2
 
-状态：历史 development 原型已预注册并通过只测时延的 CUDA 资格检查，尚未运行；
-不授权任何新 audit 或强度 root。
+状态：已执行并机械判定 `NO-GO`；不授权任何新 audit 或强度 root。新鲜证据见
+`docs/reports/ai-training/2026-08-05-rapid-v17-structured-action-prototype-v2-no-go.md`。
 
 ## v1 后的唯一变更理由
 
