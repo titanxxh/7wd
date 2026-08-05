@@ -46,7 +46,9 @@ constexpr int kBundleSchemaVersion = 2;
 constexpr std::string_view kCandidateKind = "neural_search_deterministic";
 constexpr std::string_view kAlgorithmId = "da_is_exit_v1";
 constexpr std::string_view kModelFile = "policy.ts";
-constexpr std::string_view kModelArchitecture = "dense-resmlp-v1";
+constexpr std::string_view kDenseModelArchitecture = "dense-resmlp-v1";
+constexpr std::string_view kAnchoredStructuredModelArchitecture =
+    "anchored-structured-residual-v1";
 constexpr std::string_view kSearchContract = "release-search-v1";
 constexpr std::string_view kHeuristicLeafSearchContract =
     "release-search-neural-prior-heuristic-leaf-v1";
@@ -1184,8 +1186,15 @@ FrozenPolicyBundle FrozenPolicyBundle::Open(
   RequireDigest(model.at("sha256"), "model SHA256");
   RequireEqual(model.at("format"), "torchscript",
                "model format does not match");
-  RequireEqual(model.at("architecture"), kModelArchitecture,
-               "model architecture does not match");
+  if (!model.at("architecture").is_string()) {
+    throw std::runtime_error("model architecture is not supported");
+  }
+  const std::string model_architecture =
+      model.at("architecture").get<std::string>();
+  if (model_architecture != kDenseModelArchitecture &&
+      model_architecture != kAnchoredStructuredModelArchitecture) {
+    throw std::runtime_error("model architecture is not supported");
+  }
   RequireEqual(model.at("dtype"), "float32", "model dtype does not match");
   RequireEqual(model.at("information_state_size"),
                game::kInformationStateTensorSize,

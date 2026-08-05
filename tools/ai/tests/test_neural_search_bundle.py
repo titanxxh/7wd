@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from tools.ai.neural_search.bundle import (
+    ANCHORED_STRUCTURED_MODEL_ARCHITECTURE,
     BELIEF_PROPOSAL_CONTRACT,
     BUNDLE_SCHEMA_VERSION,
     BundleError,
@@ -71,6 +72,38 @@ class NeuralSearchBundleTest(unittest.TestCase):
 
         with self.assertRaisesRegex(BundleError, "model SHA256"):
             load_bundle(root)
+
+    def test_anchored_structured_model_uses_the_same_bundle_seam(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        model = root / "policy.ts"
+        model.write_bytes(b"deterministic anchored structured model")
+        manifest = create_manifest(
+            model,
+            generation=1,
+            run_seed=20260805,
+            checkpoint_sha256=ZEROS,
+            training_mix_sha256=ONES,
+            model_architecture=ANCHORED_STRUCTURED_MODEL_ARCHITECTURE,
+        )
+        write_manifest(root, manifest)
+
+        loaded = load_bundle(root)
+        self.assertEqual(
+            loaded["model"]["architecture"],
+            "anchored-structured-residual-v1",
+        )
+
+        with self.assertRaisesRegex(BundleError, "architecture"):
+            create_manifest(
+                model,
+                generation=1,
+                run_seed=20260805,
+                checkpoint_sha256=ZEROS,
+                training_mix_sha256=ONES,
+                model_architecture="unknown-model-v1",
+            )
 
     def test_unknown_field_and_contract_drift_are_rejected(self):
         temporary, _, manifest = self._bundle()
@@ -210,6 +243,9 @@ class NeuralSearchBundleTest(unittest.TestCase):
             "learner-public-age-router-v1-screen": (54016, 54032),
             "learner-public-age-router-v1-confirmation": (54144, 54176),
             "learner-public-age-router-v1-replication": (54272, 54336),
+            "learner-anchored-structured-v1-screen": (54400, 54416),
+            "learner-anchored-structured-v1-confirmation": (54528, 54560),
+            "learner-anchored-structured-v1-replication": (54656, 54720),
             "selection": (60000, 60512),
             "neural-validation": (60512, 61536),
             "test-v1": (40000, 48192),

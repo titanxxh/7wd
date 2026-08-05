@@ -20,6 +20,20 @@ from tools.ai.tests.test_agent_evaluation import (
 
 
 class PpoEvaluationTest(unittest.TestCase):
+    def test_rapid_v18_root_domains_are_registered_exactly(self):
+        self.assertEqual(
+            ROOT_DOMAINS["learner-anchored-structured-v1-screen"],
+            (54_400, 54_416),
+        )
+        self.assertEqual(
+            ROOT_DOMAINS["learner-anchored-structured-v1-confirmation"],
+            (54_528, 54_560),
+        )
+        self.assertEqual(
+            ROOT_DOMAINS["learner-anchored-structured-v1-replication"],
+            (54_656, 54_720),
+        )
+
     def test_rapid_v15_root_domains_are_registered_exactly(self):
         self.assertEqual(
             ROOT_DOMAINS["learner-one-step-preference-v1-screen"],

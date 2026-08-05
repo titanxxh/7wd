@@ -11,6 +11,10 @@ CANDIDATE_KIND = "neural_search_deterministic"
 ALGORITHM_ID = "da_is_exit_v1"
 MODEL_FILE = "policy.ts"
 MODEL_ARCHITECTURE = "dense-resmlp-v1"
+ANCHORED_STRUCTURED_MODEL_ARCHITECTURE = "anchored-structured-residual-v1"
+SUPPORTED_MODEL_ARCHITECTURES = frozenset(
+    (MODEL_ARCHITECTURE, ANCHORED_STRUCTURED_MODEL_ARCHITECTURE)
+)
 INFORMATION_STATE_SIZE = 18134
 ACTION_COUNT = 4512
 SEARCH_PARAMETERS = {
@@ -189,6 +193,7 @@ def create_manifest(
     checkpoint_sha256,
     training_mix_sha256,
     search_contract=SEARCH_CONTRACT,
+    model_architecture=MODEL_ARCHITECTURE,
     root=ROOT,
 ):
     model_path = Path(model_path)
@@ -198,6 +203,8 @@ def create_manifest(
         raise BundleError("generation must be a non-negative integer")
     if not isinstance(run_seed, int) or isinstance(run_seed, bool) or run_seed < 1:
         raise BundleError("run seed must be a positive integer")
+    if model_architecture not in SUPPORTED_MODEL_ARCHITECTURES:
+        raise BundleError("model architecture is not supported")
     manifest = {
         "schema_version": BUNDLE_SCHEMA_VERSION,
         "candidate_kind": CANDIDATE_KIND,
@@ -206,7 +213,7 @@ def create_manifest(
             "file": MODEL_FILE,
             "sha256": _sha256_file(model_path),
             "format": "torchscript",
-            "architecture": MODEL_ARCHITECTURE,
+            "architecture": model_architecture,
             "dtype": "float32",
             "information_state_size": INFORMATION_STATE_SIZE,
             "action_count": ACTION_COUNT,
@@ -263,7 +270,7 @@ def validate_manifest(manifest, *, model_path=None, root=ROOT):
         "file": MODEL_FILE,
         "sha256": None,
         "format": "torchscript",
-        "architecture": MODEL_ARCHITECTURE,
+        "architecture": None,
         "dtype": "float32",
         "information_state_size": INFORMATION_STATE_SIZE,
         "action_count": ACTION_COUNT,
@@ -273,6 +280,8 @@ def validate_manifest(manifest, *, model_path=None, root=ROOT):
     for name, expected in expected_model.items():
         if expected is not None and manifest["model"].get(name) != expected:
             raise BundleError(f"model {name} does not match")
+    if manifest["model"].get("architecture") not in SUPPORTED_MODEL_ARCHITECTURES:
+        raise BundleError("model architecture is not supported")
     _require_digest(manifest["model"].get("sha256"), "model SHA256")
 
     search = manifest["search"]

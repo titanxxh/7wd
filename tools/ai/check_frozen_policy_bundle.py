@@ -48,7 +48,7 @@ def save_model(model, path):
     torch.jit.save(traced, path)
 
 
-def create_bundle(path, model):
+def create_bundle(path, model, *, model_architecture=bundle.MODEL_ARCHITECTURE):
     path.mkdir()
     model_path = path / bundle.MODEL_FILE
     save_model(model, model_path)
@@ -58,6 +58,7 @@ def create_bundle(path, model):
         run_seed=20260803,
         checkpoint_sha256="1" * 64,
         training_mix_sha256="2" * 64,
+        model_architecture=model_architecture,
     )
     bundle.write_manifest(path, manifest)
     return manifest
@@ -129,6 +130,27 @@ def main():
         }
         if report != expected:
             raise RuntimeError(f"bundle report differs: {report!r}")
+
+        anchored_path = temporary / "anchored"
+        anchored_manifest = create_bundle(
+            anchored_path,
+            ContractModel(),
+            model_architecture=bundle.ANCHORED_STRUCTURED_MODEL_ARCHITECTURE,
+        )
+        anchored_result = invoke(runner, anchored_path)
+        if anchored_result.returncode != 0:
+            raise RuntimeError(
+                "valid anchored bundle rejected: "
+                f"stdout={anchored_result.stdout!r} "
+                f"stderr={anchored_result.stderr!r}"
+            )
+        anchored_report = json.loads(anchored_result.stdout)
+        if (
+            anchored_report["policy_hash"]
+            != anchored_manifest["bundle_sha256"]
+            or anchored_report["policy_id"] != anchored_manifest["policy_id"]
+        ):
+            raise RuntimeError(f"anchored bundle report differs: {anchored_report!r}")
 
         search_contract = subprocess.run(
             [
