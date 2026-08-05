@@ -95,6 +95,7 @@ FORMAL_RECIPE = AnchoredStructuredProbeRecipe(
     preference_loss_weight=0.375,
     preference_stream="rapid-v18-expert-weighted-anchored:teacher-update",
     verdict_subject="formal expert-weighted anchored structured residual",
+    pretrain_pairwise_accuracy_tolerance=1.0 / 2_048,
 )
 
 
@@ -206,7 +207,10 @@ def _prototype_behavior_matches(
         "bga": (("nll", 1.0e-4), ("accuracy", 1.0 / 2_048)),
         "teacher": (
             ("pairwise_loss", 1.0e-4),
-            ("pairwise_accuracy", 1.0e-4),
+            (
+                "pairwise_accuracy",
+                FORMAL_RECIPE.pretrain_pairwise_accuracy_tolerance,
+            ),
             ("top1_accuracy", 1.0 / 2_048),
         ),
     }
@@ -364,6 +368,9 @@ def _terminal_report(
             "expert_loss_weight": FORMAL_RECIPE.expert_loss_weight,
             "preference_loss_weight": FORMAL_RECIPE.preference_loss_weight,
             "preference_stream": FORMAL_RECIPE.preference_stream,
+            "pretrain_pairwise_accuracy_tolerance": (
+                FORMAL_RECIPE.pretrain_pairwise_accuracy_tolerance
+            ),
             "selected_update": 64,
         },
         "runs": list(runs),

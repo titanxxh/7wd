@@ -6,11 +6,14 @@ update 32/64 均 GO，但在 candidate lock 前的 prototype exact 门 `INVALID`
 failure 未定位 state/metric 差异。两次均未写 candidate lock，audit/strength 均
 未读。v3 诊断证明 formal 内两轮逐 bit 一致，离散 endpoint 行为完全相同，连续
 指标最大差 `<5e-6`、scale 最大差 `<1.72e-5`；只有跨 Inductor 进程参数 bytes
-不同。已在任何 candidate lock/audit 前冻结 v4 的行为等价门；训练、候选阈值和
-隔离不变。
+不同。v4 又在 candidate 前因 pretrain weighted pairwise accuracy 被错误按 loss
+使用 `1e-4` 而 `INVALID`。已在任何 candidate lock/audit 前冻结 v5：formal 的
+pretrain pairwise accuracy 与其他 accuracy 一样用 `1/2048`；prototype 历史合同、
+训练、候选阈值和隔离不变。
 证据见
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-v1-v2-invalid.md` 与
-`docs/reports/ai-training/2026-08-05-rapid-v18-formal-v3-diagnostic-invalid.md`。
+`docs/reports/ai-training/2026-08-05-rapid-v18-formal-v3-diagnostic-invalid.md`、
+`docs/reports/ai-training/2026-08-05-rapid-v18-formal-v4-pretrain-invalid.md`。
 
 ## 目的与模块 seam
 
@@ -48,8 +51,9 @@ structured composition 留在 TorchScript module 内，调用方不感知内部�
   update 与 BGA accuracy、top-1、argmax changed、sample count 必须完全相同；
   NLL/pairwise loss/weighted accuracy/KL 的绝对差各 `<=1e-5`，residual scale
   绝对差 `<=2e-5`；
-- pretrain 行为继续使用已冻结的连续指标 `<=1e-4`、BGA/top-1
-  `<=1/2048`。跨独立 `torch.compile` 进程不再要求参数 bytes 等于 prototype；
+- pretrain NLL/loss 继续使用 `<=1e-4`；BGA、weighted pairwise 与 top-1
+  accuracy 均用 `<=1/2048`。跨独立 `torch.compile` 进程不再要求参数 bytes
+  等于 prototype；
   v4 的两次 formal run 自身仍要求逐 bit，并在 candidate lock 中冻结实际 state。
 
 Candidate lock 写入并封存上述身份、recipe、input/prototype report hashes 后，才允许

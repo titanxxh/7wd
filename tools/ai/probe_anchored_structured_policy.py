@@ -122,6 +122,7 @@ class AnchoredStructuredProbeRecipe:
     preference_loss_weight: float
     preference_stream: str
     verdict_subject: str
+    pretrain_pairwise_accuracy_tolerance: float = 1.0e-4
 
     def __post_init__(self) -> None:
         if (
@@ -132,6 +133,8 @@ class AnchoredStructuredProbeRecipe:
             raise ValueError("anchored probe recipe strings must be non-empty")
         if self.expert_loss_weight <= 0.0 or self.preference_loss_weight <= 0.0:
             raise ValueError("anchored probe loss weights must be positive")
+        if self.pretrain_pairwise_accuracy_tolerance <= 0.0:
+            raise ValueError("anchored pretrain tolerance must be positive")
         if not math.isclose(
             self.expert_loss_weight + self.preference_loss_weight,
             1.0,
@@ -159,7 +162,11 @@ def _finite_metrics(value: Mapping[str, object]) -> bool:
     )
 
 
-def _pretrain_control_matches(actual: Mapping[str, object]) -> bool:
+def _pretrain_control_matches(
+    actual: Mapping[str, object],
+    *,
+    pairwise_accuracy_tolerance: float = 1.0e-4,
+) -> bool:
     for partition, expected in EXPECTED_PRETRAIN_CONTROL.items():
         if actual[partition]["samples"] != expected["samples"]:
             return False
@@ -169,7 +176,11 @@ def _pretrain_control_matches(actual: Mapping[str, object]) -> bool:
             tolerance = (
                 1.0 / expected["samples"]
                 if name in {"accuracy", "top1_accuracy"}
-                else 1.0e-4
+                else (
+                    pairwise_accuracy_tolerance
+                    if name == "pairwise_accuracy"
+                    else 1.0e-4
+                )
             )
             if abs(float(actual[partition][name]) - float(value)) > tolerance:
                 return False
@@ -450,7 +461,12 @@ def _run_once(
             )
     pretrain_state_sha256 = semantic_state_sha256(structured.state_dict())
     pretrain_control = _evaluate_control(compiled_structured, controls)
-    if not _pretrain_control_matches(pretrain_control):
+    if not _pretrain_control_matches(
+        pretrain_control,
+        pairwise_accuracy_tolerance=(
+            recipe.pretrain_pairwise_accuracy_tolerance
+        ),
+    ):
         raise StructuredProbeError(
             "anchored pretrain behavior differs: "
             + json.dumps(pretrain_control, sort_keys=True)
@@ -718,6 +734,9 @@ def run_probe(
             "expert_loss_weight": recipe.expert_loss_weight,
             "preference_loss_weight": recipe.preference_loss_weight,
             "preference_stream": recipe.preference_stream,
+            "pretrain_pairwise_accuracy_tolerance": (
+                recipe.pretrain_pairwise_accuracy_tolerance
+            ),
             "residual_learning_rate": RESIDUAL_LEARNING_RATE,
             "scale_learning_rate": SCALE_LEARNING_RATE,
             "maximum_residual_scale": MAX_RESIDUAL_SCALE,

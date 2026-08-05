@@ -10,6 +10,7 @@ from tools.ai.probe_anchored_structured_policy import (
 )
 from tools.ai.probe_expert_weighted_anchored_policy import PROBE_RECIPE
 from tools.ai.run_neural_search_anchored_formal import (
+    FORMAL_RECIPE,
     _audit_gates,
     _prototype_behavior_matches,
 )
@@ -23,6 +24,10 @@ class AnchoredStructuredProbeRecipeTest(unittest.TestCase):
             DEFAULT_PROBE_RECIPE.contract_id,
             "rapid-v17-anchored-structured-prototype-v1",
         )
+        self.assertEqual(
+            DEFAULT_PROBE_RECIPE.pretrain_pairwise_accuracy_tolerance,
+            1.0e-4,
+        )
 
     def test_expert_weighted_recipe_is_frozen_without_cli_coefficient(self):
         self.assertEqual(PROBE_RECIPE.expert_loss_weight, 0.625)
@@ -30,6 +35,10 @@ class AnchoredStructuredProbeRecipeTest(unittest.TestCase):
         self.assertEqual(
             PROBE_RECIPE.preference_stream,
             "rapid-v18-expert-weighted-anchored:teacher-update",
+        )
+        self.assertEqual(
+            FORMAL_RECIPE.pretrain_pairwise_accuracy_tolerance,
+            1.0 / 2048,
         )
 
     def test_objective_uses_recipe_weights_and_frozen_kl_weight(self):
