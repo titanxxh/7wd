@@ -30,6 +30,24 @@ EXPECTED_PARTITION_SAMPLES = {
     "control": 27_686,
     "audit": 19_264,
 }
+EXPECTED_SUPPORTED_CELL_SAMPLES = {
+    "update": {
+        "actor_0|starter_true": 59_552,
+        "actor_1|starter_false": 58_795,
+    },
+    "control": {
+        "actor_0|starter_true": 14_157,
+        "actor_1|starter_false": 13_529,
+    },
+    "audit": {
+        "actor_0|starter_true": 9_683,
+        "actor_1|starter_false": 9_581,
+    },
+}
+EXPECTED_STRUCTURAL_ZERO_CELLS = (
+    "actor_0|starter_false",
+    "actor_1|starter_true",
+)
 
 
 class ActorCanonicalProbeError(RuntimeError):
@@ -114,6 +132,9 @@ def partition_gates(
         "zero_value": bool(raw.get("zero_value"))
         and bool(canonical.get("zero_value")),
         "canonical_identity": bool(canonical.get("canonical_identity")),
+        "structural_zero_cells": raw.get("structural_zero_cells")
+        == canonical.get("structural_zero_cells")
+        == {cell: 0 for cell in EXPECTED_STRUCTURAL_ZERO_CELLS},
         "finite": finite,
     }
     gates["passed"] = bool(
@@ -125,6 +146,7 @@ def partition_gates(
         and gates["legal_mask_exact"]
         and gates["zero_value"]
         and gates["canonical_identity"]
+        and gates["structural_zero_cells"]
         and gates["finite"]
         and all(value["passed"] for value in actor_gates.values())
         and all(value["passed"] for value in cell_gates.values())

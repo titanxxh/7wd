@@ -5,6 +5,8 @@ from tools.ai.neural_search.actor_canonical_probe import (
     COMPILED_LOGIT_ATOL,
     EXPECTED_PARTITION_GROUPS,
     EXPECTED_PARTITION_SAMPLES,
+    EXPECTED_STRUCTURAL_ZERO_CELLS,
+    EXPECTED_SUPPORTED_CELL_SAMPLES,
     FIRST_PROGRESS_DEADLINE_SECONDS,
     FIRST_PROGRESS_UPDATE,
     TOTAL_DEADLINE_SECONDS,
@@ -27,10 +29,12 @@ def _view(nll, accuracy, input_hash="a" * 64):
             "1": _metric(nll, accuracy, 200),
         },
         "cells": {
-            "actor_0|starter_false": _metric(nll, accuracy, 100),
-            "actor_0|starter_true": _metric(nll, accuracy, 100),
-            "actor_1|starter_false": _metric(nll, accuracy, 100),
-            "actor_1|starter_true": _metric(nll, accuracy, 100),
+            "actor_0|starter_true": _metric(nll, accuracy, 200),
+            "actor_1|starter_false": _metric(nll, accuracy, 200),
+        },
+        "structural_zero_cells": {
+            "actor_0|starter_false": 0,
+            "actor_1|starter_true": 0,
         },
         "input_sha256": input_hash,
         "legal_mask_exact": True,
@@ -54,6 +58,17 @@ class ActorCanonicalProbeContractTest(unittest.TestCase):
         self.assertEqual(
             EXPECTED_PARTITION_SAMPLES,
             {"update": 118_347, "control": 27_686, "audit": 19_264},
+        )
+        self.assertEqual(
+            EXPECTED_SUPPORTED_CELL_SAMPLES["control"],
+            {
+                "actor_0|starter_true": 14_157,
+                "actor_1|starter_false": 13_529,
+            },
+        )
+        self.assertEqual(
+            EXPECTED_STRUCTURAL_ZERO_CELLS,
+            ("actor_0|starter_false", "actor_1|starter_true"),
         )
 
     def test_partition_gates_accept_only_the_frozen_improvements(self):
@@ -79,6 +94,14 @@ class ActorCanonicalProbeContractTest(unittest.TestCase):
         self.assertFalse(partition_gates(raw, canonical)["passed"])
         canonical = _view(1.18, 0.51, input_hash="b" * 64)
         self.assertFalse(partition_gates(raw, canonical)["passed"])
+
+    def test_structurally_impossible_cells_must_remain_zero(self):
+        raw = _view(1.2, 0.50)
+        canonical = _view(1.18, 0.51)
+        canonical["structural_zero_cells"]["actor_1|starter_true"] = 1
+        gates = partition_gates(raw, canonical)
+        self.assertFalse(gates["structural_zero_cells"])
+        self.assertFalse(gates["passed"])
 
     def test_reproducible_view_ignores_only_resources_and_time(self):
         repetition = {

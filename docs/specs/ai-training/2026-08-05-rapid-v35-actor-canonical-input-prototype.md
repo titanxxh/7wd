@@ -105,15 +105,18 @@ run seed `20260805`，CUDA FP32、TF32 disabled、deterministic algorithms、
 ## 冻结评价与机械门
 
 每个 arm endpoint 对 control/audit 的全部 decision 逐条评价 expert action NLL 与
-top-1 accuracy，等权汇总 overall、actor 0/1 以及四个
-`actor × (game_start_player == actor)` cell。合法 mask 在 adapter 前后必须逐元素一致。
+top-1 accuracy，等权汇总 overall、actor 0/1 及有支持的
+`actor × (game_start_player == actor)` cell。迁移语料把先手规范为 engine player 0，
+因此冻结支持为 control `actor0/先手=14,157`、`actor1/后手=13,529`，audit 分别为
+`9,683/9,581`；`actor0/后手`、`actor1/先手` 必须精确为结构零，不得伪造样本或从中
+计算指标。合法 mask 在 adapter 前后必须逐元素一致。
 
 一个 partition 只有同时满足下列条件才通过：
 
 - canonical overall NLL 至少比 raw 低 `0.010`；
 - canonical overall accuracy 至少比 raw 高 `0.005`；
 - actor 0 与 actor 1 各自 NLL 至少低 `0.005`，accuracy 均不低于 raw；
-- 四个 actor/先后手 cell 的 NLL 均不比 raw 高 `0.002`，accuracy 下降均不超过
+- 两个有支持的 actor/先后手 cell 的 NLL 均不比 raw 高 `0.002`，accuracy 下降均不超过
   `0.0025`；
 - canonical 的 actor accuracy gap 不超过 raw gap 加 `0.0025`；
 - 样本覆盖、有限数值、zero value、illegal mask 和 tensor/input identity 全部通过。
@@ -141,3 +144,13 @@ top-1 accuracy，等权汇总 overall、actor 0/1 以及四个
 
 正式运行前必须在干净提交上通过 v35 聚焦测试与全部 `test_neural_search_*.py`；报告只由
 该提交上的空输出新运行生成。
+
+### 第一次正式尝试的 INVALID 修正
+
+source `3b7c233` 的第一次正式尝试完成 repetition 1 两臂训练后，在输出任何
+raw/canonical 效果指标前因四格中存在空 cell 而 fail-closed；building 目录已清空，
+audit 未读。随后只读取官方 tensor header 统计身份，确认 update/control/audit 的
+`actor0/后手` 与 `actor1/先手` 均为 0，另外两格计数分别为
+`59,552/58,795`、`14,157/13,529`、`9,683/9,581`。本修正只把结构零改为身份门并
+保留两个 actor 的原效果门；不读取或修改模型效果、训练、阈值或隔离边界。修正提交后
+必须继续从空 output root 重跑完整双重复。

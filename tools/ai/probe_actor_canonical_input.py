@@ -37,6 +37,8 @@ from tools.ai.neural_search.actor_canonical_probe import (  # noqa: E402
     EVALUATION_BATCH_SIZE,
     EXPECTED_PARTITION_GROUPS,
     EXPECTED_PARTITION_SAMPLES,
+    EXPECTED_STRUCTURAL_ZERO_CELLS,
+    EXPECTED_SUPPORTED_CELL_SAMPLES,
     FIRST_PROGRESS_DEADLINE_SECONDS,
     FIRST_PROGRESS_UPDATE,
     REPORT_CONTRACT_ID,
@@ -406,10 +408,11 @@ def _evaluate_partition(
         "overall": _empty_accumulator(),
         "actor_0": _empty_accumulator(),
         "actor_1": _empty_accumulator(),
-        "actor_0|starter_false": _empty_accumulator(),
         "actor_0|starter_true": _empty_accumulator(),
         "actor_1|starter_false": _empty_accumulator(),
-        "actor_1|starter_true": _empty_accumulator(),
+    }
+    structural_zero_counts = {
+        cell: 0 for cell in EXPECTED_STRUCTURAL_ZERO_CELLS
     }
     input_digest = hashlib.sha256()
     input_digest.update(f"rapid-v35:{partition}:payload-v1".encode())
@@ -476,13 +479,15 @@ def _evaluate_partition(
                 )
                 for starter in (False, True):
                     cell_mask = actor_mask & ((game_start == actor) == starter)
-                    _add_metric(
-                        accumulators[
-                            f"actor_{actor_id}|starter_{str(starter).lower()}"
-                        ],
-                        losses[cell_mask],
-                        correct[cell_mask],
-                    )
+                    cell = f"actor_{actor_id}|starter_{str(starter).lower()}"
+                    if cell in accumulators:
+                        _add_metric(
+                            accumulators[cell],
+                            losses[cell_mask],
+                            correct[cell_mask],
+                        )
+                    else:
+                        structural_zero_counts[cell] += int(cell_mask.sum())
     result = {
         "overall": _finish_metric(accumulators["overall"]),
         "actors": {
@@ -494,6 +499,7 @@ def _evaluate_partition(
             for key, value in accumulators.items()
             if "|" in key
         },
+        "structural_zero_cells": structural_zero_counts,
         "input_sha256": input_digest.hexdigest(),
         "legal_mask_exact": legal_exact,
         "zero_value": zero_value,
@@ -502,6 +508,16 @@ def _evaluate_partition(
     if result["overall"]["samples"] != EXPECTED_PARTITION_SAMPLES[partition]:
         raise ActorCanonicalProbeError(
             f"actor-canonical {partition} evaluation count differs"
+        )
+    if {
+        key: int(value["samples"]) for key, value in result["cells"].items()
+    } != EXPECTED_SUPPORTED_CELL_SAMPLES[partition]:
+        raise ActorCanonicalProbeError(
+            f"actor-canonical {partition} supported cell count differs"
+        )
+    if any(structural_zero_counts.values()):
+        raise ActorCanonicalProbeError(
+            f"actor-canonical {partition} structural zero cell is populated"
         )
     return result
 
@@ -811,6 +827,8 @@ def run_development(*, output: Path) -> int:
                 "canonical_model_architecture": MODEL_ARCHITECTURE,
                 "partition_groups": EXPECTED_PARTITION_GROUPS,
                 "partition_samples": EXPECTED_PARTITION_SAMPLES,
+                "supported_cell_samples": EXPECTED_SUPPORTED_CELL_SAMPLES,
+                "structural_zero_cells": list(EXPECTED_STRUCTURAL_ZERO_CELLS),
                 "payload_file_hashes_recomputed": False,
             },
             "training": {
