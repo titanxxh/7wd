@@ -1,6 +1,8 @@
 # Rapid v16：公共 Age 3 神经搜索 / OneStep 路由
 
-状态：已预注册，尚未实现，所有 strength roots 未读（2026-08-05）
+状态：无-root资格与正式 Screen 完成；Screen 三个强度门均失败，整票有效
+`NO-GO`（2026-08-05）。结果与独立复核见
+[Rapid v16 强度 NO-GO 报告](../../reports/ai-training/2026-08-05-rapid-v16-public-age-router-strength-no-go.md)。
 
 ## 决策
 
