@@ -864,5 +864,11 @@ def reproducible_view(report: Mapping[str, object]) -> dict[str, object]:
     return {
         key: value
         for key, value in report.items()
-        if key not in {"repetition", "elapsed_seconds", "peak_cuda_bytes"}
+        if key
+        not in {
+            "repetition",
+            "progress_events",
+            "elapsed_seconds",
+            "peak_cuda_bytes",
+        }
     }

@@ -220,6 +220,7 @@ def _extract_partition(
     partition: str,
     repetition: int,
     formal_started: float,
+    progress_events: list[dict[str, object]],
 ) -> RankedPartition:
     expected = EXPECTED_PARTITION_COUNTS[partition]
     lower, upper = PARTITION_BOUNDS[partition]
@@ -358,6 +359,14 @@ def _extract_partition(
                         ),
                         flush=True,
                     )
+                    progress_events.append(
+                        {
+                            "partition": partition,
+                            "repetition": repetition,
+                            "rows": output_offset,
+                            "elapsed_seconds": elapsed,
+                        }
+                    )
                     if repetition == 1 and partition == "update" and elapsed >= FIRST_PROGRESS_DEADLINE_SECONDS:
                         raise AntitheticRankedValueProbeError(
                             "ranked value missed first progress deadline"
@@ -415,12 +424,14 @@ def _run_once(
     formal_started: float,
 ) -> dict[str, object]:
     started = time.monotonic()
+    progress_events: list[dict[str, object]] = []
     torch.cuda.reset_peak_memory_stats()
     update = _extract_partition(
         manifests=manifests,
         partition="update",
         repetition=repetition,
         formal_started=formal_started,
+        progress_events=progress_events,
     )
     update_strata = build_contrast_strata(update)
     candidate_parameters, candidate_fit = fit_ranked_endpoint(
@@ -438,6 +449,7 @@ def _run_once(
             partition=name,
             repetition=repetition,
             formal_started=formal_started,
+            progress_events=progress_events,
         )
         strata = build_contrast_strata(data)
         candidate = ranked_prediction(data, candidate_parameters)
@@ -471,6 +483,7 @@ def _run_once(
         "control_a": partitions["control_a"],
         "control_b": partitions["control_b"],
         "combined": combined,
+        "progress_events": progress_events,
         "elapsed_seconds": time.monotonic() - started,
         "peak_cuda_bytes": torch.cuda.max_memory_allocated(),
     }
@@ -560,6 +573,8 @@ def run_development(*, output: Path) -> int:
         "reproducible": reproducible,
         "integrity": integrity,
         "gates": gates,
+        "first_progress_seconds": first["progress_events"][0]["elapsed_seconds"],
+        "first_progress_deadline_seconds": FIRST_PROGRESS_DEADLINE_SECONDS,
         "fresh_strength_roots_read": False,
         "forbidden_inputs_read": [],
         "elapsed_seconds": elapsed,

@@ -207,6 +207,18 @@ class AntitheticRankedValueTest(unittest.TestCase):
         self.assertFalse(gates["generation_cells_supported"])
         self.assertFalse(gates["passed"])
 
+    def test_reproducible_view_excludes_only_runtime_fields(self):
+        report = {
+            "repetition": 1,
+            "progress_events": [{"elapsed_seconds": 0.5}],
+            "elapsed_seconds": 4.0,
+            "peak_cuda_bytes": 100,
+            "parameter_sha256": "kept",
+        }
+        self.assertEqual(
+            ranked.reproducible_view(report), {"parameter_sha256": "kept"}
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
