@@ -211,6 +211,51 @@ set_tests_properties(
 find_package(Threads REQUIRED)
 target_link_libraries(duel_mccfr_subgame_test PRIVATE Threads::Threads)
 
+add_executable(
+  duel_sampled_belief_subgame_test
+  cpp/tests/duel_sampled_belief_subgame_test.cc
+  cpp/ai/sampled_belief_subgame.cc
+)
+target_include_directories(
+  duel_sampled_belief_subgame_test
+  PRIVATE "${CMAKE_SOURCE_DIR}"
+)
+configure_open_spiel_algorithm_test(duel_sampled_belief_subgame_test)
+
+add_executable(
+  duel_mccfr_probe_runner
+  cpp/evaluation/duel_mccfr_probe_runner.cc
+  cpp/ai/sampled_belief_subgame.cc
+)
+target_include_directories(
+  duel_mccfr_probe_runner
+  PRIVATE
+    "${CMAKE_SOURCE_DIR}"
+    "${CMAKE_BINARY_DIR}/open_spiel-overlay"
+    "${CMAKE_BINARY_DIR}/open_spiel-overlay/open_spiel/json/include"
+)
+target_link_libraries(
+  duel_mccfr_probe_runner
+  PRIVATE
+    algorithms
+    bots
+    bridge_double_dummy_solver
+    evaluation
+    game_transforms
+    games
+    open_spiel_core
+    utils
+    absl::algorithm
+    absl::flags
+    absl::flags_parse
+    absl::flat_hash_map
+    absl::optional
+    absl::random_random
+    absl::str_format
+    absl::strings
+    absl::time
+)
+
 if(SEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   execute_process(
