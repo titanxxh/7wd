@@ -47,8 +47,8 @@ V6_ROOT = (
     ROOT
     / "artifacts/ai-training/rapid-v6-multigeneration-recovery/seed-20260803-v1"
 )
-OFFLINE_ROOT = ROOT / "artifacts/ai-training/rapid-v18-formal/seed-20260805-v6"
-DEFAULT_OUTPUT = ROOT / "artifacts/ai-training/rapid-v18-strength/seed-20260805-v1"
+OFFLINE_ROOT = ROOT / "artifacts/ai-training/rapid-v18-formal/seed-20260805-v7"
+DEFAULT_OUTPUT = ROOT / "artifacts/ai-training/rapid-v18-strength/seed-20260805-v2"
 
 
 def parser() -> argparse.ArgumentParser:
