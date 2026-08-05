@@ -907,6 +907,12 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerPublicAgeRouterV1Confirmation;
   if (value == "learner-public-age-router-v1-replication")
     return protocol::EvaluationSet::kLearnerPublicAgeRouterV1Replication;
+  if (value == "learner-anchored-structured-v1-screen")
+    return protocol::EvaluationSet::kLearnerAnchoredStructuredV1Screen;
+  if (value == "learner-anchored-structured-v1-confirmation")
+    return protocol::EvaluationSet::kLearnerAnchoredStructuredV1Confirmation;
+  if (value == "learner-anchored-structured-v1-replication")
+    return protocol::EvaluationSet::kLearnerAnchoredStructuredV1Replication;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -994,6 +1000,12 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-public-age-router-v1-confirmation";
   case protocol::EvaluationSet::kLearnerPublicAgeRouterV1Replication:
     return "learner-public-age-router-v1-replication";
+  case protocol::EvaluationSet::kLearnerAnchoredStructuredV1Screen:
+    return "learner-anchored-structured-v1-screen";
+  case protocol::EvaluationSet::kLearnerAnchoredStructuredV1Confirmation:
+    return "learner-anchored-structured-v1-confirmation";
+  case protocol::EvaluationSet::kLearnerAnchoredStructuredV1Replication:
+    return "learner-anchored-structured-v1-replication";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:

@@ -4,6 +4,29 @@ import subprocess
 import sys
 
 
+def check_root_domain(runner, evaluation_set, root_start):
+    completed = subprocess.run(
+        [
+            runner,
+            "--candidate",
+            "greedy:v1",
+            "--opponent",
+            "one_step:v1",
+            "--evaluation-set",
+            evaluation_set,
+            "--root-start",
+            str(root_start),
+            "--root-count",
+            "0",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    expected = f"runner accepts {evaluation_set} roots only"
+    if completed.returncode == 0 or completed.stderr.strip() != expected:
+        raise RuntimeError(f"{evaluation_set} runner domain is unavailable")
+
+
 def main():
     runner = sys.argv[1]
     profiles = {}
@@ -47,6 +70,13 @@ def main():
         )
         if retired.returncode == 0 or "unknown policy token" not in retired.stderr:
             raise RuntimeError(f"retired {token} final remains available")
+    check_root_domain(runner, "learner-anchored-structured-v1-screen", 54_400)
+    check_root_domain(
+        runner, "learner-anchored-structured-v1-confirmation", 54_528
+    )
+    check_root_domain(
+        runner, "learner-anchored-structured-v1-replication", 54_656
+    )
 
 
 if __name__ == "__main__":
