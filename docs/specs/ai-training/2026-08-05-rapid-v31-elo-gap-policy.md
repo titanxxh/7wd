@@ -2,9 +2,11 @@
 
 ## 状态与目标
 
-状态：**DEVELOPMENT PREREGISTERED**。本票冻结 private Elo sidecar、consumed-data
-development、后续 formal 与 fresh-root strength 的单向合同；尚未构建 sidecar、训练
-候选或读取任何新 strength、Selection、Validation、Test root。
+状态：**CLOSED / DEVELOPMENT NO-GO**。Private Elo sidecar 的两次独立构建逐字节
+一致，两次 policy scan 也逐字段精确复现；但没有 endpoint 同时通过冻结的 skill、
+outcome 与分层方向门，因此没有产生 formal/strength candidate，也没有读取任何新
+strength、Selection、Validation、Test root。正式证据见
+[Rapid v31 development NO-GO 报告](../../reports/ai-training/2026-08-05-rapid-v31-elo-gap-policy-no-go.md)。
 
 Rapid v29/v30 已证明，同组终局结果直接广播给动作，或先从单个公开状态预测该结果，
 都不能跨 replay group 泛化。v31 不扫描这些配方：它使用每局开始前已经冻结的双方
