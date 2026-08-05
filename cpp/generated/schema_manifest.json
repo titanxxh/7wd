@@ -41,10 +41,10 @@
     "sevenwondersduel.game.php": "8a2c8086fb05b4dcce1101c05665d85e27d8bbc06d37ff8f5c7510a4de089f5f",
     "tools/ai/action_schema.json": "fe9c4829d3a84edde474561765da7f04f999450bc962fb1c89f5ad1eb3a65f05",
     "tools/ai/export_material.php": "0c05c47d36370414f999b8056b5481c7c5947604314a355c898f15af621598d8",
-    "tools/ai/generate.py": "d99951317ca759893b81407ef0cd5429991c381207316dbda2b05699293a304e",
+    "tools/ai/generate.py": "bfb2f0a1a11a3894ef0fabfc54e67f157e87610aa9bf840aa6412fb988fa45fa",
     "tools/ai/wonder_contracts.json": "593e72c504a08ea859e1a9a83f6bff838d7fb20d6f3a196b19c65dd74739cb7b"
   },
-  "input_sha256": "59eb02ee549720cde8c68157b353df8b234fa03b7859b7e664dcafbe64537833",
+  "input_sha256": "240a6b6ed182b4eee97fce40f542c41f601c81a06e302e678603aa3f81789caf",
   "material_count": 183,
   "material_sha256": "dd15a1e9076ee6dac3e33b43138774c3d7d8117fa551ce3be8a7f1fe61496a1d",
   "schema_version": 1,

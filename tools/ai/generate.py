@@ -74,6 +74,7 @@ class ActionEntry:
     kind: str
     arguments: tuple[int, int, int, int]
     argument_count: int
+    argument_domains: tuple[str, ...]
     text: str
 
 
@@ -243,12 +244,15 @@ def expand_family(family, kind_index, schema, material, lookup):
         if not constraints_hold(family.get("constraints", []), bindings, lookup):
             return
         flat = []
+        flat_domains = []
         for argument in logical_arguments:
             value = bindings[argument["name"]]
             if isinstance(value, tuple):
                 flat.extend(value)
+                flat_domains.extend([argument["domain"]] * len(value))
             elif value is not None:
                 flat.append(value)
+                flat_domains.append(argument["domain"])
         if len(flat) > 4:
             raise ValueError(f'Too many arguments for {family["kind"]}')
         padded = tuple([*flat, *([UNUSED_ARGUMENT] * (4 - len(flat)))])
@@ -258,6 +262,7 @@ def expand_family(family, kind_index, schema, material, lookup):
                 family["kind"],
                 padded,
                 len(flat),
+                tuple(flat_domains),
                 action_text(family["kind"], logical_arguments, bindings),
             )
         )
