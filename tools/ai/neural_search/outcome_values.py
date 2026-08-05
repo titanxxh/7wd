@@ -598,9 +598,21 @@ class MappedOutcomeValueIndex:
         return np.asarray(rows, dtype=np.int64)
 
     def batch(self, references: Iterable[object]) -> OutcomeValueBatch:
+        indices = self._rows(references)
+        return self.batch_rows(indices)
+
+    def batch_rows(self, rows) -> OutcomeValueBatch:
         import numpy as np
 
-        indices = self._rows(references)
+        indices = np.asarray(rows, dtype=np.int64)
+        samples = len(self._arrays["target_return"])
+        if (
+            indices.ndim != 1
+            or not len(indices)
+            or np.any(indices < 0)
+            or np.any(indices >= samples)
+        ):
+            raise OutcomeValueError("mapped outcome row slice is invalid")
         target = np.asarray(self._arrays["target_return"][indices], dtype=np.float32)
         actor = np.asarray(self._arrays["actor"][indices], dtype=np.int64)
         age = np.asarray(self._arrays["age"][indices], dtype=np.int64)

@@ -459,3 +459,19 @@ class MappedDemonstrationCorpus:
         if not np.all(legal_mask[np.arange(len(rows)), expert]):
             raise DemonstrationCorpusError("mapped expert action is not legal")
         return DemonstrationBatch(information, legal_mask, expert)
+
+    def information_rows(self, rows, *, width: int = INFORMATION_STATE_SIZE):
+        import numpy as np
+
+        indices = np.asarray(rows, dtype=np.int64)
+        sample_count = int(self.manifest["partition"]["samples"])
+        if (
+            indices.ndim != 1
+            or not len(indices)
+            or np.any(indices < 0)
+            or np.any(indices >= sample_count)
+            or width < 1
+            or width > INFORMATION_STATE_SIZE
+        ):
+            raise DemonstrationCorpusError("demonstration row slice is invalid")
+        return np.asarray(self.information_state[indices, :width], dtype=np.float32)

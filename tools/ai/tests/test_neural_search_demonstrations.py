@@ -115,12 +115,15 @@ class DemonstrationCorpusTest(unittest.TestCase):
             corpus = MappedDemonstrationCorpus(output, verify_hashes=True)
             references = corpus.sampler().sample_batch(0, 8)
             batch = corpus.batch(references)
+            observation_prefix = corpus.information_rows([0, 2], width=4)
 
             self.assertEqual(manifest["partition"]["samples"], 3)
             self.assertFalse(manifest["partition"]["heldout_sample_payloads_opened"])
             self.assertEqual(batch.information_state.shape, (8, 18134))
             self.assertEqual(batch.legal_mask.shape, (8, 4512))
             self.assertTrue(batch.legal_mask.all(axis=0)[[3, 11, 4505]].all())
+            self.assertEqual(observation_prefix.shape, (2, 4))
+            self.assertEqual(observation_prefix[:, 0].tolist(), [-1.0, 1.0])
             heldout_path.chmod(0o600)
 
 

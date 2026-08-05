@@ -186,9 +186,12 @@ class OutcomeValueTest(unittest.TestCase):
             )
             references = mapped.sampler("control", stream="test").sample_batch(0, 8)
             batch = mapped.batch(references)
+            row_batch = mapped.batch_rows([0, 5])
             self.assertTrue(np.all(np.isin(batch.target_return, (-1.0, 1.0))))
             self.assertTrue(np.all(np.isin(batch.actor, (0, 1))))
             self.assertTrue(np.all(np.isin(batch.age, (1, 2))))
+            self.assertEqual(row_batch.actor.tolist(), [0, 0])
+            self.assertEqual(row_batch.age.tolist(), [0, 1])
             self.assertEqual(os.stat(output / "target_return.i8").st_mode & 0o777, 0o600)
 
 
