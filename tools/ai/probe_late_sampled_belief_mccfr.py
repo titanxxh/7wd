@@ -401,6 +401,19 @@ def _remaining_timeout(formal_started: float) -> int:
     return remaining
 
 
+def _require_first_progress(
+    *, repetition: int, root_index: int, elapsed_seconds: float
+) -> None:
+    if (
+        repetition == 1
+        and root_index == 0
+        and elapsed_seconds >= FIRST_PROGRESS_DEADLINE_SECONDS
+    ):
+        raise LateSampledBeliefMCCFRProbeError(
+            "v38 missed the first-root progress deadline"
+        )
+
+
 def _validated_policy(value: object, actions: Sequence[int]) -> tuple[float, ...]:
     if not isinstance(value, list) or len(value) != len(actions):
         raise LateSampledBeliefMCCFRProbeError("v38 runner policy shape differs")
@@ -689,6 +702,11 @@ def _run_once(
         progress = time.monotonic() - formal_started
         if root_index == 0:
             first_progress = progress
+        _require_first_progress(
+            repetition=repetition,
+            root_index=root_index,
+            elapsed_seconds=progress,
+        )
         print(
             json.dumps(
                 {

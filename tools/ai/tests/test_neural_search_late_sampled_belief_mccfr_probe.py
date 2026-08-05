@@ -198,6 +198,24 @@ class LateSampledBeliefMCCFRProbeTest(unittest.TestCase):
                 with self.assertRaises(probe.LateSampledBeliefMCCFRProbeError):
                     probe._require_valid_qualification(**arguments)
 
+    def test_first_root_deadline_fails_immediately_at_boundary(self):
+        probe._require_first_progress(
+            repetition=1,
+            root_index=0,
+            elapsed_seconds=contract.FIRST_PROGRESS_DEADLINE_SECONDS - 0.001,
+        )
+        probe._require_first_progress(
+            repetition=2,
+            root_index=0,
+            elapsed_seconds=contract.FIRST_PROGRESS_DEADLINE_SECONDS,
+        )
+        with self.assertRaises(probe.LateSampledBeliefMCCFRProbeError):
+            probe._require_first_progress(
+                repetition=1,
+                root_index=0,
+                elapsed_seconds=contract.FIRST_PROGRESS_DEADLINE_SECONDS,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
