@@ -44,6 +44,8 @@ class LateSampledBeliefMCCFRTest(unittest.TestCase):
         self.assertEqual(v38.WORLD_SUPPORT, 16)
         self.assertEqual(v38.SOLVER_SEEDS, (11, 23, 37))
         self.assertEqual(v38.CHECKPOINTS, (25_000, 50_000))
+        self.assertEqual(v38.SEED_WORKERS, 3)
+        self.assertEqual(v38.ROOT_WORKERS, 4)
         self.assertEqual(v38.TOTAL_DEADLINE_SECONDS, 600)
         self.assertEqual(v38.FIRST_PROGRESS_DEADLINE_SECONDS, 60)
         self.assertEqual(len(v38.EXPECTED_SELECTED_IDENTITIES), 12)

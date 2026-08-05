@@ -254,6 +254,7 @@ target_link_libraries(
     absl::str_format
     absl::strings
     absl::time
+    Threads::Threads
 )
 
 if(SEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER)

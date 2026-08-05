@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import dataclasses
 import hashlib
 import itertools
@@ -37,10 +38,12 @@ from tools.ai.neural_search.late_sampled_belief_mccfr import (  # noqa: E402
     OUTCOME_ISOLATION_CONTRACT,
     PARTITIONS,
     REPORT_CONTRACT_ID,
+    ROOT_WORKERS,
     ROOT_IDENTITY_SHA256,
     RUNNER_INPUT_CONTRACT_ID,
     RUNNER_OUTPUT_CONTRACT_ID,
     SCHEMA_VERSION,
+    SEED_WORKERS,
     SOLVER_SEEDS,
     TOTAL_DEADLINE_SECONDS,
     WORLD_SUPPORT,
@@ -537,12 +540,14 @@ def _runner_root(
         != {
             "elapsed_seconds",
             "peak_rss_kib",
+            "seed_workers",
             "solver_seeds",
             "checkpoints",
             "average_type",
             "algorithm",
         }
         or metrics.get("solver_seeds") != list(SOLVER_SEEDS)
+        or metrics.get("seed_workers") != SEED_WORKERS
         or metrics.get("checkpoints") != list(CHECKPOINTS)
         or metrics.get("average_type") != "simple"
         or metrics.get("algorithm") != "external-sampling-mccfr"
@@ -697,18 +702,23 @@ def _run_once(
         != initial_serialization
     ):
         raise LateSampledBeliefMCCFRProbeError("v38 pyspiel round-trip differs")
-    roots: list[dict[str, object]] = []
-    first_progress = None
-    for root_index, descriptor in enumerate(pair_descriptors):
-        context = _root_context(
+    contexts = tuple(
+        _root_context(
             game=game,
             descriptor=descriptor,
             source=sources[descriptor.generation],
         )
-        root = _runner_root(
-            context=context,
-            scratch_path=scratch_root
-            / f"repetition-{repetition}-root-{root_index:02d}.json",
+        for descriptor in pair_descriptors
+    )
+    if len(contexts) != EXPECTED_ROOTS:
+        raise LateSampledBeliefMCCFRProbeError("v38 context count differs")
+
+    def execute(root_index: int) -> dict[str, object]:
+        return _runner_root(
+            context=contexts[root_index],
+            scratch_path=(
+                scratch_root / f"repetition-{repetition}-root-{root_index:02d}.json"
+            ),
             build_root=build_root,
             timeout_seconds=_runner_timeout(
                 formal_started=formal_started,
@@ -716,32 +726,66 @@ def _run_once(
                 root_index=root_index,
             ),
         )
-        roots.append(root)
-        progress = time.monotonic() - formal_started
-        if root_index == 0:
-            first_progress = progress
-        _require_first_progress(
-            repetition=repetition,
-            root_index=root_index,
-            elapsed_seconds=progress,
-        )
-        print(
-            json.dumps(
-                {
-                    "progress": "rapid-v38-root-complete",
-                    "repetition": repetition,
-                    "roots": root_index + 1,
-                    "partition": descriptor.partition,
-                    "generation": descriptor.generation,
-                    "pair_index": descriptor.pair_index,
-                    "elapsed_seconds": progress,
-                },
-                sort_keys=True,
-            ),
-            flush=True,
-        )
-        del context
-    if first_progress is None or len(roots) != EXPECTED_ROOTS:
+
+    roots: list[dict[str, object] | None] = [None] * len(contexts)
+    roots[0] = execute(0)
+    first_progress = time.monotonic() - formal_started
+    _require_first_progress(
+        repetition=repetition,
+        root_index=0,
+        elapsed_seconds=first_progress,
+    )
+    first_descriptor = pair_descriptors[0]
+    print(
+        json.dumps(
+            {
+                "progress": "rapid-v38-root-complete",
+                "repetition": repetition,
+                "roots": 1,
+                "partition": first_descriptor.partition,
+                "generation": first_descriptor.generation,
+                "pair_index": first_descriptor.pair_index,
+                "elapsed_seconds": first_progress,
+            },
+            sort_keys=True,
+        ),
+        flush=True,
+    )
+    completed_roots = 1
+    with concurrent.futures.ThreadPoolExecutor(max_workers=ROOT_WORKERS) as executor:
+        futures = {
+            executor.submit(execute, root_index): root_index
+            for root_index in range(1, len(contexts))
+        }
+        for future in concurrent.futures.as_completed(futures):
+            root_index = futures[future]
+            roots[root_index] = future.result()
+            completed_roots += 1
+            descriptor = pair_descriptors[root_index]
+            progress = time.monotonic() - formal_started
+            print(
+                json.dumps(
+                    {
+                        "progress": "rapid-v38-root-complete",
+                        "repetition": repetition,
+                        "roots": completed_roots,
+                        "partition": descriptor.partition,
+                        "generation": descriptor.generation,
+                        "pair_index": descriptor.pair_index,
+                        "elapsed_seconds": progress,
+                    },
+                    sort_keys=True,
+                ),
+                flush=True,
+            )
+    if any(root is None for root in roots):
+        raise LateSampledBeliefMCCFRProbeError("v38 root execution is incomplete")
+    completed = [root for root in roots if root is not None]
+    for root in completed:
+        if root["runner"]["seed_workers"] != SEED_WORKERS:
+            raise LateSampledBeliefMCCFRProbeError("v38 seed worker count differs")
+    roots = completed
+    if len(roots) != EXPECTED_ROOTS:
         raise LateSampledBeliefMCCFRProbeError("v38 root execution count differs")
     identities = tuple(
         (
@@ -765,6 +809,8 @@ def _run_once(
             "solver": "open-spiel-external-sampling-mccfr",
             "solver_seeds": list(SOLVER_SEEDS),
             "checkpoints": list(CHECKPOINTS),
+            "seed_workers": SEED_WORKERS,
+            "root_workers": ROOT_WORKERS,
             "average_type": "simple",
             "hard_timeout": True,
             "source_behavior_sent_to_solver": False,

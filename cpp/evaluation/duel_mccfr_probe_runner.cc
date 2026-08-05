@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -98,6 +99,20 @@ std::vector<double> RootPolicy(
   return result;
 }
 
+Json RunSeed(
+    int seed,
+    const std::shared_ptr<const duel::ai::SampledBeliefSubgame>& game) {
+  algorithms::ExternalSamplingMCCFRSolver solver(*game, seed);
+  Json policies = Json::array();
+  int completed = 0;
+  for (int checkpoint : kCheckpoints) {
+    for (; completed < checkpoint; ++completed) solver.RunIteration();
+    policies.push_back({{"iteration", checkpoint},
+                        {"probabilities", RootPolicy(solver, game)}});
+  }
+  return {{"seed", seed}, {"checkpoints", std::move(policies)}};
+}
+
 Json Run(const Json& input) {
   const auto started = std::chrono::steady_clock::now();
   if (!input.is_object() || input.size() != 9 ||
@@ -139,18 +154,14 @@ Json Run(const Json& input) {
     throw std::runtime_error("v38 sampled-belief boundary differs");
   }
 
-  Json runs = Json::array();
+  std::vector<std::future<Json>> futures;
+  futures.reserve(kSeeds.size());
   for (int seed : kSeeds) {
-    algorithms::ExternalSamplingMCCFRSolver solver(*game, seed);
-    Json policies = Json::array();
-    int completed = 0;
-    for (int checkpoint : kCheckpoints) {
-      for (; completed < checkpoint; ++completed) solver.RunIteration();
-      policies.push_back({{"iteration", checkpoint},
-                          {"probabilities", RootPolicy(solver, game)}});
-    }
-    runs.push_back({{"seed", seed}, {"checkpoints", std::move(policies)}});
+    futures.push_back(std::async(
+        std::launch::async, [seed, game] { return RunSeed(seed, game); }));
   }
+  Json runs = Json::array();
+  for (std::future<Json>& future : futures) runs.push_back(future.get());
   const double elapsed = std::chrono::duration<double>(
                              std::chrono::steady_clock::now() - started)
                              .count();
@@ -175,6 +186,7 @@ Json Run(const Json& input) {
       {"metrics",
        {{"elapsed_seconds", elapsed},
         {"peak_rss_kib", usage.ru_maxrss},
+        {"seed_workers", kSeeds.size()},
         {"solver_seeds", kSeeds},
         {"checkpoints", kCheckpoints},
         {"average_type", "simple"},

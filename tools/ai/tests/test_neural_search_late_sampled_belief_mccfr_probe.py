@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import dataclasses
 import hashlib
+import io
 import json
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -69,6 +74,7 @@ def _runner_output() -> str:
             "metrics": {
                 "elapsed_seconds": 0.25,
                 "peak_rss_kib": 1024,
+                "seed_workers": contract.SEED_WORKERS,
                 "solver_seeds": list(contract.SOLVER_SEEDS),
                 "checkpoints": list(contract.CHECKPOINTS),
                 "average_type": "simple",
@@ -241,6 +247,88 @@ class LateSampledBeliefMCCFRProbeTest(unittest.TestCase):
                     repetition=1,
                     root_index=0,
                 )
+
+    def test_parallel_root_execution_preserves_frozen_output_order(self):
+        descriptors = tuple(
+            SimpleNamespace(
+                partition=partition,
+                generation=generation,
+                pair_index=pair_index,
+                source_game={"seat_swap": index % 2},
+            )
+            for index, (partition, generation, pair_index) in enumerate(
+                contract.EXPECTED_SELECTED_IDENTITIES
+            )
+        )
+
+        class State:
+            def serialize(self):
+                return "initial"
+
+        class Game:
+            def new_initial_state(self):
+                return State()
+
+            def deserialize_state(self, value):
+                self.value = value
+                return State()
+
+        fake_pyspiel = SimpleNamespace(load_game=lambda name: Game())
+
+        def context(*, descriptor, **kwargs):
+            index = descriptors.index(descriptor)
+            return dataclasses.replace(
+                _context(), descriptor=descriptor, actor=index % 2
+            )
+
+        def runner(*, context, **kwargs):
+            return {
+                "partition": context.descriptor.partition,
+                "generation": context.descriptor.generation,
+                "pair_index": context.descriptor.pair_index,
+                "actor": context.actor,
+                "cached_node_count": 0,
+                "runner": {
+                    "seed_workers": contract.SEED_WORKERS,
+                    "elapsed_seconds": 0.01,
+                    "peak_rss_kib": 100,
+                },
+            }
+
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.dict(sys.modules, {"pyspiel": fake_pyspiel}),
+                patch.object(
+                    probe,
+                    "_load_policy_sources",
+                    return_value=(
+                        {generation: object() for generation in contract.GENERATIONS},
+                        {
+                            str(generation): f"g{generation}"
+                            for generation in contract.GENERATIONS
+                        },
+                    ),
+                ),
+                patch.object(probe, "_root_context", side_effect=context),
+                patch.object(probe, "_runner_root", side_effect=runner),
+            ):
+                with redirect_stdout(io.StringIO()):
+                    result = probe._run_once(
+                        repetition=1,
+                        pair_descriptors=descriptors,
+                        formal_started=time.monotonic(),
+                        scratch_root=Path(directory),
+                        build_root=Path("/unused/build"),
+                    )
+        self.assertEqual(
+            [
+                (root["partition"], root["generation"], root["pair_index"])
+                for root in result["roots"]
+            ],
+            list(contract.EXPECTED_SELECTED_IDENTITIES),
+        )
+        self.assertEqual(result["recipe"]["seed_workers"], 3)
+        self.assertEqual(result["recipe"]["root_workers"], 4)
 
 
 if __name__ == "__main__":
