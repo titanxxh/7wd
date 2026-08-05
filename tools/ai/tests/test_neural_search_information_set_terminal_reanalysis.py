@@ -171,6 +171,21 @@ class InformationSetTerminalReanalysisTest(unittest.TestCase):
             (-1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0),
         )
 
+    def test_partition_supports_a_frozen_calibration_subset(self):
+        roots = (
+            _root("update", 1, 0, 1.0, 0),
+            _root("update", 2, 1, 0.0, 1),
+        )
+        data = terminal.build_partition(
+            "update",
+            roots,
+            expected_roots=2,
+            expected_discordant_roots=None,
+        )
+        self.assertEqual(data.expected_roots, 2)
+        self.assertIsNone(data.expected_discordant_roots)
+        terminal.validate_partition(data)
+
     def test_combined_bootstrap_is_reproducible(self):
         control = _partition("control")
         audit = _partition("audit")

@@ -35,6 +35,7 @@ MASK64 = (1 << 64) - 1
 
 EXPECTED_PARTITION_ROOTS = {"update": 320, "control": 96, "audit": 96}
 EXPECTED_DISCORDANT_ROOTS = {"update": 165, "control": 39, "audit": 49}
+_DEFAULT_EXPECTED_DISCORDANT = object()
 
 
 class TerminalReanalysisError(RuntimeError):
@@ -255,6 +256,8 @@ class ReanalysisPartition:
     generation: np.ndarray
     pair_key: np.ndarray
     seat_swap: np.ndarray
+    expected_roots: int
+    expected_discordant_roots: int | None
     identity_sha256: str
 
 
@@ -263,9 +266,15 @@ def build_partition(
     roots: Sequence[ReanalyzedRoot],
     *,
     outcomes_bound: bool = True,
+    expected_roots: int | None = None,
+    expected_discordant_roots: int | None | object = _DEFAULT_EXPECTED_DISCORDANT,
 ) -> ReanalysisPartition:
     values = tuple(roots)
-    expected = EXPECTED_PARTITION_ROOTS.get(name)
+    expected = (
+        EXPECTED_PARTITION_ROOTS.get(name)
+        if expected_roots is None
+        else int(expected_roots)
+    )
     if expected is None or len(values) != expected:
         raise TerminalReanalysisError(
             f"terminal {name} root count differs: {len(values)}/{expected}"
@@ -358,6 +367,16 @@ def build_partition(
                 "unique_worlds": root.unique_worlds,
             }
         )
+    if expected_discordant_roots is _DEFAULT_EXPECTED_DISCORDANT:
+        expected_discordant = EXPECTED_DISCORDANT_ROOTS.get(name)
+    elif expected_discordant_roots is None:
+        expected_discordant = None
+    else:
+        expected_discordant = int(expected_discordant_roots)
+        if expected_discordant < 0 or expected_discordant > expected:
+            raise TerminalReanalysisError(
+                "terminal expected discordant root count differs"
+            )
     result = ReanalysisPartition(
         name=name,
         outcomes_bound=outcomes_bound,
@@ -376,6 +395,8 @@ def build_partition(
         generation=np.asarray(generations, dtype=np.int64),
         pair_key=np.asarray(pair_keys, dtype="<i8"),
         seat_swap=np.asarray(seats, dtype=np.int8),
+        expected_roots=expected,
+        expected_discordant_roots=expected_discordant,
         identity_sha256=canonical_sha256({"partition": name, "roots": identities}),
     )
     validate_partition(result)
@@ -385,7 +406,7 @@ def build_partition(
 def validate_partition(data: ReanalysisPartition) -> None:
     rows = len(data.roots)
     entries = len(data.actions)
-    expected = EXPECTED_PARTITION_ROOTS.get(data.name)
+    expected = data.expected_roots
     arrays = (
         data.chosen_entry,
         data.advantage,
@@ -431,10 +452,14 @@ def validate_partition(data: ReanalysisPartition) -> None:
     if not np.allclose(probability_sum, 1.0, rtol=0.0, atol=1e-12):
         raise TerminalReanalysisError("terminal behavior rows do not sum to one")
     discordant = int(np.count_nonzero(data.advantage))
-    if data.outcomes_bound and discordant != EXPECTED_DISCORDANT_ROOTS[data.name]:
+    if (
+        data.outcomes_bound
+        and data.expected_discordant_roots is not None
+        and discordant != data.expected_discordant_roots
+    ):
         raise TerminalReanalysisError(
             f"terminal discordant roots differ: {discordant}/"
-            f"{EXPECTED_DISCORDANT_ROOTS[data.name]}"
+            f"{data.expected_discordant_roots}"
         )
 
 

@@ -1533,6 +1533,11 @@ constexpr std::string_view kRapidV36RolloutInputContract =
     "rapid-v36-onestep-prefix-terminal-rollout-input-v1";
 constexpr std::string_view kRapidV36RolloutOutputContract =
     "rapid-v36-onestep-prefix-terminal-rollout-output-v1";
+constexpr int kRapidV37OneStepDecisionLimit = 2;
+constexpr std::string_view kRapidV37RolloutInputContract =
+    "rapid-v37-two-onestep-prefix-terminal-rollout-input-v1";
+constexpr std::string_view kRapidV37RolloutOutputContract =
+    "rapid-v37-two-onestep-prefix-terminal-rollout-output-v1";
 
 struct RapidV36World {
   std::string serialization;
@@ -1643,24 +1648,27 @@ void AdvanceRapidV36Chance(open_spiel::State& state,
   }
 }
 
-Json RunRapidV36OneStepTerminalRollout(
-    const std::map<std::string, std::string>& arguments) {
+Json RunRapidOneStepPrefixTerminalRollout(
+    const std::map<std::string, std::string>& arguments,
+    std::string_view expected_input_contract,
+    std::string_view output_contract, int onestep_decision_limit) {
   const auto started = std::chrono::steady_clock::now();
   const std::filesystem::path input_path = Required(arguments, "input");
   const std::filesystem::path bundle_path = Required(arguments, "policy-bundle");
-  const Json input = ReadJsonFile(input_path, "Rapid v36 rollout input");
+  const Json input =
+      ReadJsonFile(input_path, "Rapid OneStep prefix rollout input");
   RequireExactJsonKeys(input,
                        {"contract_id", "onestep_decision_limit", "roots",
                         "run_seed", "schema_version", "worker_threads"},
-                       "Rapid v36 rollout input");
-  if (input.at("contract_id") != kRapidV36RolloutInputContract ||
+                       "Rapid OneStep prefix rollout input");
+  if (input.at("contract_id") != expected_input_contract ||
       input.at("schema_version") != 1 ||
       input.at("run_seed") != protocol::kRapidV34TerminalChanceRunSeed ||
       input.at("worker_threads") != kRapidV36WorkerThreads ||
-      input.at("onestep_decision_limit") !=
-          kRapidV36OneStepDecisionLimit ||
+      input.at("onestep_decision_limit") != onestep_decision_limit ||
       !input.at("roots").is_array() || input.at("roots").empty()) {
-    throw std::runtime_error("Rapid v36 rollout input contract differs");
+    throw std::runtime_error(
+        "Rapid OneStep prefix rollout input contract differs");
   }
   if (std::thread::hardware_concurrency() < kRapidV36WorkerThreads) {
     throw std::runtime_error("Rapid v36 requires 20 worker CPUs");
@@ -1749,7 +1757,7 @@ Json RunRapidV36OneStepTerminalRollout(
                                maximum_history_length);
           while (!result.state->IsTerminal() &&
                  result.onestep_decisions <
-                     kRapidV36OneStepDecisionLimit) {
+                     static_cast<std::uint64_t>(onestep_decision_limit)) {
             AdvanceRapidV36Chance(*result.state, world,
                                   result.chance_ordinal, result.transitions,
                                   maximum_game_length, maximum_history_length,
@@ -2028,14 +2036,14 @@ Json RunRapidV36OneStepTerminalRollout(
   const double elapsed = std::chrono::duration<double>(
                              std::chrono::steady_clock::now() - started)
                              .count();
-  return {{"contract_id", kRapidV36RolloutOutputContract},
+  return {{"contract_id", output_contract},
           {"schema_version", 1},
           {"terminal_returns", std::move(terminal_returns)},
           {"terminal_reasons", std::move(terminal_reasons)},
           {"metrics",
            {{"trajectories", jobs.size()},
             {"worker_threads", kRapidV36WorkerThreads},
-            {"onestep_decision_limit", kRapidV36OneStepDecisionLimit},
+            {"onestep_decision_limit", onestep_decision_limit},
             {"onestep_decisions", onestep_decisions},
             {"parent_policy_decisions", parent_policy_decisions},
             {"parent_inference_batches", inference_batches},
@@ -3702,7 +3710,23 @@ int main(int argc, char** argv) {
     }
     if (mode && *mode == "rapid-v36-onestep-prefix-terminal-rollout") {
       CheckArgumentNames(arguments, {"mode", "input", "policy-bundle"});
-      std::cout << RunRapidV36OneStepTerminalRollout(arguments).dump()
+      std::cout
+          << RunRapidOneStepPrefixTerminalRollout(
+                 arguments, kRapidV36RolloutInputContract,
+                 kRapidV36RolloutOutputContract,
+                 kRapidV36OneStepDecisionLimit)
+                 .dump()
+          << '\n';
+      return 0;
+    }
+    if (mode && *mode == "rapid-v37-two-onestep-prefix-terminal-rollout") {
+      CheckArgumentNames(arguments, {"mode", "input", "policy-bundle"});
+      std::cout
+          << RunRapidOneStepPrefixTerminalRollout(
+                 arguments, kRapidV37RolloutInputContract,
+                 kRapidV37RolloutOutputContract,
+                 kRapidV37OneStepDecisionLimit)
+                 .dump()
                 << '\n';
       return 0;
     }
