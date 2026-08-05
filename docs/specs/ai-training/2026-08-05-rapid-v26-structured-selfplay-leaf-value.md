@@ -2,7 +2,8 @@
 
 ## 状态与目标
 
-状态：**PRE-REGISTERED / NOT RUN**。
+状态：**NO-GO**。正式结果见
+[Rapid v26 audit NO-GO 报告](../../reports/ai-training/2026-08-05-rapid-v26-structured-selfplay-leaf-value-no-go.md)。
 
 [Rapid v26 development](../../reports/ai-training/2026-08-05-rapid-v26-structured-selfplay-value-development.md)
 首次在完整 g1–g4 control games 上得到明显优于 zero/simple baseline 的自博弈
