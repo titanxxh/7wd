@@ -216,6 +216,32 @@ class LateSampledBeliefMCCFRProbeTest(unittest.TestCase):
                 elapsed_seconds=contract.FIRST_PROGRESS_DEADLINE_SECONDS,
             )
 
+    def test_first_runner_timeout_is_capped_by_first_progress_budget(self):
+        with patch.object(probe.time, "monotonic", return_value=100.0):
+            self.assertEqual(
+                probe._runner_timeout(
+                    formal_started=50.0,
+                    repetition=1,
+                    root_index=0,
+                ),
+                10,
+            )
+            self.assertEqual(
+                probe._runner_timeout(
+                    formal_started=50.0,
+                    repetition=2,
+                    root_index=0,
+                ),
+                550,
+            )
+        with patch.object(probe.time, "monotonic", return_value=109.5):
+            with self.assertRaises(probe.LateSampledBeliefMCCFRProbeError):
+                probe._runner_timeout(
+                    formal_started=50.0,
+                    repetition=1,
+                    root_index=0,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

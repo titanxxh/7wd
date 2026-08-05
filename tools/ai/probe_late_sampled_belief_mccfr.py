@@ -401,6 +401,20 @@ def _remaining_timeout(formal_started: float) -> int:
     return remaining
 
 
+def _runner_timeout(*, formal_started: float, repetition: int, root_index: int) -> int:
+    total_remaining = _remaining_timeout(formal_started)
+    if repetition != 1 or root_index != 0:
+        return total_remaining
+    first_remaining = math.floor(
+        formal_started + FIRST_PROGRESS_DEADLINE_SECONDS - time.monotonic()
+    )
+    if first_remaining < 1:
+        raise LateSampledBeliefMCCFRProbeError(
+            "v38 first-root hard deadline is exhausted"
+        )
+    return min(total_remaining, first_remaining)
+
+
 def _require_first_progress(
     *, repetition: int, root_index: int, elapsed_seconds: float
 ) -> None:
@@ -696,7 +710,11 @@ def _run_once(
             scratch_path=scratch_root
             / f"repetition-{repetition}-root-{root_index:02d}.json",
             build_root=build_root,
-            timeout_seconds=_remaining_timeout(formal_started),
+            timeout_seconds=_runner_timeout(
+                formal_started=formal_started,
+                repetition=repetition,
+                root_index=root_index,
+            ),
         )
         roots.append(root)
         progress = time.monotonic() - formal_started
@@ -846,7 +864,9 @@ def run_qualification(*, output: Path, build_root: Path) -> int:
     building = output.with_name(f"{output.name}.building-{os.getpid()}")
     if building.exists():
         raise LateSampledBeliefMCCFRProbeError("stale v38 building root exists")
-    building.mkdir(parents=True, mode=0o700)
+    output.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    output.parent.chmod(0o700)
+    building.mkdir(mode=0o700)
     building.chmod(0o700)
     try:
         pair_split = v34._sealed_json(
