@@ -91,9 +91,10 @@ perfect-information merge、跨 world 泄露或 source-world 特判。
 
 ## Lazy game 与 MCCFR 合同
 
-新增独立 `duel_mccfr_probe_runner`，输入每个 root 的 16 个 serialized worlds 与 source
-behavior。游戏只缓存 root world bytes；选择 chance world 后按需 clone/apply 原
-`DuelState`，绝不预展开或缓存全树。
+新增独立 `duel_mccfr_probe_runner`，输入每个 root 的 16 个 serialized worlds，不接收
+source behavior。游戏只缓存 root world bytes；选择 chance world 后按需 clone/apply 原
+`DuelState`，绝不预展开或缓存全树。source behavior 只由 Python 保留，并在 runner
+返回三个冻结 final policies 后参与比较。
 
 每个 root 独立运行 solver seeds `[11,23,37]`：
 
