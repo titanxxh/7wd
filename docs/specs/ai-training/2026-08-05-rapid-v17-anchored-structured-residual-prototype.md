@@ -1,12 +1,13 @@
 # Rapid v17：基线锚定的结构化 logit residual 原型
 
 状态：v1 为启动 import `INVALID`；v2 在 residual 前被不可移植的跨脚本逐 bit
-pretrain hash 门判 `INVALID`，两次均没有候选指标。已授权以行为等价替换该错误
-身份门的 v3 精确重试；其余配方不变。不授权 audit payload、新强度 root 或正式
-候选。证据见
+pretrain hash 门判 `INVALID`；v3 的 pretrain 行为门失败，但失败载荷遗漏实际
+control 数值。三次均没有候选指标。已授权只补充失败诊断字段的 v4 精确重试；
+其余配方/门/容差不变。不授权 audit payload、新强度 root 或正式候选。证据见
 `docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v1-import-invalid.md`
 与
-`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v2-pretrain-invalid.md`。
+`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v2-pretrain-invalid.md`、
+`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v3-behavior-invalid.md`。
 
 ## 决策
 

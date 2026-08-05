@@ -393,7 +393,10 @@ def _run_once(
     pretrain_state_sha256 = semantic_state_sha256(structured.state_dict())
     pretrain_control = _evaluate_control(compiled_structured, controls)
     if not _pretrain_control_matches(pretrain_control):
-        raise StructuredProbeError("anchored pretrain behavior differs")
+        raise StructuredProbeError(
+            "anchored pretrain behavior differs: "
+            + json.dumps(pretrain_control, sort_keys=True)
+        )
 
     parent = _load_bundle_model(PARENT_BUNDLE).to(device).eval()
     model = AnchoredStructuredPolicy(parent, structured).to(device)
