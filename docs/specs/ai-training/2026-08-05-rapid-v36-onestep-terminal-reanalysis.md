@@ -1,6 +1,18 @@
 # Rapid v36：四决策 OneStep 前缀信息集终局重分析
 
-状态：**PREREGISTERED / DEVELOPMENT NOT RUN**。
+状态：**CLOSED / RUNTIME INVALID / NO EFFECT READ**。
+
+正式运行在 clean source `9b77a4d543141595924b8580b90cf263a1f96bab` 上按本页合同
+启动。repetition 1 首根在 `5.245457228 s` 完成，但其余 511 roots 的 20 路
+OneStep 前缀在约 `1,794 s` 后才进入 CUDA parent 加载，已经不可能满足两次完整运行
+`<1800 s` 的总门；随后 runner 报 CUDA OOM。总容器 elapsed 达到 `1,872 s` 时被按
+冻结 deadline 终止，Python exception 清理了唯一 building root。
+
+C++ runner 没有返回 terminal payload，因此 probe 没有执行 `_contexts_to_roots`、
+`fit_tilt_scale`、`_read_outcomes`、Q/gain/bootstrap 或任一效果 gate。没有正式
+`report.json`，最终 output root 不存在；recovery heldout、fresh strength、Selection、
+Validation 与 Test 均未读取。该 INVALID 只证明“四决策×512 roots×双跑 + 全部中间
+state 同驻留”的 runtime/memory 实现不可行，不提供 GO/NO-GO 强度证据。
 
 ## 目的与独立机制
 
