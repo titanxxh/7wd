@@ -2,7 +2,13 @@
 
 ## 状态与问题
 
-状态：**PRE-REGISTERED / NOT RUN**。
+状态：**NO-GO**。正式结果见
+[Rapid v25 confirmation NO-GO 报告](../../reports/ai-training/2026-08-05-rapid-v25-group-centered-age-family-prior-no-go.md)。
+
+两次 update 复算逐 bit 一致；首次读取的 64 个 confirmation groups 得到正且不跨
+0 的 group bootstrap CI，两个座位、age 2/3、NLL、KL 与零 argmax 变化门全部通过。
+唯一实质失败是 macro outcome gain `0.000412079 < 0.0005`，因此没有写 delta、读取
+strength roots 或创建 bundle。本页后续内容保留为运行前冻结合同。
 
 Rapid v24 的常量 family bias 在 decision-micro、两个座位和 age 2/3 上都有正真人
 outcome signal，但独立 group CI 跨 0 且 top-action accuracy 回退过大。v25 不扫描
