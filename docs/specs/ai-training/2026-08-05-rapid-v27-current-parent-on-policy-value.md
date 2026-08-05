@@ -66,6 +66,10 @@ Stage A output：
 
 `artifacts/ai-training/rapid-v27-current-parent-on-policy-value/stage-a-v1`
 
+固定 Stage A probe output：
+
+`artifacts/ai-training/rapid-v27-current-parent-on-policy-value/stage-a-probe-v1`
+
 必须保留 private raw JSONL、training shard 和 mode `0600` manifest；构建失败保留
 `.building-*` 只作 failure evidence，不得把 partial games 当训练数据。不得 resume
 单局、替换失败 root 或增加 games。
