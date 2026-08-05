@@ -53,10 +53,13 @@ development control B `[104,128)`。A 是旧 development control，B 已被 v26
 读取，二者都明确标为 consumed development，不能提供 independent confirmation。
 同 root 两盘、两个 actor 和一盘内全部 decision 永不拆分。
 
-预注册前只完成一次不计算 feature/prediction/模型指标的标签可用性审计：update/A/B
-分别有 `176/40/37` 个 discordant roots，按下述阶段合同形成 `2577/598/532`
-个 common contrasts；age 2+3 contrasts 分别为 `150/36/24`。这些固定计数只证明
-配方可执行，不授权修改后续门槛。
+预注册前只完成一次不计算 prediction/模型指标的标签可用性审计。原提交
+`3fa0f67` 的临时计数脚本错误地把 18,134 维 information-state 文件按 1,236 维
+stride memmap；discordant-root 计数不受影响，但 age/phase contrast 计数无效。正式
+extractor 在读取任何模型效果前发现并修正该完整性错误：update/A/B 分别有
+`176/40/37` 个 discordant roots，按下述阶段合同形成 `5136/1201/1076` 个 common
+contrasts；age 2+3 contrasts 分别为 `2517/609/524`。算法、权重、模型、baseline
+和全部 GO 门均未改变。这些固定计数只证明配方可执行，不授权修改后续门槛。
 
 禁止读取或生成 replay、新 self-play、旧 strength payload、recovery supervised
 heldout、Screen、Confirmation、Replication、Selection、Validation 或 Test roots。
