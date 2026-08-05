@@ -6,6 +6,7 @@ import json
 import math
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -74,6 +75,9 @@ ENDPOINTS = (1, 2, 4, 8, 16, 32, 64)
 RESIDUAL_LEARNING_RATE = 1.0e-4
 SCALE_LEARNING_RATE = 5.0e-2
 REFERENCE_KL_WEIGHT = 4.0
+EXPERT_LOSS_WEIGHT = 0.5
+PREFERENCE_LOSS_WEIGHT = 0.5
+PREFERENCE_STREAM = "anchored-structured-prototype-v1:teacher-update"
 WEIGHT_DECAY = 1.0e-4
 GRADIENT_CLIP = 1.0
 FIRST_PROGRESS_DEADLINE_SECONDS = 45
@@ -109,6 +113,41 @@ EXPECTED_PRETRAIN_CONTROL = {
         "samples": 2_048,
     },
 }
+
+
+@dataclass(frozen=True)
+class AnchoredStructuredProbeRecipe:
+    contract_id: str
+    expert_loss_weight: float
+    preference_loss_weight: float
+    preference_stream: str
+    verdict_subject: str
+
+    def __post_init__(self) -> None:
+        if (
+            not self.contract_id
+            or not self.preference_stream
+            or not self.verdict_subject
+        ):
+            raise ValueError("anchored probe recipe strings must be non-empty")
+        if self.expert_loss_weight <= 0.0 or self.preference_loss_weight <= 0.0:
+            raise ValueError("anchored probe loss weights must be positive")
+        if not math.isclose(
+            self.expert_loss_weight + self.preference_loss_weight,
+            1.0,
+            rel_tol=0.0,
+            abs_tol=1.0e-12,
+        ):
+            raise ValueError("anchored probe loss weights must sum to one")
+
+
+DEFAULT_PROBE_RECIPE = AnchoredStructuredProbeRecipe(
+    contract_id=PROBE_CONTRACT_ID,
+    expert_loss_weight=EXPERT_LOSS_WEIGHT,
+    preference_loss_weight=PREFERENCE_LOSS_WEIGHT,
+    preference_stream=PREFERENCE_STREAM,
+    verdict_subject="anchored structured residual",
+)
 
 
 def _finite_metrics(value: Mapping[str, object]) -> bool:
@@ -211,6 +250,19 @@ def _reference_divergence(
         parent_log_probability.exp()
         * (parent_log_probability - candidate_log_probability)
     ).sum(dim=1)
+
+
+def _residual_objective(
+    expert_loss: torch.Tensor,
+    preference_loss: torch.Tensor,
+    reference_kl: torch.Tensor,
+    recipe: AnchoredStructuredProbeRecipe,
+) -> torch.Tensor:
+    return (
+        recipe.expert_loss_weight * expert_loss
+        + recipe.preference_loss_weight * preference_loss
+        + REFERENCE_KL_WEIGHT * reference_kl
+    )
 
 
 def _evaluate_candidate(
@@ -337,6 +389,7 @@ def _run_once(
     device: torch.device,
     repetition: int,
     probe_started: float,
+    recipe: AnchoredStructuredProbeRecipe,
 ) -> dict[str, object]:
     torch.manual_seed(RUN_SEED)
     torch.cuda.manual_seed_all(RUN_SEED)
@@ -438,7 +491,7 @@ def _run_once(
             partition="update",
             start_counter=update * PREFERENCE_ROWS_PER_GENERATION,
             rows_per_generation=PREFERENCE_ROWS_PER_GENERATION,
-            stream="anchored-structured-prototype-v1:teacher-update",
+            stream=recipe.preference_stream,
         )
         preference = preferences.batch(rows)
         information = torch.cat(
@@ -475,10 +528,11 @@ def _run_once(
             _to_device(preference.preference_mask, device),
         )
         reference_kl = _reference_divergence(reference, candidate).mean()
-        total = (
-            0.5 * expert_loss
-            + 0.5 * preference_loss
-            + REFERENCE_KL_WEIGHT * reference_kl
+        total = _residual_objective(
+            expert_loss,
+            preference_loss,
+            reference_kl,
+            recipe,
         )
         total.backward()
         gradient_norm = torch.nn.utils.clip_grad_norm_(
@@ -565,11 +619,12 @@ def _reproducible_view(run: Mapping[str, object]) -> dict[str, object]:
     }
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--output", type=Path, required=True)
-    arguments = parser.parse_args()
-    output = arguments.output.resolve()
+def run_probe(
+    *,
+    output: Path,
+    recipe: AnchoredStructuredProbeRecipe = DEFAULT_PROBE_RECIPE,
+) -> int:
+    output = output.resolve()
     if output.exists():
         raise StructuredProbeError("anchored prototype output already exists")
     started = time.monotonic()
@@ -610,11 +665,12 @@ def main() -> int:
                     device=device,
                     repetition=repetition,
                     probe_started=started,
+                    recipe=recipe,
                 )
             )
     except Exception as error:
         failure = {
-            "contract_id": PROBE_CONTRACT_ID,
+            "contract_id": recipe.contract_id,
             "schema_version": 1,
             "error_type": type(error).__name__,
             "error": str(error),
@@ -627,7 +683,7 @@ def main() -> int:
     reproducible = _reproducible_view(runs[0]) == _reproducible_view(runs[1])
     passed = reproducible and runs[0]["selected"] is not None
     report: dict[str, object] = {
-        "contract_id": PROBE_CONTRACT_ID,
+        "contract_id": recipe.contract_id,
         "schema_version": 1,
         **source,
         "inputs": {
@@ -659,6 +715,9 @@ def main() -> int:
             "residual_updates": RESIDUAL_UPDATES,
             "mixed_expert_batch_size": MIXED_EXPERT_BATCH_SIZE,
             "mixed_preference_batch_size": MIXED_PREFERENCE_BATCH_SIZE,
+            "expert_loss_weight": recipe.expert_loss_weight,
+            "preference_loss_weight": recipe.preference_loss_weight,
+            "preference_stream": recipe.preference_stream,
             "residual_learning_rate": RESIDUAL_LEARNING_RATE,
             "scale_learning_rate": SCALE_LEARNING_RATE,
             "maximum_residual_scale": MAX_RESIDUAL_SCALE,
@@ -680,15 +739,22 @@ def main() -> int:
         },
         "verdict": "GO" if passed else "NO-GO",
         "reason": (
-            "anchored structured residual passed historical development gates"
+            f"{recipe.verdict_subject} passed historical development gates"
             if passed
-            else "anchored structured residual failed a historical development gate"
+            else f"{recipe.verdict_subject} failed a historical development gate"
         ),
     }
     report["report_sha256"] = semantic_sha256(report)
     _write_json_once(output / "report.json", report)
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, required=True)
+    arguments = parser.parse_args()
+    return run_probe(output=arguments.output)
 
 
 if __name__ == "__main__":
