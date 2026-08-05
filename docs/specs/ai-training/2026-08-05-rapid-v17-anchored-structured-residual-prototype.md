@@ -2,14 +2,17 @@
 
 状态：v1 为启动 import `INVALID`；v2 在 residual 前被不可移植的跨脚本逐 bit
 pretrain hash 门判 `INVALID`；v3 的 pretrain 行为门失败且遗漏实际数值；v4
-证明差异仅为连续指标 `<3.9e-5` 与一个 top-1 样本。四次均没有候选指标。已在
-候选前冻结数值等价容差并授权 v5 精确重试；其余配方/候选门不变。不授权 audit
-payload、新强度 root 或正式候选。证据见
+证明差异仅为连续指标 `<3.9e-5` 与一个 top-1 样本。四次均没有候选指标。v5
+按预注册容差完成两次逐字段精确复现，64-update endpoint 已通过全部 teacher、
+accuracy、KL 与改动率门，但 BGA NLL 增量 `0.0024301` 超过冻结上限 `0.002`，
+因此为 `NO-GO`。不授权 audit payload、新强度 root 或正式候选。证据见
 `docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v1-import-invalid.md`
 与
 `docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v2-pretrain-invalid.md`、
 `docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v3-behavior-invalid.md`、
-`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v4-diagnostic-invalid.md`。
+`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v4-diagnostic-invalid.md`
+与
+`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v5-no-go.md`。
 
 ## 决策
 
