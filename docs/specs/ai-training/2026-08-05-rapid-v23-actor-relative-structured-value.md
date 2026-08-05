@@ -125,11 +125,12 @@ baseline 参数只从 update macro weight 拟合，再原样应用到 control/au
 3. age × absolute actor；
 4. 当前 actor 是否为 game starter；
 5. age × starter relation；
-6. absolute actor × age × starter relation。
-
-每个 view 的 `best_simple_mse` 取六者最低 MSE，`best_simple_auc` 取六者最高 AUC。
-这使候选不能只利用约 56% 的真人先手优势通过。baseline 缺 cell、模型只输出 starter
-常量或任一 AUC 子组缺正负标签均为 Invalid。
+现有 capture 的 game starter 全部规范化为 engine seat 0，因此 absolute actor 与
+starter relation 在本 corpus 上等价，`age × actor` 与 `age × starter relation` 也
+等价；不得构造必然含空 cell 的三阶交互 baseline。每个 view 的
+`best_simple_mse` 取上述五者最低 MSE，`best_simple_auc` 取五者最高 AUC。这使候选
+不能只利用约 56% 的真人先手优势通过。任一实际需要的 baseline cell 缺失、模型只
+输出 starter 常量或任一 AUC 子组缺正负标签均为 Invalid。
 
 ## Control GO gate
 
