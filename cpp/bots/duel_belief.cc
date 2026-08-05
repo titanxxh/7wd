@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <set>
@@ -499,6 +500,32 @@ std::vector<WeightedWorld> DuelBeliefSampler::Sample(
   const double weight = 1.0 / static_cast<double>(worlds.size());
   for (WeightedWorld& world : worlds) world.weight = weight;
   return worlds;
+}
+
+std::unique_ptr<State> DuelState::ResampleFromInfostate(
+    int player_id, std::function<double()> rng) const {
+  if (player_id != CurrentPlayer()) {
+    throw std::invalid_argument(
+        "belief resampling requires the acting player");
+  }
+  if (!rng) {
+    throw std::invalid_argument("belief resampling requires an RNG");
+  }
+  std::vector<WeightedWorld> worlds =
+      DuelBeliefSampler().Sample(*this, player_id, kBeliefWorldLimit);
+  const double unit = rng();
+  if (!std::isfinite(unit) || unit < 0.0 || unit >= 1.0) {
+    throw std::invalid_argument(
+        "belief resampling RNG must return a value in [0, 1)");
+  }
+  double cumulative = 0.0;
+  for (std::size_t index = 0; index < worlds.size(); ++index) {
+    cumulative += worlds[index].weight;
+    if (unit < cumulative || index + 1 == worlds.size()) {
+      return std::move(worlds[index].state);
+    }
+  }
+  throw std::logic_error("belief resampling did not select a world");
 }
 
 std::uint64_t BeliefHash(std::span<const WeightedWorld> worlds) {

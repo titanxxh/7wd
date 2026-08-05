@@ -71,6 +71,38 @@ class RegistrationTest(unittest.TestCase):
                 state.information_state_tensor(player),
             )
 
+    def test_information_state_resampling_contract(self):
+        game = pyspiel.load_game("seven_wonders_duel")
+        state = game.new_initial_state()
+        while state.is_chance_node():
+            state.apply_action(state.chance_outcomes()[0][0])
+
+        player = state.current_player()
+        calls = 0
+
+        def rng():
+            nonlocal calls
+            calls += 1
+            return 0.625
+
+        sampled = state.resample_from_infostate(player, rng)
+        self.assertEqual(calls, 1)
+        self.assertEqual(sampled.current_player(), player)
+        self.assertEqual(sampled.legal_actions(), state.legal_actions())
+        self.assertEqual(
+            sampled.information_state_string(player),
+            state.information_state_string(player),
+        )
+        self.assertEqual(
+            sampled.information_state_tensor(player),
+            state.information_state_tensor(player),
+        )
+
+        with self.assertRaises(ValueError):
+            state.resample_from_infostate(1 - player, lambda: 0.5)
+        with self.assertRaises(ValueError):
+            state.resample_from_infostate(player, lambda: 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <set>
 #include <string>
@@ -26,6 +27,16 @@ void Check(bool condition) {
     std::cerr << "check failed\n";
     std::exit(1);
   }
+}
+
+template <typename Function>
+void CheckThrows(Function function) {
+  try {
+    function();
+  } catch (const std::exception&) {
+    return;
+  }
+  Check(false);
 }
 
 void CheckNoOwnPrivateActionSkeleton(const game::DuelState& state,
@@ -118,6 +129,24 @@ void CheckCounterfactualBelief(
         game::BeliefHash(repeated_worlds));
   Check(game::BeliefHash(left_worlds) ==
         game::BeliefHash(right_worlds));
+
+  int left_rng_calls = 0;
+  int right_rng_calls = 0;
+  const std::string left_sample =
+      left->ResampleFromInfostate(pair.viewer, [&] {
+            ++left_rng_calls;
+            return 0.625;
+          })
+          ->Serialize();
+  const std::string right_sample =
+      right->ResampleFromInfostate(pair.viewer, [&] {
+             ++right_rng_calls;
+             return 0.625;
+           })
+          ->Serialize();
+  Check(left_rng_calls == 1);
+  Check(right_rng_calls == 1);
+  Check(left_sample == right_sample);
 }
 
 void CheckHiddenOpponentKnowledgeIsCanonical(
@@ -211,6 +240,53 @@ void CheckCardinality(const game::DuelState& state,
   Check(std::abs(total_weight - 1.0L) <= 1e-12L);
 }
 
+void CheckResamplingBoundaries(const game::DuelState& state) {
+  const open_spiel::Player player = state.CurrentPlayer();
+  const game::DuelBeliefSampler sampler;
+  const std::vector<game::WeightedWorld> worlds =
+      sampler.Sample(state, player);
+  Check(worlds.size() >= 2);
+
+  int calls = 0;
+  const auto sample = [&](double unit) {
+    return state.ResampleFromInfostate(player, [&] {
+      ++calls;
+      return unit;
+    });
+  };
+  Check(sample(0.0)->Serialize() == worlds.front().state->Serialize());
+  Check(sample(std::nextafter(1.0, 0.0))->Serialize() ==
+        worlds.back().state->Serialize());
+  const double first_boundary = worlds.front().weight;
+  Check(sample(first_boundary)->Serialize() ==
+        worlds[1].state->Serialize());
+  Check(calls == 3);
+
+  CheckThrows([&] {
+    static_cast<void>(state.ResampleFromInfostate(
+        player, [] { return -0.001; }));
+  });
+  CheckThrows([&] {
+    static_cast<void>(state.ResampleFromInfostate(
+        player, [] { return 1.0; }));
+  });
+  CheckThrows([&] {
+    static_cast<void>(state.ResampleFromInfostate(
+        player, [] { return std::numeric_limits<double>::quiet_NaN(); }));
+  });
+  CheckThrows([&] {
+    static_cast<void>(state.ResampleFromInfostate(
+        player, [] { return std::numeric_limits<double>::infinity(); }));
+  });
+  CheckThrows([&] {
+    static_cast<void>(state.ResampleFromInfostate(
+        1 - player, [] { return 0.5; }));
+  });
+  CheckThrows([&] {
+    static_cast<void>(state.ResampleFromInfostate(player, {}));
+  });
+}
+
 void CheckDistinctInformationChangesBelief(
     const game::DuelState& state) {
   std::unique_ptr<open_spiel::State> changed_base = state.Clone();
@@ -271,6 +347,27 @@ void CheckCompleteGameBeliefs(
       Check(!worlds.empty());
       Check(worlds.size() <= game::kBeliefWorldLimit);
       const std::vector<open_spiel::Action> legal = state->LegalActions();
+      int rng_calls = 0;
+      const std::unique_ptr<open_spiel::State> sampled =
+          duel_state.ResampleFromInfostate(player, [&] {
+            ++rng_calls;
+            return 0.625;
+          });
+      Check(rng_calls == 1);
+      Check(sampled->CurrentPlayer() == player);
+      Check(sampled->LegalActions() == legal);
+      Check(sampled->InformationStateString(player) ==
+            state->InformationStateString(player));
+      Check(sampled->InformationStateTensor(player) ==
+            state->InformationStateTensor(player));
+      const std::string sampled_serialization = sampled->Serialize();
+      Check(std::any_of(
+          worlds.begin(), worlds.end(), [&](const game::WeightedWorld& world) {
+            return world.state->Serialize() == sampled_serialization;
+          }));
+      const std::unique_ptr<open_spiel::State> restored =
+          game->DeserializeState(sampled_serialization);
+      Check(restored->Serialize() == sampled_serialization);
       const std::uint64_t word = protocol::PolicyWord(
           root_seed, player, 0x554E49464F524D01ULL,
           decisions[player]++);
@@ -278,6 +375,10 @@ void CheckCompleteGameBeliefs(
     }
     state->ApplyAction(action);
   }
+  CheckThrows([&] {
+    static_cast<void>(state->ResampleFromInfostate(
+        0, [] { return 0.5; }));
+  });
 }
 
 }
@@ -297,6 +398,10 @@ int main() {
             duel_initial.InformationStateString(0)));
   Check(game::KnowledgeHash(duel_initial, 0) !=
         game::KnowledgeHash(duel_initial, 1));
+  CheckThrows([&] {
+    static_cast<void>(duel_initial.ResampleFromInfostate(
+        0, [] { return 0.5; }));
+  });
 
   const std::vector<testing::DuelSubgameFixture> fixtures{
       testing::BuildAgeThreeHiddenBuildingFixture(game),
@@ -336,6 +441,7 @@ int main() {
           game, {{{game::MaterialKind::kBuilding, 2},
                   {game::MaterialKind::kBuilding, 3}}});
   CheckCardinality(*two_worlds, 2);
+  CheckResamplingBoundaries(*two_worlds);
   CheckDistinctInformationChangesBelief(*two_worlds);
   const std::unique_ptr<game::DuelState> sixteen_worlds =
       BuildCardinalityFixture(
@@ -349,6 +455,7 @@ int main() {
            {{game::MaterialKind::kWonder, 1},
             {game::MaterialKind::kWonder, 2}}});
   CheckCardinality(*sixteen_worlds, 16);
+  CheckResamplingBoundaries(*sixteen_worlds);
   const std::unique_ptr<game::DuelState> sampled_worlds =
       BuildCardinalityFixture(
           game,
@@ -364,4 +471,7 @@ int main() {
        ++root_seed) {
     CheckCompleteGameBeliefs(game, root_seed);
   }
+  // This seed is independently frozen by duel_trajectory_test as exercising
+  // every base, Pantheon, and Agora mechanism in one complete game.
+  CheckCompleteGameBeliefs(game, 100000);
 }

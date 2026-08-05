@@ -5,6 +5,7 @@
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -521,6 +522,8 @@ class DuelState final : public State {
   NodeKind CurrentNodeKind() const { return data_.current.kind; }
   std::vector<double> Returns() const override;
   std::unique_ptr<State> Clone() const override;
+  std::unique_ptr<State> ResampleFromInfostate(
+      int player_id, std::function<double()> rng) const override;
   std::string Serialize() const override;
   std::string ObservationString(Player player) const override;
   void ObservationTensor(Player player,

@@ -25,6 +25,7 @@ seven_wonders_duel_add_openspiel()
 target_sources(
   games
   PRIVATE
+    cpp/bots/duel_belief.cc
     cpp/game/duel_rules.cc
     cpp/game/seven_wonders_duel.cc
     cpp/generated/action_registry.cc
@@ -53,6 +54,7 @@ function(add_duel_test target source)
   add_executable(
     "${target}"
     "${source}"
+    cpp/bots/duel_belief.cc
     cpp/game/duel_rules.cc
     cpp/game/seven_wonders_duel.cc
     cpp/generated/action_registry.cc
@@ -95,7 +97,6 @@ add_duel_test(
 target_sources(
   duel_evaluation_protocol_test
   PRIVATE
-    cpp/bots/duel_belief.cc
     cpp/bots/duel_bots.cc
     cpp/bots/duel_heuristic.cc
 )
@@ -103,7 +104,6 @@ add_duel_test(duel_belief_test cpp/tests/duel_belief_test.cc)
 target_sources(
   duel_belief_test
   PRIVATE
-    cpp/bots/duel_belief.cc
     cpp/testing/duel_subgame.cc
     cpp/testing/duel_subgame_fixtures.cc
 )
@@ -111,7 +111,6 @@ add_duel_test(duel_bot_test cpp/tests/duel_bot_test.cc)
 target_sources(
   duel_bot_test
   PRIVATE
-    cpp/bots/duel_belief.cc
     cpp/bots/duel_bots.cc
     cpp/bots/duel_heuristic.cc
     cpp/testing/duel_subgame.cc

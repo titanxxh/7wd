@@ -441,6 +441,34 @@ CanonicalPreparedRootSignature(const duel::DuelState &state,
   return std::move(evidence.signature);
 }
 
+void CheckResamplingContract(const duel::DuelState &state,
+                             open_spiel::Player viewer,
+                             const PreparedRootEvidence &evidence) {
+  int rng_calls = 0;
+  const std::unique_ptr<open_spiel::State> sampled =
+      state.ResampleFromInfostate(viewer, [&] {
+        ++rng_calls;
+        return 0.625;
+      });
+  Check(rng_calls == 1);
+  Check(sampled->CurrentPlayer() == viewer);
+  Check(sampled->LegalActions() == state.LegalActions());
+  Check(sampled->InformationStateString(viewer) ==
+        state.InformationStateString(viewer));
+  Check(sampled->InformationStateTensor(viewer) ==
+        state.InformationStateTensor(viewer));
+  const std::string serialization = sampled->Serialize();
+  Check(std::any_of(
+      evidence.worlds.begin(), evidence.worlds.end(),
+      [&](const duel::WeightedWorld &world) {
+        return world.state->Serialize() == serialization;
+      }));
+  const std::unique_ptr<open_spiel::State> restored =
+      state.GetGame()->DeserializeState(serialization);
+  Check(restored != nullptr);
+  Check(restored->Serialize() == serialization);
+}
+
 BeliefSignature CanonicalBeliefSignature(const duel::DuelState &state,
                                          open_spiel::Player viewer) {
   PreparedRootSignature signature =
@@ -957,6 +985,7 @@ void AuditBeliefRoot(const duel::DuelState &state, nlohmann::json &summary) {
       state.InformationStateTensor(viewer);
   PreparedRootEvidence baseline_evidence =
       CanonicalPreparedRootEvidence(state, viewer);
+  CheckResamplingContract(state, viewer, baseline_evidence);
   const PreparedRootSignature &baseline = baseline_evidence.signature;
   const std::vector<duel::WeightedWorld> &worlds = baseline_evidence.worlds;
   const nlohmann::json baseline_data =
