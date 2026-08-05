@@ -2,9 +2,11 @@
 
 ## 状态与目标
 
-状态：**DEVELOPMENT PREREGISTERED**。本票只冻结 consumed-data development、后续
-formal 与 fresh-root strength 的单向合同；尚未训练，也没有读取任何新 strength、
-Selection、Validation 或 Test root。
+状态：**CLOSED / DEVELOPMENT NO-GO**。两次完整五折 pipeline 逐字段精确复现，
+但 OOF 与 control/audit potential 都未通过冻结 MSE/std 门，因此按 prerequisite 在
+value 阶段停止；没有产生 TD credit、训练 policy 或读取任何新 strength、Selection、
+Validation、Test root。正式证据见
+[Rapid v30 development NO-GO 报告](../../reports/ai-training/2026-08-05-rapid-v30-crossfit-trajectory-td-policy-no-go.md)。
 
 Rapid v29 把同一真人终局 residual 原样贴到整局每个动作，结果只改善 expert NLL，
 没有跨 group 泛化 outcome gain。v22–v27 又表明，冻结 hidden、固定 ridge 或旧
@@ -197,4 +199,3 @@ RSS、零 illegal/NaN/crash/OOM/fallback/missing/duplicate/identity mismatch。�
 - 任一有效 value/policy/strength 门失败：NO-GO，关闭本 trajectory-TD 配方；
 - 只有输入、代码、环境、确定性、完整性、时限或基础设施失效才是 INVALID；按同一
   冻结合同从全新 output root重跑当前 stage，不得保留训练 state或重复消费 root。
-
