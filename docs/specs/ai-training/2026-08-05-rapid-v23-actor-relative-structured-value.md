@@ -2,7 +2,10 @@
 
 ## 状态与问题
 
-状态：**PRE-REGISTERED / NOT RUN**。
+状态：**正式运行完成 / NO-GO（2026-08-05）**。control decision-micro 全部门通过，
+但独立 group 等权 macro 的 MSE、AUC、actor 1 MSE 门失败；audit/strength 未读。
+验收证据见
+[`2026-08-05-rapid-v23-actor-relative-structured-value-no-go.md`](../../reports/ai-training/2026-08-05-rapid-v23-actor-relative-structured-value-no-go.md)。
 
 Rapid v22 已有效 NO-GO：冻结的 512 维 dense hidden 无法从真人终局监督中学到超过
 先手/age 简单基线的 control 信号。此前残局原型也已关闭在原始 `18,134` 维 dense
