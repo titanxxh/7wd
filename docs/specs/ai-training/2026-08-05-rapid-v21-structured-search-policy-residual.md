@@ -1,9 +1,11 @@
 # Rapid v21：structured search-policy residual distillation
 
-状态：已预注册，尚未实现或执行。Rapid v20 已以 runtime identity/performance
-`GO`、fresh Screen outcome `NO-GO` 关闭；Confirmation、Replication、Selection、
-Validation 与 Test 均保持未读。本票只复用已经存在的 BGA 与 g1–g4 自博弈工件，
-不重新抓取 replay、不生成新逻辑对局。
+状态：Prototype 已完成并机械判定有效 `NO-GO`。两次 repetition 逐字段精确复现，
+但所有 endpoint 均未达到 search visit loss 与 top-1 改善门；formal、Screen、
+Confirmation、Replication、Selection、Validation 与 Test 均保持未读。证据见
+[Rapid v21 Prototype 报告](../../reports/ai-training/2026-08-05-rapid-v21-structured-search-residual-no-go.md)。
+本票只复用了已经存在的 BGA 与 g1–g4 自博弈工件，没有重新抓取 replay 或生成新
+逻辑对局。
 
 ## 决策依据
 
