@@ -1,6 +1,6 @@
 # Rapid v19：bit-exact frozen TorchScript export
 
-状态：已预注册，尚未实现或读取 v19 strength roots。
+状态：实现与合同测试完成；19A 尚未执行，未读取 v19 strength roots。
 
 ## 目的
 

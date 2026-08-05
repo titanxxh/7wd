@@ -913,6 +913,12 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerAnchoredStructuredV1Confirmation;
   if (value == "learner-anchored-structured-v1-replication")
     return protocol::EvaluationSet::kLearnerAnchoredStructuredV1Replication;
+  if (value == "learner-anchored-frozen-v1-screen")
+    return protocol::EvaluationSet::kLearnerAnchoredFrozenV1Screen;
+  if (value == "learner-anchored-frozen-v1-confirmation")
+    return protocol::EvaluationSet::kLearnerAnchoredFrozenV1Confirmation;
+  if (value == "learner-anchored-frozen-v1-replication")
+    return protocol::EvaluationSet::kLearnerAnchoredFrozenV1Replication;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -1006,6 +1012,12 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-anchored-structured-v1-confirmation";
   case protocol::EvaluationSet::kLearnerAnchoredStructuredV1Replication:
     return "learner-anchored-structured-v1-replication";
+  case protocol::EvaluationSet::kLearnerAnchoredFrozenV1Screen:
+    return "learner-anchored-frozen-v1-screen";
+  case protocol::EvaluationSet::kLearnerAnchoredFrozenV1Confirmation:
+    return "learner-anchored-frozen-v1-confirmation";
+  case protocol::EvaluationSet::kLearnerAnchoredFrozenV1Replication:
+    return "learner-anchored-frozen-v1-replication";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:
