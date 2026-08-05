@@ -1,6 +1,6 @@
 # Rapid v20：identity-preserving runtime freeze
 
-状态：已预注册；尚未实现或读取 v20 strength roots。
+状态：20A formal `GO`；尚未读取 v20 Screen roots。
 
 ## 目的
 
