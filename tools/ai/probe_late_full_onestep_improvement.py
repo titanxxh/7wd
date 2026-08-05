@@ -205,12 +205,17 @@ def _canonical_worlds(values: Sequence[str]) -> tuple[tuple[str, ...], tuple[str
     return ordered, tuple(_sha256_text(value) for value in ordered)
 
 
-def _root_context(
+def _root_context_at_branching_offset(
     *,
     game: object,
     descriptor: v34.PairDescriptor,
     source: PolicySourceGeneration,
+    branching_offset: int,
 ) -> RootContext:
+    if branching_offset >= 0:
+        raise LateFullOneStepImprovementProbeError(
+            "v39 branching offset must be negative"
+        )
     seat_swap = int(descriptor.source_game["seat_swap"])
     source_game = source.games.get((descriptor.pair_index, seat_swap))
     if (
@@ -230,12 +235,12 @@ def _root_context(
         - int(source.offsets[row_start + local])
         > 1
     )
-    if len(branching) < 2:
+    if len(branching) < abs(branching_offset):
         raise LateFullOneStepImprovementProbeError(
-            "v39 source has fewer than two branching decisions"
+            "v39 source has too few branching decisions"
         )
-    selected_decision = branching[-2]
-    selected_branching_index = len(branching) - 2
+    selected_decision = branching[branching_offset]
+    selected_branching_index = len(branching) + branching_offset
     raw_path = v34._generation_root(descriptor.generation) / str(
         descriptor.source_game["file"]
     )
@@ -364,6 +369,20 @@ def _root_context(
         worlds=worlds,
         world_sha256=world_hashes,
         world_support_sha256=semantic_sha256(list(world_hashes)),
+    )
+
+
+def _root_context(
+    *,
+    game: object,
+    descriptor: v34.PairDescriptor,
+    source: PolicySourceGeneration,
+) -> RootContext:
+    return _root_context_at_branching_offset(
+        game=game,
+        descriptor=descriptor,
+        source=source,
+        branching_offset=-2,
     )
 
 
