@@ -390,7 +390,7 @@ def _run_once(
     repetition: int,
     probe_started: float,
     recipe: AnchoredStructuredProbeRecipe,
-) -> dict[str, object]:
+) -> tuple[dict[str, object], AnchoredStructuredPolicy]:
     torch.manual_seed(RUN_SEED)
     torch.cuda.manual_seed_all(RUN_SEED)
     structured = create_structured_action_policy().to(device)
@@ -596,7 +596,7 @@ def _run_once(
     ):
         raise StructuredProbeError("anchored prototype missed first-run deadline")
     torch.cuda.synchronize()
-    return {
+    evidence = {
         "repetition": repetition,
         "pretrain_state_sha256": pretrain_state_sha256,
         "pretrain_control": pretrain_control,
@@ -609,6 +609,7 @@ def _run_once(
         "elapsed_seconds": time.monotonic() - started,
         "peak_cuda_bytes": torch.cuda.max_memory_allocated(),
     }
+    return evidence, model
 
 
 def _reproducible_view(run: Mapping[str, object]) -> dict[str, object]:
@@ -655,19 +656,18 @@ def run_probe(
         runs = []
         for repetition in (1, 2):
             torch.cuda.reset_peak_memory_stats()
-            runs.append(
-                _run_once(
-                    corpus=corpus,
-                    bga_split=bga_split,
-                    preferences=preferences,
-                    controls=controls,
-                    baseline=baseline,
-                    device=device,
-                    repetition=repetition,
-                    probe_started=started,
-                    recipe=recipe,
-                )
+            evidence, _ = _run_once(
+                corpus=corpus,
+                bga_split=bga_split,
+                preferences=preferences,
+                controls=controls,
+                baseline=baseline,
+                device=device,
+                repetition=repetition,
+                probe_started=started,
+                recipe=recipe,
             )
+            runs.append(evidence)
     except Exception as error:
         failure = {
             "contract_id": recipe.contract_id,

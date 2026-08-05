@@ -8,6 +8,7 @@ from tools.ai.probe_anchored_structured_policy import (
     _residual_objective,
 )
 from tools.ai.probe_expert_weighted_anchored_policy import PROBE_RECIPE
+from tools.ai.run_neural_search_anchored_formal import _audit_gates
 
 
 class AnchoredStructuredProbeRecipeTest(unittest.TestCase):
@@ -41,6 +42,33 @@ class AnchoredStructuredProbeRecipeTest(unittest.TestCase):
             AnchoredStructuredProbeRecipe("x", 0.5, 0.4, "stream", "subject")
         with self.assertRaises(ValueError):
             AnchoredStructuredProbeRecipe("x", 1.0, 0.0, "stream", "subject")
+
+    def test_formal_audit_gates_keep_probability_and_ranking_requirements(self):
+        baseline = {
+            "bga": {"nll": 1.0, "accuracy": 0.6},
+            "teacher": {
+                "pairwise_loss": 1.0,
+                "pairwise_accuracy": 0.5,
+                "top1_accuracy": 0.2,
+            },
+        }
+        candidate = {
+            "bga": {
+                "nll": 1.005,
+                "accuracy": 0.5975,
+                "reference_kl": 0.025,
+            },
+            "teacher": {
+                "pairwise_loss": 0.98,
+                "pairwise_accuracy": 0.505,
+                "top1_accuracy": 0.2025,
+                "reference_kl": 0.025,
+                "argmax_changed": 0.005,
+            },
+        }
+        self.assertTrue(_audit_gates(baseline, candidate)["passed"])
+        candidate["teacher"]["top1_accuracy"] = 0.2024
+        self.assertFalse(_audit_gates(baseline, candidate)["passed"])
 
 
 if __name__ == "__main__":
