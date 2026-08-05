@@ -1,4 +1,6 @@
 #include <ATen/Parallel.h>
+#include <ATen/Context.h>
+#include <c10/cuda/CUDACachingAllocator.h>
 #include <torch/script.h>
 
 #include <sys/resource.h>
@@ -8,6 +10,7 @@
 #include <chrono>
 #include <cctype>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -22,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1176,6 +1180,350 @@ std::string TerminalReasonName(game::TerminalReason reason) {
     default:
       throw std::runtime_error("game ended without a terminal reason");
   }
+}
+
+constexpr int kRapidV34BatchSize = 256;
+constexpr std::string_view kRapidV34RolloutInputContract =
+    "rapid-v34-terminal-rollout-input-v1";
+constexpr std::string_view kRapidV34RolloutOutputContract =
+    "rapid-v34-terminal-rollout-output-v1";
+
+struct RapidV34Trajectory {
+  std::unique_ptr<open_spiel::State> state;
+  std::size_t root_index;
+  std::size_t action_index;
+  std::size_t quantile_index;
+  open_spiel::Player root_actor;
+  std::uint32_t generation;
+  std::uint32_t pair_index;
+  std::uint32_t chance_ordinal = 0;
+  std::size_t transitions = 1;
+};
+
+void CheckRapidV34History(const RapidV34Trajectory& trajectory,
+                         int maximum_history) {
+  if (trajectory.transitions > static_cast<std::size_t>(maximum_history) ||
+      trajectory.state->History().size() >
+          static_cast<std::size_t>(maximum_history)) {
+    throw std::runtime_error("Rapid v34 rollout exceeded history bound");
+  }
+}
+
+void AdvanceRapidV34Chance(RapidV34Trajectory& trajectory,
+                           int maximum_history,
+                           std::uint64_t& chance_actions) {
+  while (trajectory.state->IsChanceNode()) {
+    auto* duel_state = dynamic_cast<game::DuelState*>(trajectory.state.get());
+    if (!duel_state) {
+      throw std::runtime_error("Rapid v34 chance state is not DuelState");
+    }
+    const std::optional<game::ChanceDescriptor> descriptor =
+        duel_state->CurrentChanceDescriptor();
+    if (!descriptor || descriptor->sorted_material_ids.empty()) {
+      throw std::runtime_error("Rapid v34 chance descriptor is absent");
+    }
+    open_spiel::ActionsAndProbs outcomes = trajectory.state->ChanceOutcomes();
+    std::sort(outcomes.begin(), outcomes.end());
+    std::vector<double> probabilities;
+    probabilities.reserve(outcomes.size());
+    for (const auto& [action, probability] : outcomes) {
+      static_cast<void>(action);
+      probabilities.push_back(probability);
+    }
+    const std::uint64_t word = protocol::RapidV34TerminalChanceWord(
+        trajectory.generation, trajectory.pair_index,
+        static_cast<std::uint32_t>(trajectory.quantile_index),
+        trajectory.chance_ordinal,
+        static_cast<std::uint32_t>(descriptor->scope),
+        descriptor->invocation_index, descriptor->sorted_material_ids);
+    const open_spiel::Action action =
+        outcomes[protocol::SampleIndex(probabilities,
+                                       protocol::UnitInterval(word))]
+            .first;
+    trajectory.state->ApplyAction(action);
+    ++trajectory.chance_ordinal;
+    ++trajectory.transitions;
+    ++chance_actions;
+    CheckRapidV34History(trajectory, maximum_history);
+  }
+}
+
+Json RunRapidV34TerminalRollout(
+    const std::map<std::string, std::string>& arguments) {
+  const auto started = std::chrono::steady_clock::now();
+  const std::filesystem::path input_path = Required(arguments, "input");
+  const std::filesystem::path bundle_path = Required(arguments, "policy-bundle");
+  const Json input = ReadJsonFile(input_path, "Rapid v34 rollout input");
+  RequireExactJsonKeys(input,
+                       {"batch_size", "contract_id", "roots", "run_seed",
+                        "schema_version"},
+                       "Rapid v34 rollout input");
+  if (input.at("contract_id") != kRapidV34RolloutInputContract ||
+      input.at("schema_version") != 1 ||
+      input.at("run_seed") != protocol::kRapidV34TerminalChanceRunSeed ||
+      input.at("batch_size") != kRapidV34BatchSize ||
+      !input.at("roots").is_array() || input.at("roots").empty()) {
+    throw std::runtime_error("Rapid v34 rollout input contract differs");
+  }
+  const auto game_instance = open_spiel::LoadGame("seven_wonders_duel");
+  const int maximum_history = game_instance->MaxGameLength();
+  Json terminal_returns = Json::array();
+  Json terminal_reasons = Json::array();
+  std::vector<std::unique_ptr<RapidV34Trajectory>> active;
+  std::size_t expected_trajectories = 0;
+  const Json& roots = input.at("roots");
+  for (std::size_t root_index = 0; root_index < roots.size(); ++root_index) {
+    const Json& root = roots.at(root_index);
+    RequireExactJsonKeys(
+        root,
+        {"actions", "generation", "pair_index", "root_actor",
+         "root_index", "worlds"},
+        "Rapid v34 rollout root");
+    const std::uint32_t generation = root.at("generation");
+    const std::uint32_t pair_index = root.at("pair_index");
+    const open_spiel::Player root_actor = root.at("root_actor");
+    const std::vector<open_spiel::Action> actions = root.at("actions");
+    const std::vector<std::string> worlds = root.at("worlds");
+    if (root.at("root_index") != root_index || generation < 1 ||
+        generation > 4 || root_actor < 0 || root_actor > 1 ||
+        actions.size() < 2 || !std::is_sorted(actions.begin(), actions.end()) ||
+        std::adjacent_find(actions.begin(), actions.end()) != actions.end() ||
+        worlds.size() != 4) {
+      throw std::runtime_error("Rapid v34 rollout root identity differs");
+    }
+    Json root_returns = Json::array();
+    Json root_reasons = Json::array();
+    for (std::size_t action_index = 0; action_index < actions.size();
+         ++action_index) {
+      root_returns.push_back(Json::array({nullptr, nullptr, nullptr, nullptr}));
+      root_reasons.push_back(Json::array({nullptr, nullptr, nullptr, nullptr}));
+    }
+    terminal_returns.push_back(std::move(root_returns));
+    terminal_reasons.push_back(std::move(root_reasons));
+    for (std::size_t quantile_index = 0; quantile_index < worlds.size();
+         ++quantile_index) {
+      std::unique_ptr<open_spiel::State> world =
+          game_instance->DeserializeState(worlds[quantile_index]);
+      if (!world || world->IsTerminal() || world->IsChanceNode() ||
+          world->CurrentPlayer() != root_actor ||
+          world->LegalActions() != actions) {
+        throw std::runtime_error("Rapid v34 rollout world boundary differs");
+      }
+      for (std::size_t action_index = 0; action_index < actions.size();
+           ++action_index) {
+        std::unique_ptr<open_spiel::State> child = world->Clone();
+        child->ApplyAction(actions[action_index]);
+        active.push_back(std::make_unique<RapidV34Trajectory>(
+            RapidV34Trajectory{std::move(child), root_index, action_index,
+                               quantile_index, root_actor, generation,
+                               pair_index}));
+        ++expected_trajectories;
+      }
+    }
+  }
+
+  at::globalContext().setAllowTF32CuBLAS(false);
+  at::globalContext().setAllowTF32CuDNN(false);
+  at::globalContext().setDeterministicAlgorithms(true, false);
+  const torch::Device device(torch::kCUDA, 0);
+  torch::jit::Module model =
+      torch::jit::load(bundle_path / "policy.ts", device);
+  model.eval();
+  c10::cuda::CUDACachingAllocator::resetPeakStats(0);
+  std::uint64_t inference_batches = 0;
+  std::uint64_t inference_rows = 0;
+  std::uint64_t policy_decisions = 0;
+  std::uint64_t chance_actions = 0;
+  std::size_t completed = 0;
+  std::size_t maximum_observed_history = 0;
+  bool illegal_mask_exact = true;
+  bool policy_parity_exact = false;
+  while (!active.empty()) {
+    std::vector<std::unique_ptr<RapidV34Trajectory>> next;
+    next.reserve(active.size());
+    for (std::size_t offset = 0; offset < active.size();
+         offset += kRapidV34BatchSize) {
+      const std::size_t stop =
+          std::min(active.size(), offset + kRapidV34BatchSize);
+      std::vector<std::size_t> player_indices;
+      player_indices.reserve(stop - offset);
+      for (std::size_t index = offset; index < stop; ++index) {
+        RapidV34Trajectory& trajectory = *active[index];
+        AdvanceRapidV34Chance(trajectory, maximum_history, chance_actions);
+        maximum_observed_history = std::max(
+            maximum_observed_history, trajectory.state->History().size());
+        if (trajectory.state->IsTerminal()) {
+          const auto* terminal_state =
+              dynamic_cast<const game::DuelState*>(trajectory.state.get());
+          if (!terminal_state) {
+            throw std::runtime_error("Rapid v34 terminal is not DuelState");
+          }
+          const std::vector<double> returns = trajectory.state->Returns();
+          if (returns.size() != 2 || returns[0] != -returns[1] ||
+              (returns[trajectory.root_actor] != -1.0 &&
+               returns[trajectory.root_actor] != 0.0 &&
+               returns[trajectory.root_actor] != 1.0)) {
+            throw std::runtime_error("Rapid v34 terminal return differs");
+          }
+          Json& return_slot = terminal_returns.at(trajectory.root_index)
+                                  .at(trajectory.action_index)
+                                  .at(trajectory.quantile_index);
+          Json& reason_slot = terminal_reasons.at(trajectory.root_index)
+                                  .at(trajectory.action_index)
+                                  .at(trajectory.quantile_index);
+          if (!return_slot.is_null() || !reason_slot.is_null()) {
+            throw std::runtime_error("Rapid v34 terminal identity duplicated");
+          }
+          return_slot = static_cast<int>(returns[trajectory.root_actor]);
+          reason_slot = TerminalReasonName(terminal_state->Terminal().reason);
+          ++completed;
+        } else {
+          if (trajectory.state->IsChanceNode()) {
+            throw std::runtime_error("Rapid v34 chance did not advance");
+          }
+          player_indices.push_back(index);
+        }
+      }
+      if (player_indices.empty()) continue;
+      torch::Tensor information = torch::empty(
+          {kRapidV34BatchSize, game::kInformationStateTensorSize},
+          torch::TensorOptions().dtype(torch::kFloat32));
+      torch::Tensor legal_mask = torch::zeros(
+          {kRapidV34BatchSize, game::kNumDistinctActions},
+          torch::TensorOptions().dtype(torch::kBool));
+      float* information_data = information.data_ptr<float>();
+      bool* legal_data = legal_mask.data_ptr<bool>();
+      std::vector<std::vector<open_spiel::Action>> legal_actions;
+      legal_actions.reserve(player_indices.size());
+      for (std::size_t row = 0; row < player_indices.size(); ++row) {
+        RapidV34Trajectory& trajectory = *active[player_indices[row]];
+        auto* duel_state =
+            dynamic_cast<game::DuelState*>(trajectory.state.get());
+        if (!duel_state) {
+          throw std::runtime_error("Rapid v34 player state is not DuelState");
+        }
+        const open_spiel::Player actor = trajectory.state->CurrentPlayer();
+        std::vector<open_spiel::Action> legal =
+            trajectory.state->LegalActions();
+        if (actor < 0 || actor > 1 || legal.empty() ||
+            !std::is_sorted(legal.begin(), legal.end()) ||
+            legal.front() < 0 ||
+            legal.back() >= game::kNumDistinctActions) {
+          throw std::runtime_error("Rapid v34 policy boundary differs");
+        }
+        duel_state->InformationStateTensor(
+            actor,
+            absl::MakeSpan(
+                information_data + row * game::kInformationStateTensorSize,
+                game::kInformationStateTensorSize));
+        for (open_spiel::Action action : legal) {
+          legal_data[row * game::kNumDistinctActions + action] = true;
+        }
+        legal_actions.push_back(std::move(legal));
+      }
+      for (std::size_t row = player_indices.size();
+           row < kRapidV34BatchSize; ++row) {
+        std::memcpy(
+            information_data + row * game::kInformationStateTensorSize,
+            information_data,
+            game::kInformationStateTensorSize * sizeof(float));
+        std::memcpy(legal_data + row * game::kNumDistinctActions, legal_data,
+                    game::kNumDistinctActions * sizeof(bool));
+      }
+      const torch::Tensor device_information = information.to(device);
+      const torch::Tensor device_legal = legal_mask.to(device);
+      torch::NoGradGuard no_grad;
+      const torch::jit::IValue output =
+          model.forward({device_information, device_legal});
+      if (!output.isTuple() || output.toTuple()->elements().size() != 2 ||
+          !output.toTuple()->elements()[0].isTensor()) {
+        throw std::runtime_error("Rapid v34 policy output differs");
+      }
+      const torch::Tensor logits = output.toTuple()->elements()[0].toTensor();
+      if (inference_batches == 0) {
+        const torch::jit::IValue repeated =
+            model.forward({device_information, device_legal});
+        if (!repeated.isTuple() || repeated.toTuple()->elements().size() != 2 ||
+            !repeated.toTuple()->elements()[0].isTensor()) {
+          throw std::runtime_error("Rapid v34 policy parity output differs");
+        }
+        policy_parity_exact = torch::equal(
+            logits, repeated.toTuple()->elements()[0].toTensor());
+        if (!policy_parity_exact) {
+          throw std::runtime_error("Rapid v34 policy parity differs");
+        }
+      }
+      if (logits.scalar_type() != torch::kFloat32 ||
+          logits.sizes() !=
+              torch::IntArrayRef(
+                  {kRapidV34BatchSize, game::kNumDistinctActions}) ||
+          !torch::isfinite(logits.masked_select(device_legal)).all().item<bool>()) {
+        throw std::runtime_error("Rapid v34 policy legal logits differ");
+      }
+      const bool batch_mask_exact =
+          torch::all(logits.masked_select(~device_legal) == -1000000000.0)
+              .item<bool>();
+      illegal_mask_exact = illegal_mask_exact && batch_mask_exact;
+      if (!batch_mask_exact) {
+        throw std::runtime_error("Rapid v34 policy illegal mask differs");
+      }
+      const torch::Tensor choices =
+          torch::argmax(logits, 1).to(torch::kCPU).contiguous();
+      const std::int64_t* choice_data = choices.data_ptr<std::int64_t>();
+      ++inference_batches;
+      inference_rows += player_indices.size();
+      for (std::size_t row = 0; row < player_indices.size(); ++row) {
+        const std::size_t index = player_indices[row];
+        RapidV34Trajectory& trajectory = *active[index];
+        const open_spiel::Action action = choice_data[row];
+        if (!std::binary_search(legal_actions[row].begin(),
+                                legal_actions[row].end(), action)) {
+          throw std::runtime_error("Rapid v34 policy argmax is illegal");
+        }
+        trajectory.state->ApplyAction(action);
+        ++trajectory.transitions;
+        ++policy_decisions;
+        CheckRapidV34History(trajectory, maximum_history);
+        next.push_back(std::move(active[index]));
+      }
+    }
+    active = std::move(next);
+  }
+  if (completed != expected_trajectories) {
+    throw std::runtime_error("Rapid v34 rollout result count differs");
+  }
+  const auto allocator_stats =
+      c10::cuda::CUDACachingAllocator::getDeviceStats(0);
+  const std::int64_t peak_cuda_bytes =
+      allocator_stats
+          .allocated_bytes[static_cast<std::size_t>(
+              c10::CachingAllocator::StatType::AGGREGATE)]
+          .peak;
+  rusage usage{};
+  if (getrusage(RUSAGE_SELF, &usage) != 0) {
+    throw std::runtime_error("cannot read Rapid v34 peak RSS");
+  }
+  const double elapsed = std::chrono::duration<double>(
+                             std::chrono::steady_clock::now() - started)
+                             .count();
+  return {{"contract_id", kRapidV34RolloutOutputContract},
+          {"schema_version", 1},
+          {"terminal_returns", std::move(terminal_returns)},
+          {"terminal_reasons", std::move(terminal_reasons)},
+          {"metrics",
+           {{"trajectories", expected_trajectories},
+            {"inference_batches", inference_batches},
+            {"inference_rows", inference_rows},
+            {"policy_decisions", policy_decisions},
+            {"chance_actions", chance_actions},
+            {"maximum_history", maximum_observed_history},
+            {"illegal_mask_exact", illegal_mask_exact},
+            {"policy_parity_exact", policy_parity_exact},
+            {"fixed_batch_size", kRapidV34BatchSize},
+            {"actor_value_read", false},
+            {"elapsed_seconds", elapsed},
+            {"peak_cuda_bytes", peak_cuda_bytes},
+            {"peak_rss_kib", usage.ru_maxrss}}}};
 }
 
 Json PlayGame(const std::shared_ptr<const open_spiel::Game>& game,
@@ -2815,6 +3163,12 @@ int main(int argc, char** argv) {
     if (mode && *mode == "bundle-route-parity") {
       CheckArgumentNames(arguments, {"mode", "policy-bundle"});
       std::cout << CheckFrozenPolicyRouteParity(arguments).dump() << '\n';
+      return 0;
+    }
+    if (mode && *mode == "rapid-v34-terminal-rollout") {
+      CheckArgumentNames(arguments,
+                         {"mode", "input", "policy-bundle"});
+      std::cout << RunRapidV34TerminalRollout(arguments).dump() << '\n';
       return 0;
     }
     if (mode && *mode == "bundle-gpu-guide") {

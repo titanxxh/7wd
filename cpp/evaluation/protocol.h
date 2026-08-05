@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -50,6 +51,33 @@ inline constexpr std::uint64_t StableBytesHashUpdate(std::uint64_t hash,
 
 inline constexpr std::uint64_t StableBytesHash(std::string_view value) {
   return StableBytesHashUpdate(0xCBF29CE484222325ULL, value);
+}
+
+inline constexpr std::uint64_t kRapidV34TerminalChanceRunSeed = 20260805ULL;
+inline constexpr std::uint64_t kRapidV34TerminalChanceDomainId =
+    StableBytesHash("rapid-v34-terminal-chance-v1");
+
+inline std::uint64_t RapidV34TerminalChanceWord(
+    std::uint32_t generation, std::uint32_t pair_index,
+    std::uint32_t quantile_index, std::uint32_t chance_ordinal,
+    std::uint32_t semantic_scope_id, std::uint32_t invocation_index,
+    const std::vector<std::uint16_t>& sorted_candidate_ids) {
+  if (generation < 1 || generation > 4 || quantile_index >= 4 ||
+      !std::is_sorted(sorted_candidate_ids.begin(),
+                      sorted_candidate_ids.end())) {
+    throw std::invalid_argument("Rapid v34 terminal chance identity is invalid");
+  }
+  std::uint64_t word = SplitMix64(
+      kRapidV34TerminalChanceDomainId ^ kRapidV34TerminalChanceRunSeed);
+  for (std::uint64_t value : std::array<std::uint64_t, 7>{
+           generation, pair_index, quantile_index, chance_ordinal,
+           semantic_scope_id, invocation_index, sorted_candidate_ids.size()}) {
+    word = SplitMix64(word ^ value);
+  }
+  for (std::uint16_t candidate : sorted_candidate_ids) {
+    word = SplitMix64(word ^ candidate);
+  }
+  return word;
 }
 
 inline constexpr std::uint64_t StableTraceStart() {

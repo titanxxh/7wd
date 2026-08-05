@@ -958,6 +958,121 @@ def _contexts_to_roots(
     return tuple(roots)
 
 
+def _runner_rollout(
+    *,
+    contexts: Sequence[RootContext],
+    scratch_path: Path,
+    build_root: Path,
+) -> tuple[dict[tuple[int, int, int], tuple[int, str]], dict[str, object]]:
+    payload = {
+        "contract_id": "rapid-v34-terminal-rollout-input-v1",
+        "schema_version": 1,
+        "run_seed": RUN_SEED,
+        "batch_size": INFERENCE_BATCH_SIZE,
+        "roots": [
+            {
+                "root_index": root_index,
+                "generation": context.descriptor.generation,
+                "pair_index": context.descriptor.pair_index,
+                "root_actor": context.actor,
+                "actions": list(context.actions),
+                "worlds": [world.serialize() for world in context.sampled_worlds],
+            }
+            for root_index, context in enumerate(contexts)
+        ],
+    }
+    _write_private_json_once(scratch_path, payload)
+    input_sha256 = _sha256_file(scratch_path)
+    environment = dict(os.environ)
+    environment["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+    try:
+        completed = subprocess.run(
+            [
+                str(Path(build_root) / "duel_evaluation_runner"),
+                "--mode",
+                "rapid-v34-terminal-rollout",
+                "--input",
+                str(scratch_path),
+                "--policy-bundle",
+                str(PARENT_BUNDLE),
+            ],
+            cwd=ROOT,
+            env=environment,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        scratch_path.unlink(missing_ok=True)
+    if completed.returncode != 0:
+        raise TerminalReanalysisProbeError(
+            "terminal C++ rollout failed: " + completed.stderr.strip()
+        )
+    try:
+        output = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise TerminalReanalysisProbeError(
+            "terminal C++ rollout output is invalid"
+        ) from error
+    if (
+        output.get("contract_id") != "rapid-v34-terminal-rollout-output-v1"
+        or output.get("schema_version") != 1
+        or not isinstance(output.get("terminal_returns"), list)
+        or not isinstance(output.get("terminal_reasons"), list)
+        or not isinstance(output.get("metrics"), dict)
+    ):
+        raise TerminalReanalysisProbeError(
+            "terminal C++ rollout contract differs"
+        )
+    returns = output["terminal_returns"]
+    reasons = output["terminal_reasons"]
+    results: dict[tuple[int, int, int], tuple[int, str]] = {}
+    if len(returns) != len(contexts) or len(reasons) != len(contexts):
+        raise TerminalReanalysisProbeError("terminal C++ root count differs")
+    for root_index, context in enumerate(contexts):
+        if (
+            len(returns[root_index]) != len(context.actions)
+            or len(reasons[root_index]) != len(context.actions)
+        ):
+            raise TerminalReanalysisProbeError(
+                "terminal C++ action count differs"
+            )
+        for action_index in range(len(context.actions)):
+            if (
+                len(returns[root_index][action_index]) != len(BELIEF_QUANTILES)
+                or len(reasons[root_index][action_index])
+                != len(BELIEF_QUANTILES)
+            ):
+                raise TerminalReanalysisProbeError(
+                    "terminal C++ quantile count differs"
+                )
+            for quantile_index in range(len(BELIEF_QUANTILES)):
+                value = returns[root_index][action_index][quantile_index]
+                reason = reasons[root_index][action_index][quantile_index]
+                if value not in (-1, 0, 1) or reason not in TERMINAL_REASON_NAMES.values():
+                    raise TerminalReanalysisProbeError(
+                        "terminal C++ result lattice differs"
+                    )
+                results[(root_index, action_index, quantile_index)] = (
+                    int(value),
+                    str(reason),
+                )
+    metrics = dict(output["metrics"])
+    if (
+        metrics.get("trajectories") != len(results)
+        or metrics.get("fixed_batch_size") != INFERENCE_BATCH_SIZE
+        or not metrics.get("illegal_mask_exact")
+        or not metrics.get("policy_parity_exact")
+        or metrics.get("actor_value_read") is not False
+    ):
+        raise TerminalReanalysisProbeError(
+            "terminal C++ rollout metrics differ: "
+            + json.dumps(metrics, sort_keys=True)
+        )
+    metrics["input_sha256"] = input_sha256
+    return results, metrics
+
+
 def _read_outcomes(
     roots: Sequence[ReanalyzedRoot],
 ) -> tuple[ReanalyzedRoot, ...]:
@@ -1043,6 +1158,8 @@ def _run_once(
     sidecars: Mapping[str, object],
     v33_parameters: Mapping[str, object],
     formal_started: float,
+    scratch_root: Path,
+    build_root: Path,
 ) -> dict[str, object]:
     import torch
     import pyspiel
@@ -1070,16 +1187,8 @@ def _run_once(
     }
     if len(sidecar_descriptors) != len(sidecars["games"]):
         raise TerminalReanalysisProbeError("terminal sidecar identities overlap")
-    torch.use_deterministic_algorithms(True)
-    torch.set_num_threads(1)
-    torch.backends.cuda.matmul.fp32_precision = "ieee"
-    torch.backends.cudnn.allow_tf32 = False
     if not torch.cuda.is_available():
         raise TerminalReanalysisProbeError("terminal development requires CUDA")
-    device = torch.device("cuda")
-    torch.cuda.empty_cache()
-    torch.cuda.reset_peak_memory_stats(device)
-    model = torch.jit.load(str(PARENT_BUNDLE / "policy.ts"), map_location=device).eval()
 
     first_context = _raw_root_context(
         game=game,
@@ -1089,22 +1198,18 @@ def _run_once(
         v33_parameters=v33_parameters,
         action_families=action_families,
     )
-    parity = _policy_parity_probe(model, device, first_context)
-    first_trajectories = _make_trajectories((first_context,))
-    first_results, first_rollout = _rollout_trajectories(
-        trajectories=first_trajectories,
-        model=model,
-        device=device,
-        game=game,
+    first_results, first_rollout = _runner_rollout(
+        contexts=(first_context,),
+        scratch_path=scratch_root / f"repetition-{repetition}-first-root.json",
+        build_root=build_root,
     )
     first_roots = _contexts_to_roots((first_context,), first_results)
-    torch.cuda.synchronize(device)
     first_progress = time.monotonic() - formal_started
     repetition_progress = time.monotonic() - started
     event = {
         "repetition": repetition,
         "roots": 1,
-        "trajectories": len(first_trajectories),
+        "trajectories": int(first_rollout["trajectories"]),
         "elapsed_seconds": first_progress,
         "repetition_elapsed_seconds": repetition_progress,
     }
@@ -1116,7 +1221,7 @@ def _run_once(
         raise TerminalReanalysisProbeError(
             "terminal development missed first progress deadline"
         )
-    del first_results, first_trajectories
+    del first_results
 
     remaining_contexts = tuple(
         _raw_root_context(
@@ -1129,13 +1234,19 @@ def _run_once(
         )
         for descriptor in pair_descriptors[1:]
     )
-    remaining_trajectories = _make_trajectories(remaining_contexts)
-    remaining_results, remaining_rollout = _rollout_trajectories(
-        trajectories=remaining_trajectories,
-        model=model,
-        device=device,
-        game=game,
+    remaining_results, remaining_rollout = _runner_rollout(
+        contexts=remaining_contexts,
+        scratch_path=scratch_root / f"repetition-{repetition}-remaining.json",
+        build_root=build_root,
     )
+    parity = {
+        "bit_exact": bool(
+            first_rollout["policy_parity_exact"]
+            and remaining_rollout["policy_parity_exact"]
+        ),
+        "runner": "duel_evaluation_runner",
+        "actor_value_read": False,
+    }
     remaining_roots = _contexts_to_roots(remaining_contexts, remaining_results)
     outcome_free_roots = first_roots + remaining_roots
     if len(outcome_free_roots) != sum(EXPECTED_PARTITION_ROOTS.values()):
@@ -1164,7 +1275,6 @@ def _run_once(
         partitions["audit"], scale=scale, v33_scale=v33_scale
     )
     combined = combine_evaluations(control_arrays, audit_arrays)
-    torch.cuda.synchronize(device)
     elapsed = time.monotonic() - started
     reason_counts = Counter(
         reason
@@ -1196,6 +1306,16 @@ def _run_once(
         first_rollout["illegal_mask_exact"]
         and remaining_rollout["illegal_mask_exact"]
     )
+    rollout["policy_parity_exact"] = bool(
+        first_rollout["policy_parity_exact"]
+        and remaining_rollout["policy_parity_exact"]
+    )
+    rollout["fixed_batch_size"] = INFERENCE_BATCH_SIZE
+    rollout["actor_value_read"] = False
+    rollout["input_sha256"] = [
+        first_rollout["input_sha256"],
+        remaining_rollout["input_sha256"],
+    ]
     if rollout["trajectories"] != trajectories:
         raise TerminalReanalysisProbeError("terminal trajectory total differs")
     terminal_payload = np.asarray(
@@ -1268,21 +1388,21 @@ def _run_once(
         "progress_events": [event],
         "first_progress_seconds": first_progress,
         "elapsed_seconds": elapsed,
-        "peak_cuda_bytes": int(torch.cuda.max_memory_allocated(device)),
+        "peak_cuda_bytes": max(
+            int(first_rollout["peak_cuda_bytes"]),
+            int(remaining_rollout["peak_cuda_bytes"]),
+        ),
         "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
     }
     del (
         remaining_results,
-        remaining_trajectories,
         remaining_contexts,
         first_context,
         outcome_free_roots,
         bound_roots,
         provisional_update,
         partitions,
-        model,
     )
-    torch.cuda.empty_cache()
     return result
 
 
@@ -1352,6 +1472,8 @@ def run_development(*, output: Path, build_root: Path) -> int:
             sidecars=sidecars,
             v33_parameters=v33_parameters,
             formal_started=started,
+            scratch_root=building,
+            build_root=build_root,
         )
         second = _run_once(
             repetition=2,
@@ -1359,6 +1481,8 @@ def run_development(*, output: Path, build_root: Path) -> int:
             sidecars=sidecars,
             v33_parameters=v33_parameters,
             formal_started=started,
+            scratch_root=building,
+            build_root=build_root,
         )
         reproducible = reproducible_view(first) == reproducible_view(second)
         elapsed = time.monotonic() - started
@@ -1469,7 +1593,7 @@ def run_development(*, output: Path, build_root: Path) -> int:
             flush=True,
         )
         return 0 if verdict == "GO" else 2
-    except Exception:
+    except BaseException:
         if building.exists():
             shutil.rmtree(building)
         raise

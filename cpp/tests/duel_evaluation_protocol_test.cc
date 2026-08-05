@@ -107,6 +107,9 @@ int main() {
 
   Check(ChanceWord(30000, 0, 0, {1, 2, 3}) ==
         0x22358A048A7E578FULL);
+  Check(duel::evaluation::RapidV34TerminalChanceWord(
+            1, 2, 3, 4, 5, 6, {1, 7, 12}) ==
+        0x22D88E04AF308A31ULL);
   Check(PolicyWord(30000, 1, 0x123456789ABCDEF0ULL, 7) ==
         0x5A2497B844649689ULL);
   Check(SelfPlayPolicyWord(30000, 1, 0x123456789ABCDEF0ULL, 7) ==
