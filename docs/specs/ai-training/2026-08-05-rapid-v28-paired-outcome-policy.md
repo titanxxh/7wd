@@ -2,7 +2,8 @@
 
 ## 状态与目标
 
-状态：**PRE-REGISTERED / NOT RUN**。
+状态：**CLOSED / NO-GO**。正式结果见
+[关闭报告](../../reports/ai-training/2026-08-05-rapid-v28-paired-outcome-policy-no-go.md)。
 
 Rapid v27 证明 current-parent on-policy terminal return 不能通过浅层 linear value
 泛化，但同一 collection 的两条 seat-swap/antithetic 轨迹提供了此前 v5/v6 未用的
