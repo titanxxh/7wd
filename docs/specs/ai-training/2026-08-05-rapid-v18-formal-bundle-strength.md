@@ -31,6 +31,16 @@ CLI gate 全过；新 report/bundle SHA256 分别为 `840e5d11…bd926` 与
 全部 strength root 仍未消费。Strength v2 只能使用该 v7 bundle 与 runner
 `e7c36344…d7ee8c`。证据见
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-v7-runner-recovery-go.md`。
+Strength v2 完成全部 16 个 Screen roots/32 局后，outcome 门实际通过（overall
+`59.375%`，两个 seat `56.25%/62.5%`），但 candidate decision P95 为
+`2,028.779 ms`，超过 `500 ms`。通用 report validator 因此在写 Screen report 前
+终止并标记基础设施 `INVALID`；sealed shards 可无重跑重建出唯一 report
+`7b8bf465…70a3f8`。由于性能是发布硬门且 roots 已消费，最终工程结论为 Rapid v18
+strength `NO-GO`，不得 arm Confirmation 或复用 roots。归因是 scripted structured
+module 每次 forward 重算固定 action-key 子图；`torch.jit.freeze` 在 8,192 状态
+bit-exact，并在 256 个真实 BGA 单状态把 forward P95 从 `15.216 ms` 降到
+`2.928 ms`。后续只允许进入另立的 Rapid v19 bit-exact frozen-export 路线。证据见
+`docs/reports/ai-training/2026-08-05-rapid-v18-strength-v2-performance-no-go.md`。
 证据见
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-v1-v2-invalid.md` 与
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-v3-diagnostic-invalid.md`、
