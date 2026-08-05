@@ -192,6 +192,13 @@ def load_neural_policy_bundle(bundle_dir: Path) -> dict[str, object]:
         and header.get("contract_id") == SEAT_ROUTER_CONTRACT_ID
     ):
         return load_seat_router_bundle(root)
+    from .age_router import AGE_ROUTER_CONTRACT_ID, load_age_router_bundle
+
+    if (
+        isinstance(header, dict)
+        and header.get("contract_id") == AGE_ROUTER_CONTRACT_ID
+    ):
+        return load_age_router_bundle(root)
     return load_bundle(root)
 
 

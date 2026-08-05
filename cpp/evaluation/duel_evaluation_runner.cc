@@ -55,6 +55,20 @@ constexpr std::string_view kRapidV11ReportSha256 =
     "a7104a27ff33858a1df27404d83d842980e6ec0ab563cc09fd41d0d293a1a9e6";
 constexpr std::string_view kRapidV11CandidateLockSha256 =
     "41ac46c72d8ec8653750496cce885cd016bcfb0324ea5fadff78c22493dec4e4";
+constexpr std::string_view kAgeRouterContractId =
+    "public-age-routed-neural-onestep-v1";
+constexpr std::string_view kAgeRouterBundleSha256 =
+    "f485cbf549c98fe3cce007be9936cdeaaa69c1c046e05e46268fcc16ff8b32e4";
+constexpr std::string_view kAgeRouterEarlyBundleSha256 =
+    "a5432019bfae41c11b3376f84aba35624bbd08f5e4161432443278608ee95b31";
+constexpr std::string_view kAgeRouterOneStepPolicyHash =
+    "770259415840d80e";
+constexpr std::string_view kRapidV6ReportSha256 =
+    "acd6987a73f41f34f4eb6c52284bdcbceaebd22de2f95c5450c5d0854c52c113";
+constexpr std::string_view kRapidV7ReportSha256 =
+    "2d1125ab39f3b4008c64a633a42eb8e8c17c0548840d6ddd9b35832bdf643db1";
+constexpr std::string_view kAgeBoundaryReportSha256 =
+    "069df7239f07422fab59978d215e3399e3656b1433597061b9b8d64da809532c";
 
 struct PolicyTiming {
   std::optional<std::vector<std::int64_t>> information_state_ns;
@@ -152,6 +166,10 @@ class Policy {
     if (header.is_object() &&
         header.value("contract_id", "") == kSeatRouterContractId) {
       return SeatRoutedFrozen(root, header);
+    }
+    if (header.is_object() &&
+        header.value("contract_id", "") == kAgeRouterContractId) {
+      return AgeRoutedFrozen(root, header);
     }
     duel::ai::FrozenPolicyBundle bundle =
         duel::ai::FrozenPolicyBundle::Open(path);
@@ -267,10 +285,125 @@ class Policy {
     return policy;
   }
 
+  static Policy AgeRoutedFrozen(const std::filesystem::path& root,
+                                const Json& manifest) {
+    const auto root_status = std::filesystem::symlink_status(root);
+    const auto manifest_status =
+        std::filesystem::symlink_status(root / "manifest.json");
+    if (!std::filesystem::is_directory(root_status) ||
+        std::filesystem::is_symlink(root_status) ||
+        !std::filesystem::is_regular_file(manifest_status) ||
+        std::filesystem::is_symlink(manifest_status)) {
+      throw std::runtime_error(
+          "age router paths must be regular and non-symlinked");
+    }
+    RequireExactJsonKeys(
+        manifest,
+        {"contract_id", "schema_version", "candidate_kind", "routing",
+         "children", "source", "bundle_sha256", "policy_id"},
+        "age router manifest");
+    if (manifest.at("contract_id") != kAgeRouterContractId ||
+        manifest.at("schema_version") != 1 ||
+        manifest.at("candidate_kind") !=
+            "neural_search_deterministic") {
+      throw std::runtime_error("age router contract differs");
+    }
+    const Json& routing = manifest.at("routing");
+    RequireExactJsonKeys(
+        routing, {"id", "early_age_max", "late_age", "public_source"},
+        "age router routing");
+    if (routing.at("id") != "public-duel-age-v1" ||
+        routing.at("early_age_max") != 2 ||
+        routing.at("late_age") != 3 ||
+        routing.at("public_source") != "DuelState::Age()") {
+      throw std::runtime_error("age router routing differs");
+    }
+    const Json& children = manifest.at("children");
+    RequireExactJsonKeys(children, {"early", "late"},
+                         "age router children");
+    const Json& early = children.at("early");
+    RequireExactJsonKeys(early, {"directory", "bundle_sha256"},
+                         "age router early child");
+    if (!early.at("directory").is_string() ||
+        early.at("directory") != "early-neural") {
+      throw std::runtime_error("age router early child directory differs");
+    }
+    const std::string early_hash =
+        RequireDigest(early.at("bundle_sha256"), "early bundle SHA256");
+    if (early_hash != kAgeRouterEarlyBundleSha256) {
+      throw std::runtime_error("age router early child identity differs");
+    }
+    duel::ai::FrozenPolicyBundle early_bundle =
+        duel::ai::FrozenPolicyBundle::Open(root / "early-neural");
+    if (early_bundle.identity().bundle_sha256 != early_hash) {
+      throw std::runtime_error("age router copied early child differs");
+    }
+    const Json& late = children.at("late");
+    RequireExactJsonKeys(late, {"policy", "policy_hash"},
+                         "age router late child");
+    if (late.at("policy") != "one_step:v1" ||
+        late.at("policy_hash") != kAgeRouterOneStepPolicyHash ||
+        game::OneStepPolicyHash() != kAgeRouterOneStepPolicyHash) {
+      throw std::runtime_error("age router late child differs");
+    }
+    const Json& source = manifest.at("source");
+    RequireExactJsonKeys(
+        source,
+        {"rapid_v6_report_sha256", "rapid_v7_report_sha256",
+         "age_boundary_report_sha256"},
+        "age router source");
+    if (RequireDigest(source.at("rapid_v6_report_sha256"),
+                      "Rapid v6 report SHA256") != kRapidV6ReportSha256 ||
+        RequireDigest(source.at("rapid_v7_report_sha256"),
+                      "Rapid v7 report SHA256") != kRapidV7ReportSha256 ||
+        RequireDigest(source.at("age_boundary_report_sha256"),
+                      "age boundary report SHA256") !=
+            kAgeBoundaryReportSha256) {
+      throw std::runtime_error("age router frozen source identity differs");
+    }
+    const std::string policy_hash =
+        RequireDigest(manifest.at("bundle_sha256"),
+                      "age router bundle SHA256");
+    Json identity_payload = manifest;
+    identity_payload.erase("bundle_sha256");
+    identity_payload.erase("policy_id");
+    if (duel::ai::CanonicalSha256(identity_payload.dump()) != policy_hash ||
+        policy_hash != kAgeRouterBundleSha256) {
+      throw std::runtime_error("age router bundle SHA256 differs");
+    }
+    if (!manifest.at("policy_id").is_string()) {
+      throw std::runtime_error("age router policy ID is invalid");
+    }
+    const std::string policy_id_text =
+        manifest.at("policy_id").get<std::string>();
+    std::size_t consumed = 0;
+    std::uint64_t policy_id = 0;
+    try {
+      policy_id = std::stoull(policy_id_text, &consumed, 10);
+    } catch (const std::exception&) {
+      throw std::runtime_error("age router policy ID is invalid");
+    }
+    if (consumed != policy_id_text.size() ||
+        policy_id != std::stoull(policy_hash.substr(0, 16), nullptr, 16)) {
+      throw std::runtime_error("age router policy ID differs");
+    }
+    Policy policy(
+        policy_id, std::filesystem::absolute(root).lexically_normal().string(),
+        Kind::kAgeRoutedFrozen, std::nullopt, policy_hash, std::nullopt,
+        policy_hash);
+    policy.bundle_.emplace(std::move(early_bundle));
+    policy.bot_ = std::make_unique<game::OneStepBot>();
+    return policy;
+  }
+
   duel::ai::FrozenPolicyDecision FrozenDecisionForContract(
       const game::DuelState& state, int seat, std::uint64_t root_seed) {
-    if (kind_ != Kind::kFrozen && kind_ != Kind::kSeatRoutedFrozen) {
+    if (kind_ != Kind::kFrozen && kind_ != Kind::kSeatRoutedFrozen &&
+        kind_ != Kind::kAgeRoutedFrozen) {
       throw std::logic_error("policy is not a frozen search policy");
+    }
+    if (kind_ == Kind::kAgeRoutedFrozen) {
+      return AgeRoutedDecision(state, seat, root_seed);
     }
     return SearchGame(seat, root_seed).Decide(state);
   }
@@ -297,6 +430,7 @@ class Policy {
       return protocol::PolicyKind::kTorchscriptStochastic;
     case Kind::kFrozen:
     case Kind::kSeatRoutedFrozen:
+    case Kind::kAgeRoutedFrozen:
       return protocol::PolicyKind::kNeuralSearchDeterministic;
     }
     throw std::logic_error("unknown policy kind");
@@ -309,11 +443,15 @@ class Policy {
   bool is_calibration() const { return kind_ == Kind::kIsmcts; }
 
   void BeginGame(std::uint64_t root_seed) {
-    if (kind_ != Kind::kFrozen && kind_ != Kind::kSeatRoutedFrozen) return;
+    if (kind_ != Kind::kFrozen && kind_ != Kind::kSeatRoutedFrozen &&
+        kind_ != Kind::kAgeRoutedFrozen) {
+      return;
+    }
     search_game_.reset();
     routed_seat_.reset();
+    last_public_age_.reset();
     search_game_seed_ = root_seed;
-    if (kind_ == Kind::kFrozen) {
+    if (kind_ == Kind::kFrozen || kind_ == Kind::kAgeRoutedFrozen) {
       if (!bundle_) throw std::logic_error("frozen policy bundle is absent");
       search_game_.emplace(bundle_->OpenGame(
           root_seed, duel::ai::NeuralSearchExecution::kParallelRelease));
@@ -326,6 +464,7 @@ class Policy {
     search_game_.reset();
     search_game_seed_.reset();
     routed_seat_.reset();
+    last_public_age_.reset();
   }
 
   PolicyTiming NewTiming() const {
@@ -357,7 +496,8 @@ class Policy {
 
     const protocol::PolicyRuntime runtime =
         protocol::PolicyRuntimeContract(protocol_kind());
-    if (kind_ == Kind::kFrozen || kind_ == Kind::kSeatRoutedFrozen) {
+    if (kind_ == Kind::kFrozen || kind_ == Kind::kSeatRoutedFrozen ||
+        kind_ == Kind::kAgeRoutedFrozen) {
       const auto* duel_state = dynamic_cast<const game::DuelState*>(&state);
       if (!duel_state || timing.information_state_ns || timing.inference_ns ||
           !trace) {
@@ -512,11 +652,65 @@ class Policy {
     kScripted,
     kFrozen,
     kSeatRoutedFrozen,
+    kAgeRoutedFrozen,
   };
+
+  duel::ai::FrozenPolicyDecision AgeRoutedDecision(
+      const game::DuelState& state, int seat, std::uint64_t root_seed) {
+    if (state.IsTerminal() || state.IsChanceNode() ||
+        seat != state.CurrentPlayer() || seat < 0 || seat > 1) {
+      throw std::logic_error(
+          "age router requires the acting player decision seat");
+    }
+    const int public_age = state.Age();
+    if (public_age < 0 || public_age > 3 ||
+        (last_public_age_ && public_age < *last_public_age_)) {
+      throw std::logic_error("age router public age is invalid");
+    }
+    last_public_age_ = public_age;
+
+    duel::ai::FrozenPolicyDecision child;
+    std::string_view route;
+    if (public_age <= 2) {
+      child = SearchGame(seat, root_seed).Decide(state);
+      route = "early-neural";
+    } else {
+      if (!bot_) throw std::logic_error("age router OneStep child is absent");
+      auto [action, trace] = bot_->StepVerbose(state);
+      child = {action, {}, std::move(trace)};
+      route = "late-one-step";
+    }
+    Json child_trace;
+    try {
+      child_trace = Json::parse(child.trace);
+    } catch (const Json::exception&) {
+      throw std::runtime_error("age router child trace is invalid JSON");
+    }
+    if (!child_trace.is_object() ||
+        child_trace.value("action", open_spiel::kInvalidAction) !=
+            child.action) {
+      throw std::runtime_error("age router child trace action differs");
+    }
+    const std::string expected_child_hash =
+        public_age <= 2 ? std::string(kAgeRouterEarlyBundleSha256)
+                        : std::string(kAgeRouterOneStepPolicyHash);
+    if (child_trace.value("policy_hash", "") != expected_child_hash) {
+      throw std::runtime_error("age router child trace identity differs");
+    }
+    Json outer_trace{
+        {"action", child.action},
+        {"child_trace", std::move(child_trace)},
+        {"public_age", public_age},
+        {"route", route},
+        {"router_contract", kAgeRouterContractId},
+        {"router_policy_hash", kAgeRouterBundleSha256},
+    };
+    return {child.action, std::move(child.root_actions), outer_trace.dump()};
+  }
 
   duel::ai::NeuralInformationSetSearchGame& SearchGame(
       int seat, std::uint64_t root_seed) {
-    if (kind_ == Kind::kFrozen) {
+    if (kind_ == Kind::kFrozen || kind_ == Kind::kAgeRoutedFrozen) {
       if (!bundle_) throw std::logic_error("frozen policy bundle is absent");
       if (!search_game_ || search_game_seed_ != root_seed) {
         BeginGame(root_seed);
@@ -572,6 +766,7 @@ class Policy {
   std::optional<duel::ai::NeuralInformationSetSearchGame> search_game_;
   std::optional<std::uint64_t> search_game_seed_;
   std::optional<int> routed_seat_;
+  std::optional<int> last_public_age_;
 };
 
 std::map<std::string, std::string> ParseArguments(int argc, char** argv) {
@@ -706,6 +901,12 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerOneStepPreferenceV1Confirmation;
   if (value == "learner-one-step-preference-v1-replication")
     return protocol::EvaluationSet::kLearnerOneStepPreferenceV1Replication;
+  if (value == "learner-public-age-router-v1-screen")
+    return protocol::EvaluationSet::kLearnerPublicAgeRouterV1Screen;
+  if (value == "learner-public-age-router-v1-confirmation")
+    return protocol::EvaluationSet::kLearnerPublicAgeRouterV1Confirmation;
+  if (value == "learner-public-age-router-v1-replication")
+    return protocol::EvaluationSet::kLearnerPublicAgeRouterV1Replication;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -787,6 +988,12 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-one-step-preference-v1-confirmation";
   case protocol::EvaluationSet::kLearnerOneStepPreferenceV1Replication:
     return "learner-one-step-preference-v1-replication";
+  case protocol::EvaluationSet::kLearnerPublicAgeRouterV1Screen:
+    return "learner-public-age-router-v1-screen";
+  case protocol::EvaluationSet::kLearnerPublicAgeRouterV1Confirmation:
+    return "learner-public-age-router-v1-confirmation";
+  case protocol::EvaluationSet::kLearnerPublicAgeRouterV1Replication:
+    return "learner-public-age-router-v1-replication";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:
@@ -1658,6 +1865,224 @@ Json CheckSeatRouterContract(
   };
 }
 
+using AgeRouterFixtures =
+    std::array<std::array<std::unique_ptr<game::DuelState>, 2>, 4>;
+
+AgeRouterFixtures BuildAgeRouterFixtures(
+    const std::shared_ptr<const open_spiel::Game>& game_instance) {
+  AgeRouterFixtures fixtures;
+  std::unique_ptr<open_spiel::State> state = game_instance->NewInitialState();
+  while (!state->IsTerminal()) {
+    if (state->History().size() >=
+        static_cast<std::size_t>(game_instance->MaxHistoryLength())) {
+      throw std::runtime_error("age router fixture exceeded MaxHistoryLength");
+    }
+    open_spiel::Action action = open_spiel::kInvalidAction;
+    if (state->IsChanceNode()) {
+      open_spiel::ActionsAndProbs outcomes = state->ChanceOutcomes();
+      std::sort(outcomes.begin(), outcomes.end());
+      if (outcomes.empty()) {
+        throw std::runtime_error("age router fixture chance node is empty");
+      }
+      action = outcomes.front().first;
+    } else {
+      const auto& duel_state =
+          dynamic_cast<const game::DuelState&>(*state);
+      const int public_age = duel_state.Age();
+      const int actor = state->CurrentPlayer();
+      if (public_age >= 0 && public_age <= 3 && actor >= 0 && actor <= 1 &&
+          (public_age == 0 ||
+           duel_state.CurrentNodeKind() == game::NodeKind::kPlayerTurn) &&
+          !fixtures[public_age][actor]) {
+        std::unique_ptr<open_spiel::State> clone = state->Clone();
+        auto* typed = dynamic_cast<game::DuelState*>(clone.release());
+        if (!typed) {
+          throw std::runtime_error("age router fixture clone is not DuelState");
+        }
+        fixtures[public_age][actor].reset(typed);
+      }
+      bool complete = true;
+      for (int age : {0, 1, 2, 3}) {
+        for (int seat = 0; seat < 2; ++seat) {
+          complete = complete && static_cast<bool>(fixtures[age][seat]);
+        }
+      }
+      if (complete) return fixtures;
+
+      std::vector<open_spiel::Action> legal = state->LegalActions();
+      std::sort(legal.begin(), legal.end());
+      if (legal.empty()) {
+        throw std::runtime_error("age router fixture player node is empty");
+      }
+      action = legal.front();
+      for (open_spiel::Action candidate : legal) {
+        const game::generated::CanonicalAction* canonical =
+            game::generated::DecodeAction(candidate);
+        if (canonical && canonical->kind ==
+                             game::generated::ActionKind::kDiscardBuilding) {
+          action = candidate;
+          break;
+        }
+      }
+    }
+    state->ApplyAction(action);
+  }
+  throw std::runtime_error(
+      "age router deterministic trace did not reach every fixture");
+}
+
+Json CheckAgeRouterContract(
+    const std::map<std::string, std::string>& arguments) {
+  const std::filesystem::path root = std::filesystem::absolute(
+      Required(arguments, "policy-bundle")).lexically_normal();
+  Policy router = Policy::Frozen(root.string());
+  Policy early = Policy::Frozen((root / "early-neural").string());
+  game::OneStepBot late;
+  if (router.hash() != kAgeRouterBundleSha256 ||
+      router.kind() != "neural_search_deterministic" ||
+      early.hash() != kAgeRouterEarlyBundleSha256 ||
+      game::OneStepPolicyHash() != kAgeRouterOneStepPolicyHash) {
+    throw std::runtime_error("age router policy identity differs");
+  }
+
+  const auto game_instance = open_spiel::LoadGame("seven_wonders_duel");
+  AgeRouterFixtures fixtures = BuildAgeRouterFixtures(game_instance);
+  constexpr std::uint64_t kContractRootSeed = 20260805;
+  Json cycles = Json::array();
+  std::optional<std::string> first_cycle_hash;
+  for (int cycle = 0; cycle < 2; ++cycle) {
+    Json actors = Json::array();
+    for (int actor = 0; actor < 2; ++actor) {
+      router.BeginGame(kContractRootSeed);
+      early.BeginGame(kContractRootSeed);
+      Json steps = Json::array();
+      for (int public_age : {0, 1, 2}) {
+        const game::DuelState& state = *fixtures[public_age][actor];
+        const duel::ai::FrozenPolicyDecision routed =
+            router.FrozenDecisionForContract(
+                state, actor, kContractRootSeed);
+        const duel::ai::FrozenPolicyDecision direct =
+            early.FrozenDecisionForContract(
+                state, actor, kContractRootSeed);
+        const Json outer = Json::parse(routed.trace);
+        if (routed.action != direct.action ||
+            outer.value("action", open_spiel::kInvalidAction) !=
+                direct.action ||
+            outer.value("public_age", -1) != public_age ||
+            outer.value("route", "") != "early-neural" ||
+            outer.value("router_contract", "") != kAgeRouterContractId ||
+            outer.value("router_policy_hash", "") !=
+                kAgeRouterBundleSha256 ||
+            !outer.contains("child_trace") ||
+            outer.at("child_trace").dump() != direct.trace) {
+          throw std::runtime_error(
+              "age router early route differs from direct child");
+        }
+        steps.push_back({
+            {"public_age", public_age},
+            {"route", "early-neural"},
+            {"action", routed.action},
+            {"child_trace_sha256",
+             duel::ai::CanonicalSha256(direct.trace)},
+            {"outer_trace_sha256",
+             duel::ai::CanonicalSha256(routed.trace)},
+            {"direct_child_exact", true},
+        });
+      }
+      const game::DuelState& late_state = *fixtures[3][actor];
+      const duel::ai::FrozenPolicyDecision routed =
+          router.FrozenDecisionForContract(
+              late_state, actor, kContractRootSeed);
+      const auto [direct_action, direct_trace] =
+          late.StepVerbose(late_state);
+      const Json outer = Json::parse(routed.trace);
+      if (routed.action != direct_action ||
+          outer.value("action", open_spiel::kInvalidAction) !=
+              direct_action ||
+          outer.value("public_age", -1) != 3 ||
+          outer.value("route", "") != "late-one-step" ||
+          outer.value("router_contract", "") != kAgeRouterContractId ||
+          outer.value("router_policy_hash", "") !=
+              kAgeRouterBundleSha256 ||
+          !outer.contains("child_trace") ||
+          outer.at("child_trace").dump() != direct_trace) {
+        throw std::runtime_error(
+            "age router late route differs from direct child");
+      }
+      steps.push_back({
+          {"public_age", 3},
+          {"route", "late-one-step"},
+          {"action", routed.action},
+          {"child_trace_sha256",
+           duel::ai::CanonicalSha256(direct_trace)},
+          {"outer_trace_sha256",
+           duel::ai::CanonicalSha256(routed.trace)},
+          {"direct_child_exact", true},
+      });
+
+      bool regression_rejected = false;
+      try {
+        static_cast<void>(router.FrozenDecisionForContract(
+            *fixtures[2][actor], actor, kContractRootSeed));
+      } catch (const std::logic_error&) {
+        regression_rejected = true;
+      }
+      router.EndGame();
+      early.EndGame();
+      if (!regression_rejected) {
+        throw std::runtime_error("age router accepted a public age regression");
+      }
+      actors.push_back({
+          {"actor", actor},
+          {"steps", std::move(steps)},
+          {"public_age_regression_rejected", true},
+      });
+    }
+    const std::string cycle_hash =
+        duel::ai::CanonicalSha256(actors.dump());
+    if (cycle == 0) {
+      first_cycle_hash = cycle_hash;
+    } else if (first_cycle_hash != cycle_hash) {
+      throw std::runtime_error(
+          "age router begin/end reset is not deterministic");
+    }
+    cycles.push_back({
+        {"cycle", cycle},
+        {"actors", std::move(actors)},
+        {"cycle_sha256", cycle_hash},
+    });
+  }
+
+  Json invalid_seats = Json::array();
+  for (int seat : {-1, 2}) {
+    bool rejected = false;
+    router.BeginGame(kContractRootSeed);
+    try {
+      static_cast<void>(router.FrozenDecisionForContract(
+          *fixtures[3][0], seat, kContractRootSeed));
+    } catch (const std::logic_error&) {
+      rejected = true;
+    }
+    router.EndGame();
+    if (!rejected) {
+      throw std::runtime_error("age router accepted an invalid seat");
+    }
+    invalid_seats.push_back(seat);
+  }
+  return {
+      {"ok", true},
+      {"contract_id", kAgeRouterContractId},
+      {"router_policy_id", std::to_string(router.id())},
+      {"router_policy_hash", router.hash()},
+      {"early_policy_hash", early.hash()},
+      {"late_policy_hash", std::string(game::OneStepPolicyHash())},
+      {"root_seed", kContractRootSeed},
+      {"cycles", std::move(cycles)},
+      {"invalid_seats_rejected", std::move(invalid_seats)},
+      {"begin_end_reset_exact", true},
+  };
+}
+
 Json CheckFrozenPolicyRouteParity(
     const std::map<std::string, std::string>& arguments) {
   duel::ai::FrozenPolicyBundle bundle =
@@ -2326,6 +2751,11 @@ int main(int argc, char** argv) {
     if (mode && *mode == "seat-router-contract") {
       CheckArgumentNames(arguments, {"mode", "policy-bundle"});
       std::cout << CheckSeatRouterContract(arguments).dump() << '\n';
+      return 0;
+    }
+    if (mode && *mode == "age-router-contract") {
+      CheckArgumentNames(arguments, {"mode", "policy-bundle"});
+      std::cout << CheckAgeRouterContract(arguments).dump() << '\n';
       return 0;
     }
     if (mode && *mode == "bundle-route-parity") {
