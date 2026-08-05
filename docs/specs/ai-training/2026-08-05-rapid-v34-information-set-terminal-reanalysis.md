@@ -2,7 +2,15 @@
 
 ## 状态与问题
 
-状态：**PREREGISTERED / DEVELOPMENT ONLY**。
+状态：**CLOSED / DEVELOPMENT NO-GO**。
+
+正式结果见
+[`docs/reports/ai-training/2026-08-05-rapid-v34-information-set-terminal-reanalysis-no-go.md`](../../reports/ai-training/2026-08-05-rapid-v34-information-set-terminal-reanalysis-no-go.md)。
+source `90185f817b464b3c7f0c277bd3973028917e5705` 上的两次 512-root terminal
+reanalysis 逐 bit 一致，combined gain、bootstrap、v33 improvement、KL、Q support、
+argmax 与时限门均通过；但 control actor 1、control g4 protection 和 positive
+discordant fraction 三个预注册效果门失败。本机制不得产生 teacher ticket、candidate
+或 Rapid Seed，也不得通过筛除 actor/generation、增加 quantile 或扫描 KL 挽救。
 
 2026-08-05 首次正式执行在读取 source outcome 前以
 `terminal Q lattice differs` 判为 INVALID，且临时输出已清空。原因是校验器与下文
