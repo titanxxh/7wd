@@ -6,6 +6,7 @@ import json
 import math
 import os
 import stat
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -53,6 +54,7 @@ EXPECTED_SELECTED_CAPTURE_IDENTITY_SHA256 = (
 )
 EXPECTED_GAMES = 1_375
 EXPECTED_SAMPLES = 165_297
+SIDECAR_VALIDATION_WORKERS = 4
 EXPECTED_DIAGNOSTICS = {
     "update": {
         "games": 984,
@@ -180,6 +182,57 @@ def _descriptor_identity(game: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+def _validate_capture_gap(
+    request: tuple[
+        Path,
+        Mapping[str, object],
+        Mapping[str, object],
+        Mapping[int, float],
+    ],
+) -> tuple[float, dict[str, str]]:
+    capture_path, descriptor, record, game_ratings = request
+    _private_regular_file(capture_path)
+    payload = capture_path.read_bytes()
+    if (
+        len(payload) != int(record.get("size", -1))
+        or hashlib.sha256(payload).hexdigest() != record.get("file_sha256")
+    ):
+        raise EloGapPolicyError("Elo frozen capture file differs")
+    try:
+        capture = json.loads(payload)
+    except json.JSONDecodeError as error:
+        raise EloGapPolicyError("Elo capture JSON is invalid") from error
+    if _canonical_sha256(capture) != record.get("semantic_sha256"):
+        raise EloGapPolicyError("Elo capture semantic identity differs")
+    try:
+        source_to_local = {
+            int(player["source_id"]): int(player["local_id"])
+            for player in capture["players"]
+        }
+        local_to_seat = bga_canonical.engine_seat_map(capture)
+    except (KeyError, TypeError, ValueError, bga_canonical.Quarantine) as error:
+        raise EloGapPolicyError("Elo player seat mapping failed") from error
+    if (
+        len(source_to_local) != 2
+        or set(game_ratings) != set(source_to_local)
+        or set(local_to_seat) != set(source_to_local.values())
+        or set(local_to_seat.values()) != {0, 1}
+    ):
+        raise EloGapPolicyError("Elo player identity mapping differs")
+    seat_rating = {
+        local_to_seat[source_to_local[source]]: rating
+        for source, rating in game_ratings.items()
+    }
+    gap = float(seat_rating[0] - seat_rating[1])
+    if not math.isfinite(gap) or gap == 0.0:
+        raise EloGapPolicyError("Elo game gap is zero or non-finite")
+    return gap, {
+        "game_id": str(descriptor["game_id"]),
+        "file_sha256": str(record["file_sha256"]),
+        "semantic_sha256": str(record["semantic_sha256"]),
+    }
+
+
 def _partition_diagnostics(
     games: Sequence[Mapping[str, object]], gaps: np.ndarray
 ) -> dict[str, dict[str, float | int]]:
@@ -257,10 +310,10 @@ def build_elo_gap_index(
         raise EloGapPolicyError("Elo outcome game list is empty")
 
     gaps = np.empty(len(games), dtype="<f8")
-    selected_capture_identity = []
+    requests = []
     descriptors = []
     expected_row_start = 0
-    for index, game in enumerate(games):
+    for game in games:
         descriptor = _descriptor_identity(game)
         if descriptor["row_start"] != expected_row_start or descriptor["decisions"] < 1:
             raise EloGapPolicyError("Elo game row spans differ")
@@ -276,19 +329,6 @@ def build_elo_gap_index(
         ):
             raise EloGapPolicyError("Elo capture path is unsafe")
         capture_path = capture_root / relative
-        _private_regular_file(capture_path)
-        payload = capture_path.read_bytes()
-        if (
-            len(payload) != int(record.get("size", -1))
-            or hashlib.sha256(payload).hexdigest() != record.get("file_sha256")
-        ):
-            raise EloGapPolicyError("Elo frozen capture file differs")
-        try:
-            capture = json.loads(payload)
-        except json.JSONDecodeError as error:
-            raise EloGapPolicyError("Elo capture JSON is invalid") from error
-        if _canonical_sha256(capture) != record.get("semantic_sha256"):
-            raise EloGapPolicyError("Elo capture semantic identity differs")
         table_id = str(int(record["table_id"]))
         game_ratings = ratings.get(table_id)
         if (
@@ -297,38 +337,17 @@ def build_elo_gap_index(
             or not all(value > 0.0 for value in game_ratings.values())
         ):
             raise EloGapPolicyError("Elo source rating row is missing")
-        try:
-            source_to_local = {
-                int(player["source_id"]): int(player["local_id"])
-                for player in capture["players"]
-            }
-            local_to_seat = bga_canonical.engine_seat_map(capture)
-        except (KeyError, TypeError, ValueError, bga_canonical.Quarantine) as error:
-            raise EloGapPolicyError("Elo player seat mapping failed") from error
-        if (
-            len(source_to_local) != 2
-            or set(game_ratings) != set(source_to_local)
-            or set(local_to_seat) != set(source_to_local.values())
-            or set(local_to_seat.values()) != {0, 1}
-        ):
-            raise EloGapPolicyError("Elo player identity mapping differs")
-        seat_rating = {
-            local_to_seat[source_to_local[source]]: rating
-            for source, rating in game_ratings.items()
-        }
-        gap = float(seat_rating[0] - seat_rating[1])
-        if not math.isfinite(gap) or gap == 0.0:
-            raise EloGapPolicyError("Elo game gap is zero or non-finite")
-        gaps[index] = gap
+        requests.append((capture_path, descriptor, record, game_ratings))
         descriptors.append(descriptor)
-        selected_capture_identity.append(
-            {
-                "game_id": descriptor["game_id"],
-                "file_sha256": str(record["file_sha256"]),
-                "semantic_sha256": str(record["semantic_sha256"]),
-            }
-        )
         expected_row_start += descriptor["decisions"]
+
+    selected_capture_identity = []
+    with ThreadPoolExecutor(max_workers=SIDECAR_VALIDATION_WORKERS) as executor:
+        for index, (gap, identity) in enumerate(
+            executor.map(_validate_capture_gap, requests)
+        ):
+            gaps[index] = gap
+            selected_capture_identity.append(identity)
 
     if strict and (
         len(games) != EXPECTED_GAMES
@@ -352,6 +371,7 @@ def build_elo_gap_index(
             ),
         },
         "counts": {"games": len(games), "samples": expected_row_start},
+        "execution": {"capture_validation_workers": SIDECAR_VALIDATION_WORKERS},
         "privacy": {
             "absolute_elo_stored": False,
             "source_player_id_stored": False,

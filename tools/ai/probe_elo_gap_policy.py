@@ -364,16 +364,16 @@ def run_development(*, output: Path) -> int:
         raise EloGapPolicyError("stale Elo development build root exists")
     building.mkdir(parents=True, mode=0o700)
     building.chmod(0o700)
-    demonstrations = MappedDemonstrationCorpus(
-        DEMONSTRATION_ROOT, verify_hashes=True
-    )
     outcome = MappedOutcomeValueIndex(
         OUTCOME_ROOT,
         expected_demonstration_manifest_sha256=EXPECTED_DEMONSTRATION_SHA256,
         verify_hashes=True,
     )
-    inputs = _input_identity(demonstrations, outcome)
     index_build = _build_index_twice(outcome=outcome, formal_started=started)
+    demonstrations = MappedDemonstrationCorpus(
+        DEMONSTRATION_ROOT, verify_hashes=True
+    )
+    inputs = _input_identity(demonstrations, outcome)
     elo = MappedEloGapIndex(
         INDEX_ROOT,
         expected_outcome_sha256=EXPECTED_OUTCOME_SHA256,
