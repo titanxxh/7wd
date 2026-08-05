@@ -1,6 +1,7 @@
 # Rapid v20：identity-preserving runtime freeze
 
-状态：20A formal `GO`；尚未读取 v20 Screen roots。
+状态：20A `GO`，fresh Screen outcome `NO-GO`；Rapid v20 已关闭，Confirmation 与
+Replication 未读。
 
 ## 目的
 
