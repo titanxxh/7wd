@@ -42,6 +42,12 @@ Candidate lock 写入并封存上述身份、recipe、input/prototype report has
 首次 map 现有 BGA/preference `audit` partition。Audit 对两个独立 run 分别评估，
 metrics 与 state hash 必须完全相同；相对各自 frozen v6 audit baseline 同时满足：
 
+- preference audit manifest 固定为
+  `91c6bb5576fd5d41f4ca1a84db23083eceb0d7c8b6193099f43fa3c45ae6dc5c`；
+- BGA audit 用 stream `rapid-v18-formal:bga-audit` 固定抽取 `2,048` decisions；
+- preference audit 对四代等额各抽 `512` 个 branching states，共 `2,048`，stream
+  `rapid-v18-formal:teacher-audit`；chunk size `256`；
+
 - teacher pairwise loss 至少降低 `2%`；
 - pairwise accuracy 至少提高 `0.5pp`，top-1 至少提高 `0.25pp`；
 - BGA NLL 增量 `<=0.005`，accuracy 下降不超过 `0.25pp`；
@@ -60,8 +66,9 @@ Audit GO 后才从第二次 run 的 eager model 导出 CPU FP32 TorchScript：
 - logical checkpoint 绑定 parent/structured/candidate state、selected update、recipe、
   input/prototype/audit/source hashes；training mix 绑定全部样本与 objective 合同；
 - export 目录先私有 building，再原子 rename；manifest/model/load identity 全部验签；
-- 在 control+audit 的全部允许状态上，CPU eager/TorchScript legal logits 与 value
-  必须逐元素相同，非法 logits 均为 `-1e9`，argmax 完全一致；
+- 在 control 的 2,048 BGA + 2,048 preference 与上述 audit 的相同 4,096 个状态，
+  合计 8,192 个冻结评测状态上，CPU eager/TorchScript legal logits 与 value 必须
+  逐元素相同，非法 logits 均为 `-1e9`，argmax 完全一致；
 - Clang 17 runner 必须由同一 source commit 构建；Python round-trip、C++
   `check-frozen-policy-bundle`、一次真实 decision 与旧 Dense bundle 回归全部通过；
 - runner SHA256、bundle SHA256、policy SHA256、candidate lock/audit/report hashes 在
