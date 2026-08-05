@@ -2,7 +2,15 @@
 
 ## 状态与目标
 
-状态：**STAGE A PRE-REGISTERED / NOT RUN**。
+状态：**STAGE A NO-GO / CLOSED**。
+
+Stage A 已在 clean source commit `6a4eeac313b7398d70fd5aef2f5bbdf656d3a275`
+按本票冻结合同完成。collection 的 64 pairs / 128 games、完整性和全部资源门通过，
+但 development control 的 pair-macro AUC/MSE、micro、actor、age、variance 和 pair
+稳定性门失败，正式结果见
+[NO-GO 报告](../../reports/ai-training/2026-08-05-rapid-v27-current-parent-on-policy-value-no-go.md)。
+Stage B 未生成且永久禁止用于本机制；没有导出 candidate，也没有读取任何 strength、
+Selection、Validation 或 Test root。
 
 Rapid v26 证明 actor-relative 1,335 维 public-state aggregate 在旧 g1–g4 混合
 自博弈上有明显 value 信号：audit pair-macro AUC `0.653544`、MSE 从 best simple
