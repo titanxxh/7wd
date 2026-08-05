@@ -360,7 +360,7 @@ class MappedSelfPlayGeneration:
             shape=(visits,),
         )
 
-    def batch(self, rows) -> tuple[object, object, object, object]:
+    def policy_batch(self, rows) -> tuple[object, object, object]:
         import numpy as np
 
         indices = np.asarray(rows, dtype=np.int64)
@@ -378,8 +378,15 @@ class MappedSelfPlayGeneration:
             visit_distribution[batch_index, actions] = counts.astype(np.float32) / 256.0
         if not np.allclose(visit_distribution.sum(axis=1), 1.0):
             raise SelfPlayError("self-play mapped visits do not sum to one")
+        return information, legal_mask, visit_distribution
+
+    def batch(self, rows) -> tuple[object, object, object, object]:
+        import numpy as np
+
+        indices = np.asarray(rows, dtype=np.int64)
+        policy = self.policy_batch(indices)
         returns = np.asarray(self.terminal_return[indices], dtype=np.float32)
-        return information, legal_mask, visit_distribution, returns
+        return *policy, returns
 
 
 class MappedSelfPlayWindow:
@@ -430,6 +437,32 @@ class MappedSelfPlayWindow:
                 visits[output_index] = batch[2][local]
                 returns[output_index] = batch[3][local]
         return information, legal_mask, visits, returns
+
+    def policy_batch(self, references: tuple[SelfPlayReference, ...]):
+        np = self._np
+        if not references:
+            raise SelfPlayError("self-play window policy batch cannot be empty")
+        count = len(references)
+        information = np.empty((count, INFORMATION_STATE_SIZE), dtype=np.float32)
+        legal_mask = np.empty((count, ACTION_COUNT), dtype=np.bool_)
+        visits = np.empty((count, ACTION_COUNT), dtype=np.float32)
+        grouped: dict[int, list[tuple[int, int]]] = {}
+        for output_index, reference in enumerate(references):
+            grouped.setdefault(reference.generation, []).append(
+                (output_index, reference.row)
+            )
+        for generation, items in grouped.items():
+            mapped = self.generations.get(generation)
+            if mapped is None:
+                raise SelfPlayError(
+                    "self-play policy reference is outside the active window"
+                )
+            batch = mapped.policy_batch([row for _, row in items])
+            for local, (output_index, _) in enumerate(items):
+                information[output_index] = batch[0][local]
+                legal_mask[output_index] = batch[1][local]
+                visits[output_index] = batch[2][local]
+        return information, legal_mask, visits
 
 
 class _OwnerThread:
