@@ -1,7 +1,14 @@
 # Rapid v39：末段 full-OneStep policy-improvement 资格
 
-状态：**PRE-REGISTERED / NOT RUN**。本票先冻结 root、teacher、时限和 GO 门，再实现
-或运行任何 v39 terminal rollout。它不修改或重跑已关闭的 v36–v38。
+状态：**CLOSED / INVALID (OUTCOME-FREE ROOT BALANCE)**。clean source `e5ee0d2`
+上的正式资格在 `6.78 s` 内重建全部 12 roots 与 16-world boundaries，但冻结 roots 的
+actor 为 `0/1 = 7/5`，不满足本票事前要求的 `6/6`，因此在启动 C++ runner、调用
+OneStep 或生成任何 terminal/Q 前停止。正式证据见
+[v39 INVALID 报告](../../reports/ai-training/2026-08-05-rapid-v39-late-full-onestep-invalid.md)。
+
+这不是 teacher 学习 `NO-GO`。本票明确禁止换 root；后续只能用新票预注册一个完全
+outcome-free 的 actor-stratified selector，并复用已经通过构建/测试的 full-OneStep
+runner seam。
 
 ## 问题与独立机制
 
@@ -166,4 +173,3 @@ audit、bundle/parity、性能与 fresh-root 同 root 双座位 direct/OneStep s
 资格 NO-GO 关闭“second-last branching + complete 16-world support + full OneStep
 continuation policy improvement”；INVALID 只允许修复相同冻结合同的实现并从空 output
 重跑。Selection、Validation 与 Test 始终保持未读。
-
