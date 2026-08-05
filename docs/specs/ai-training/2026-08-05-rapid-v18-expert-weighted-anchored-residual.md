@@ -1,6 +1,10 @@
 # Rapid v18：expert-weighted anchored structured residual
 
-状态：预注册，未实现、未训练、未读取任何新 payload 或 root。
+状态：实现和 20 项相关合同测试通过；正式 v1 双 repetition 逐字段精确复现，
+update 32/64 均通过全部机械门并按冻结排序选择 update 64，故原型为 `GO`。
+Strength、Selection、Validation、Test 仍未读；只授权下一张 bundle 与正式 strength
+预注册票。证据见
+`docs/reports/ai-training/2026-08-05-rapid-v18-expert-weighted-anchored-go.md`。
 
 ## 决策依据
 
