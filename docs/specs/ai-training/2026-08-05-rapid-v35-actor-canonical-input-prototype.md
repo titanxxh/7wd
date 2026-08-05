@@ -1,6 +1,13 @@
 # Rapid v35：行动玩家规范输入原型
 
-状态：**PREREGISTERED / DEVELOPMENT ONLY**。正式运行前不得根据效果修改本合同。
+状态：**CLOSED / DEVELOPMENT NO-GO**。
+
+正式结果见
+[`docs/reports/ai-training/2026-08-05-rapid-v35-actor-canonical-input-no-go.md`](../../reports/ai-training/2026-08-05-rapid-v35-actor-canonical-input-no-go.md)。
+source `aabdb499c9ceb694e7e83f25dd0ede35e961ebca` 上两次 raw/canonical 训练与
+control 评价逐 bit 一致；canonical accuracy 仅提高约 `0.105pp`，同时 overall 与
+两个 actor 的 NLL 都变差，机械判定 NO-GO。audit、recovery heldout、fresh strength、
+Selection、Validation、Test 保持未读；本表示不得产生训练票、candidate 或 Rapid Seed。
 
 ## 问题与边界
 
