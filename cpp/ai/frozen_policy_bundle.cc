@@ -49,6 +49,9 @@ constexpr std::string_view kModelFile = "policy.ts";
 constexpr std::string_view kDenseModelArchitecture = "dense-resmlp-v1";
 constexpr std::string_view kAnchoredStructuredModelArchitecture =
     "anchored-structured-residual-v1";
+constexpr std::string_view kNoRuntimeModelTransform = "none-v1";
+constexpr std::string_view kTorchJitFreezeRuntimeModelTransform =
+    "torch-jit-freeze-v1";
 constexpr std::string_view kSearchContract = "release-search-v1";
 constexpr std::string_view kHeuristicLeafSearchContract =
     "release-search-neural-prior-heuristic-leaf-v1";
@@ -388,6 +391,15 @@ void ValidateModelOutput(torch::jit::Module& module) {
     throw std::runtime_error(
         "TorchScript bundle does not mask illegal policy logits");
   }
+}
+
+std::string PrepareModelForRuntime(
+    std::string_view model_architecture, torch::jit::Module& module) {
+  if (model_architecture != kAnchoredStructuredModelArchitecture) {
+    return std::string(kNoRuntimeModelTransform);
+  }
+  module = torch::jit::freeze(module);
+  return std::string(kTorchJitFreezeRuntimeModelTransform);
 }
 
 std::vector<open_spiel::Action> SortedLegalActions(
@@ -1135,6 +1147,7 @@ NeuralSearchDecision NeuralInformationSetSearchGame::Decide(
 
 struct FrozenPolicyBundle::Impl {
   FrozenPolicyIdentity identity;
+  std::string runtime_model_transform;
   int information_state_size;
   int action_count;
   std::shared_ptr<NeuralInferenceRoute> route;
@@ -1306,6 +1319,9 @@ FrozenPolicyBundle FrozenPolicyBundle::Open(
   torch::jit::Module module = torch::jit::load(model_path.string(), torch::kCPU);
   module.eval();
   ValidateModelOutput(module);
+  std::string runtime_model_transform =
+      PrepareModelForRuntime(model_architecture, module);
+  ValidateModelOutput(module);
   FrozenPolicyIdentity identity{
       policy_id,
       bundle_sha256,
@@ -1325,7 +1341,8 @@ FrozenPolicyBundle FrozenPolicyBundle::Open(
           contract, run_seed, model_route,
           NeuralSearchExecution::kParallelRelease));
   auto impl = std::make_unique<Impl>(Impl{
-      std::move(identity), game::kInformationStateTensorSize,
+      std::move(identity), std::move(runtime_model_transform),
+      game::kInformationStateTensorSize,
       game::kNumDistinctActions, std::move(model_route),
       std::move(default_game)});
   return FrozenPolicyBundle(std::move(impl));
@@ -1341,6 +1358,10 @@ FrozenPolicyBundle::~FrozenPolicyBundle() = default;
 
 const FrozenPolicyIdentity& FrozenPolicyBundle::identity() const noexcept {
   return impl_->identity;
+}
+
+std::string_view FrozenPolicyBundle::runtime_model_transform() const noexcept {
+  return impl_->runtime_model_transform;
 }
 
 int FrozenPolicyBundle::information_state_size() const noexcept {

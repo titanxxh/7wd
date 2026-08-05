@@ -252,6 +252,15 @@ int main() {
   Check(EvaluationRootDomain(
             EvaluationSet::kLearnerAnchoredFrozenV1Replication) ==
         duel::evaluation::RootDomain{55040, 55104});
+  Check(EvaluationRootDomain(
+            EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Screen) ==
+        duel::evaluation::RootDomain{55168, 55184});
+  Check(EvaluationRootDomain(
+            EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Confirmation) ==
+        duel::evaluation::RootDomain{55296, 55328});
+  Check(EvaluationRootDomain(
+            EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Replication) ==
+        duel::evaluation::RootDomain{55424, 55488});
   Check(EvaluationRootDomain(EvaluationSet::kSelection) ==
         duel::evaluation::RootDomain{60000, 60512});
   Check(EvaluationRootDomain(EvaluationSet::kNeuralValidation) ==
@@ -339,6 +348,12 @@ int main() {
       EvaluationSet::kLearnerAnchoredFrozenV1Confirmation, 54912, 32));
   Check(IsRootRangeInDomain(
       EvaluationSet::kLearnerAnchoredFrozenV1Replication, 55040, 64));
+  Check(IsRootRangeInDomain(
+      EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Screen, 55168, 16));
+  Check(IsRootRangeInDomain(
+      EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Confirmation, 55296, 32));
+  Check(IsRootRangeInDomain(
+      EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Replication, 55424, 64));
   Check(!IsRootRangeInDomain(
       EvaluationSet::kLearnerOneStepPreferenceV1Screen, 53631, 16));
   Check(!IsRootRangeInDomain(
@@ -363,6 +378,12 @@ int main() {
       EvaluationSet::kLearnerAnchoredFrozenV1Confirmation, 54912, 33));
   Check(!IsRootRangeInDomain(
       EvaluationSet::kLearnerAnchoredFrozenV1Replication, 55103, 2));
+  Check(!IsRootRangeInDomain(
+      EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Screen, 55167, 16));
+  Check(!IsRootRangeInDomain(
+      EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Confirmation, 55296, 33));
+  Check(!IsRootRangeInDomain(
+      EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Replication, 55487, 2));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24224, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 24352, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24480, 128));

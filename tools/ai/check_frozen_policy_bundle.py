@@ -74,6 +74,22 @@ def invoke(runner, path):
     )
 
 
+def invoke_runtime(runner, path):
+    return subprocess.run(
+        [
+            runner,
+            "--mode",
+            "bundle-runtime-contract",
+            "--policy-bundle",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
 def invoke_information_boundary(runner, path):
     return subprocess.run(
         [
@@ -130,6 +146,14 @@ def main():
         }
         if report != expected:
             raise RuntimeError(f"bundle report differs: {report!r}")
+        runtime_report = json.loads(invoke_runtime(runner, good_path).stdout)
+        if runtime_report != {
+            "ok": True,
+            "policy_id": manifest["policy_id"],
+            "policy_hash": manifest["bundle_sha256"],
+            "runtime_model_transform": "none-v1",
+        }:
+            raise RuntimeError(f"dense runtime report differs: {runtime_report!r}")
 
         anchored_path = temporary / "anchored"
         anchored_manifest = create_bundle(
@@ -151,6 +175,18 @@ def main():
             or anchored_report["policy_id"] != anchored_manifest["policy_id"]
         ):
             raise RuntimeError(f"anchored bundle report differs: {anchored_report!r}")
+        anchored_runtime = json.loads(
+            invoke_runtime(runner, anchored_path).stdout
+        )
+        if anchored_runtime != {
+            "ok": True,
+            "policy_id": anchored_manifest["policy_id"],
+            "policy_hash": anchored_manifest["bundle_sha256"],
+            "runtime_model_transform": "torch-jit-freeze-v1",
+        }:
+            raise RuntimeError(
+                f"anchored runtime report differs: {anchored_runtime!r}"
+            )
 
         search_contract = subprocess.run(
             [

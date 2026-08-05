@@ -84,6 +84,15 @@ def main():
     check_root_domain(
         runner, "learner-anchored-frozen-v1-replication", 55_040
     )
+    check_root_domain(
+        runner, "learner-anchored-runtime-frozen-v1-screen", 55_168
+    )
+    check_root_domain(
+        runner, "learner-anchored-runtime-frozen-v1-confirmation", 55_296
+    )
+    check_root_domain(
+        runner, "learner-anchored-runtime-frozen-v1-replication", 55_424
+    )
 
 
 if __name__ == "__main__":

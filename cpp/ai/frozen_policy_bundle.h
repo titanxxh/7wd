@@ -39,6 +39,7 @@ class FrozenPolicyBundle final {
   FrozenPolicyBundle& operator=(const FrozenPolicyBundle&) = delete;
 
   const FrozenPolicyIdentity& identity() const noexcept;
+  std::string_view runtime_model_transform() const noexcept;
   int information_state_size() const noexcept;
   int action_count() const noexcept;
   NeuralInformationSetSearchGame OpenGame(

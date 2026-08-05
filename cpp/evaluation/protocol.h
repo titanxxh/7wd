@@ -170,6 +170,9 @@ enum class EvaluationSet {
   kLearnerAnchoredFrozenV1Screen,
   kLearnerAnchoredFrozenV1Confirmation,
   kLearnerAnchoredFrozenV1Replication,
+  kLearnerAnchoredRuntimeFrozenV1Screen,
+  kLearnerAnchoredRuntimeFrozenV1Confirmation,
+  kLearnerAnchoredRuntimeFrozenV1Replication,
   kSelection,
   kNeuralValidation,
   kTestV1,
@@ -273,6 +276,12 @@ inline constexpr RootDomain EvaluationRootDomain(EvaluationSet set) {
     return {54912, 54944};
   case EvaluationSet::kLearnerAnchoredFrozenV1Replication:
     return {55040, 55104};
+  case EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Screen:
+    return {55168, 55184};
+  case EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Confirmation:
+    return {55296, 55328};
+  case EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Replication:
+    return {55424, 55488};
   case EvaluationSet::kSelection:
     return {60000, 60512};
   case EvaluationSet::kNeuralValidation:

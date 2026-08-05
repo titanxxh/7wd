@@ -45,6 +45,18 @@ class PpoEvaluationTest(unittest.TestCase):
             ROOT_DOMAINS["learner-anchored-frozen-v1-replication"],
             (55_040, 55_104),
         )
+        self.assertEqual(
+            ROOT_DOMAINS["learner-anchored-runtime-frozen-v1-screen"],
+            (55_168, 55_184),
+        )
+        self.assertEqual(
+            ROOT_DOMAINS["learner-anchored-runtime-frozen-v1-confirmation"],
+            (55_296, 55_328),
+        )
+        self.assertEqual(
+            ROOT_DOMAINS["learner-anchored-runtime-frozen-v1-replication"],
+            (55_424, 55_488),
+        )
 
     def test_rapid_v15_root_domains_are_registered_exactly(self):
         self.assertEqual(

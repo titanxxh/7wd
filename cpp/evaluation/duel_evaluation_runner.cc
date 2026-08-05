@@ -919,6 +919,12 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerAnchoredFrozenV1Confirmation;
   if (value == "learner-anchored-frozen-v1-replication")
     return protocol::EvaluationSet::kLearnerAnchoredFrozenV1Replication;
+  if (value == "learner-anchored-runtime-frozen-v1-screen")
+    return protocol::EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Screen;
+  if (value == "learner-anchored-runtime-frozen-v1-confirmation")
+    return protocol::EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Confirmation;
+  if (value == "learner-anchored-runtime-frozen-v1-replication")
+    return protocol::EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Replication;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -1018,6 +1024,12 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-anchored-frozen-v1-confirmation";
   case protocol::EvaluationSet::kLearnerAnchoredFrozenV1Replication:
     return "learner-anchored-frozen-v1-replication";
+  case protocol::EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Screen:
+    return "learner-anchored-runtime-frozen-v1-screen";
+  case protocol::EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Confirmation:
+    return "learner-anchored-runtime-frozen-v1-confirmation";
+  case protocol::EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Replication:
+    return "learner-anchored-runtime-frozen-v1-replication";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:
@@ -1745,6 +1757,19 @@ Json CheckFrozenPolicyBundle(
       {"run_seed", identity.run_seed},
       {"information_state_size", bundle.information_state_size()},
       {"action_count", bundle.action_count()},
+  };
+}
+
+Json CheckFrozenPolicyRuntime(
+    const std::map<std::string, std::string>& arguments) {
+  duel::ai::FrozenPolicyBundle bundle =
+      duel::ai::FrozenPolicyBundle::Open(Required(arguments, "policy-bundle"));
+  const duel::ai::FrozenPolicyIdentity& identity = bundle.identity();
+  return {
+      {"ok", true},
+      {"policy_id", std::to_string(identity.policy_id)},
+      {"policy_hash", identity.bundle_sha256},
+      {"runtime_model_transform", bundle.runtime_model_transform()},
   };
 }
 
@@ -2765,6 +2790,11 @@ int main(int argc, char** argv) {
     if (mode && *mode == "bundle-contract") {
       CheckArgumentNames(arguments, {"mode", "policy-bundle"});
       std::cout << CheckFrozenPolicyBundle(arguments).dump() << '\n';
+      return 0;
+    }
+    if (mode && *mode == "bundle-runtime-contract") {
+      CheckArgumentNames(arguments, {"mode", "policy-bundle"});
+      std::cout << CheckFrozenPolicyRuntime(arguments).dump() << '\n';
       return 0;
     }
     if (mode && *mode == "bundle-search-contract") {
