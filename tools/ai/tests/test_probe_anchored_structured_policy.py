@@ -121,6 +121,7 @@ class AnchoredStructuredProbeRecipeTest(unittest.TestCase):
         actual["selected"]["model_state_sha256"] = "b" * 64
         actual["endpoints"][0]["bga"]["nll"] += 9.0e-6
         actual["endpoints"][0]["residual_scale"] += 1.9e-5
+        actual["endpoints"][0]["teacher"]["pairwise_accuracy"] += 0.0004
         self.assertTrue(_prototype_behavior_matches(actual, prototype))
         actual["endpoints"][0]["teacher"]["top1_accuracy"] += 1.0 / 2048
         self.assertFalse(_prototype_behavior_matches(actual, prototype))

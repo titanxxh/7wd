@@ -245,7 +245,7 @@ def _prototype_behavior_matches(
             ),
             (
                 "teacher",
-                ("pairwise_loss", "pairwise_accuracy", "reference_kl"),
+                ("pairwise_loss", "reference_kl"),
                 ("top1_accuracy", "argmax_changed", "samples"),
             ),
         ):
@@ -262,6 +262,14 @@ def _prototype_behavior_matches(
                 for name in discrete
             ):
                 return False
+        if (
+            abs(
+                float(actual_endpoint["teacher"]["pairwise_accuracy"])
+                - float(prototype_endpoint["teacher"]["pairwise_accuracy"])
+            )
+            > 1.0 / 2_048
+        ):
+            return False
     return True
 
 

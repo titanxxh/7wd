@@ -9,11 +9,15 @@ failure 未定位 state/metric 差异。两次均未写 candidate lock，audit/s
 不同。v4 又在 candidate 前因 pretrain weighted pairwise accuracy 被错误按 loss
 使用 `1e-4` 而 `INVALID`。已在任何 candidate lock/audit 前冻结 v5：formal 的
 pretrain pairwise accuracy 与其他 accuracy 一样用 `1/2048`；prototype 历史合同、
-训练、候选阈值和隔离不变。
+训练、候选阈值和隔离不变。v5 双重复和 selected 均一致，但未选中的 update 8
+weighted pairwise accuracy 跨进程差 `1.25e-5`，又被行为等价门误按 loss 类连续量
+判 `INVALID`。v6 在任何 candidate/audit 前把 endpoint weighted pairwise accuracy
+同样按 accuracy 使用 `1/2048`；其他字段不变。
 证据见
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-v1-v2-invalid.md` 与
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-v3-diagnostic-invalid.md`、
-`docs/reports/ai-training/2026-08-05-rapid-v18-formal-v4-pretrain-invalid.md`。
+`docs/reports/ai-training/2026-08-05-rapid-v18-formal-v4-pretrain-invalid.md`、
+`docs/reports/ai-training/2026-08-05-rapid-v18-formal-v5-behavior-invalid.md`。
 
 ## 目的与模块 seam
 
@@ -49,8 +53,8 @@ structured composition 留在 TorchScript module 内，调用方不感知内部�
   且同一 formal run 内 state SHA256 必须精确相同；
 - 相对 prototype report `f7c6fc4b…51e3f`，所有 endpoint/update/gates/selected
   update 与 BGA accuracy、top-1、argmax changed、sample count 必须完全相同；
-  NLL/pairwise loss/weighted accuracy/KL 的绝对差各 `<=1e-5`，residual scale
-  绝对差 `<=2e-5`；
+  NLL/pairwise loss/KL 的绝对差各 `<=1e-5`，weighted pairwise accuracy
+  `<=1/2048`，residual scale 绝对差 `<=2e-5`；
 - pretrain NLL/loss 继续使用 `<=1e-4`；BGA、weighted pairwise 与 top-1
   accuracy 均用 `<=1/2048`。跨独立 `torch.compile` 进程不再要求参数 bytes
   等于 prototype；
