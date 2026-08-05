@@ -1,3 +1,4 @@
+import copy
 import unittest
 
 import torch
@@ -8,7 +9,10 @@ from tools.ai.probe_anchored_structured_policy import (
     _residual_objective,
 )
 from tools.ai.probe_expert_weighted_anchored_policy import PROBE_RECIPE
-from tools.ai.run_neural_search_anchored_formal import _audit_gates
+from tools.ai.run_neural_search_anchored_formal import (
+    _audit_gates,
+    _prototype_behavior_matches,
+)
 
 
 class AnchoredStructuredProbeRecipeTest(unittest.TestCase):
@@ -69,6 +73,48 @@ class AnchoredStructuredProbeRecipeTest(unittest.TestCase):
         self.assertTrue(_audit_gates(baseline, candidate)["passed"])
         candidate["teacher"]["top1_accuracy"] = 0.2024
         self.assertFalse(_audit_gates(baseline, candidate)["passed"])
+
+    def test_cross_process_reproduction_uses_behavior_not_parameter_bytes(self):
+        endpoint = {
+            "update": 64,
+            "residual_scale": -0.13,
+            "gates": {"passed": True},
+            "bga": {
+                "nll": 1.0,
+                "accuracy": 0.6,
+                "reference_kl": 0.001,
+                "argmax_changed": 0.01,
+                "samples": 2048,
+            },
+            "teacher": {
+                "pairwise_loss": 0.9,
+                "pairwise_accuracy": 0.51,
+                "top1_accuracy": 0.23,
+                "reference_kl": 0.002,
+                "argmax_changed": 0.03,
+                "samples": 2048,
+            },
+        }
+        prototype = {
+            "pretrain_control": {
+                "bga": {"nll": 1.4, "accuracy": 0.45, "samples": 2048},
+                "teacher": {
+                    "pairwise_loss": 0.84,
+                    "pairwise_accuracy": 0.47,
+                    "top1_accuracy": 0.23,
+                    "samples": 2048,
+                },
+            },
+            "endpoints": [endpoint],
+            "selected": {"update": 64, "model_state_sha256": "a" * 64},
+        }
+        actual = copy.deepcopy(prototype)
+        actual["selected"]["model_state_sha256"] = "b" * 64
+        actual["endpoints"][0]["bga"]["nll"] += 9.0e-6
+        actual["endpoints"][0]["residual_scale"] += 1.9e-5
+        self.assertTrue(_prototype_behavior_matches(actual, prototype))
+        actual["endpoints"][0]["teacher"]["top1_accuracy"] += 1.0 / 2048
+        self.assertFalse(_prototype_behavior_matches(actual, prototype))
 
 
 if __name__ == "__main__":

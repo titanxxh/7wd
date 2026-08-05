@@ -4,9 +4,13 @@
 在第一 repetition pretrain 行为门前 `INVALID`；同 source v2 完成双重复且
 update 32/64 均 GO，但在 candidate lock 前的 prototype exact 门 `INVALID`，原
 failure 未定位 state/metric 差异。两次均未写 candidate lock，audit/strength 均
-未读。已授权 v3 只增加门前 reproduction diagnostic；训练、阈值和隔离不变。
+未读。v3 诊断证明 formal 内两轮逐 bit 一致，离散 endpoint 行为完全相同，连续
+指标最大差 `<5e-6`、scale 最大差 `<1.72e-5`；只有跨 Inductor 进程参数 bytes
+不同。已在任何 candidate lock/audit 前冻结 v4 的行为等价门；训练、候选阈值和
+隔离不变。
 证据见
-`docs/reports/ai-training/2026-08-05-rapid-v18-formal-v1-v2-invalid.md`。
+`docs/reports/ai-training/2026-08-05-rapid-v18-formal-v1-v2-invalid.md` 与
+`docs/reports/ai-training/2026-08-05-rapid-v18-formal-v3-diagnostic-invalid.md`。
 
 ## 目的与模块 seam
 
@@ -39,10 +43,14 @@ structured composition 留在 TorchScript module 内，调用方不感知内部�
 - teacher stream 固定为
   `rapid-v18-expert-weighted-anchored:teacher-update`；
 - 两次 run 除时间/peak memory 外逐字段相同，selected 都必须是 update 64，
-  state SHA256 都必须精确等于
-  `2814504b04c029f0ba7eaa3bb1eba37b5e34d40cf95239d6f5a44e0e57d4ce55`；
-- control 指标与 prototype report
-  `f7c6fc4b…51e3f` 精确相同，否则 `INVALID`，不得读取 audit。
+  且同一 formal run 内 state SHA256 必须精确相同；
+- 相对 prototype report `f7c6fc4b…51e3f`，所有 endpoint/update/gates/selected
+  update 与 BGA accuracy、top-1、argmax changed、sample count 必须完全相同；
+  NLL/pairwise loss/weighted accuracy/KL 的绝对差各 `<=1e-5`，residual scale
+  绝对差 `<=2e-5`；
+- pretrain 行为继续使用已冻结的连续指标 `<=1e-4`、BGA/top-1
+  `<=1/2048`。跨独立 `torch.compile` 进程不再要求参数 bytes 等于 prototype；
+  v4 的两次 formal run 自身仍要求逐 bit，并在 candidate lock 中冻结实际 state。
 
 Candidate lock 写入并封存上述身份、recipe、input/prototype report hashes 后，才允许
 首次 map 现有 BGA/preference `audit` partition。Audit 对两个独立 run 分别评估，

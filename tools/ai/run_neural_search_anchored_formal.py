@@ -87,6 +87,8 @@ CANDIDATE_LOCK_CONTRACT_ID = "rapid-v18-anchored-candidate-lock-v1"
 CHECKPOINT_CONTRACT_ID = "rapid-v18-anchored-logical-checkpoint-v1"
 MAXIMUM_SECONDS = 600
 AUDIT_SAMPLES = 2_048
+PROTOTYPE_CONTINUOUS_TOLERANCE = 1.0e-5
+PROTOTYPE_SCALE_TOLERANCE = 2.0e-5
 FORMAL_RECIPE = AnchoredStructuredProbeRecipe(
     contract_id="rapid-v18-expert-weighted-anchored-formal-v1",
     expert_loss_weight=0.625,
@@ -183,6 +185,80 @@ def _audit_gates(
     }
     gates["passed"] = all(gates.values())
     return gates
+
+
+def _prototype_behavior_matches(
+    actual: Mapping[str, object], prototype: Mapping[str, object]
+) -> bool:
+    if (
+        actual["selected"] is None
+        or prototype["selected"] is None
+        or actual["selected"]["update"] != prototype["selected"]["update"]
+        or len(actual["endpoints"]) != len(prototype["endpoints"])
+    ):
+        return False
+    for partition in ("bga", "teacher"):
+        if actual["pretrain_control"][partition]["samples"] != prototype[
+            "pretrain_control"
+        ][partition]["samples"]:
+            return False
+    pretrain_fields = {
+        "bga": (("nll", 1.0e-4), ("accuracy", 1.0 / 2_048)),
+        "teacher": (
+            ("pairwise_loss", 1.0e-4),
+            ("pairwise_accuracy", 1.0e-4),
+            ("top1_accuracy", 1.0 / 2_048),
+        ),
+    }
+    for partition, fields in pretrain_fields.items():
+        for name, tolerance in fields:
+            if (
+                abs(
+                    float(actual["pretrain_control"][partition][name])
+                    - float(prototype["pretrain_control"][partition][name])
+                )
+                > tolerance
+            ):
+                return False
+    for actual_endpoint, prototype_endpoint in zip(
+        actual["endpoints"], prototype["endpoints"], strict=True
+    ):
+        if (
+            actual_endpoint["update"] != prototype_endpoint["update"]
+            or actual_endpoint["gates"] != prototype_endpoint["gates"]
+            or abs(
+                float(actual_endpoint["residual_scale"])
+                - float(prototype_endpoint["residual_scale"])
+            )
+            > PROTOTYPE_SCALE_TOLERANCE
+        ):
+            return False
+        for partition, continuous, discrete in (
+            (
+                "bga",
+                ("nll", "reference_kl"),
+                ("accuracy", "argmax_changed", "samples"),
+            ),
+            (
+                "teacher",
+                ("pairwise_loss", "pairwise_accuracy", "reference_kl"),
+                ("top1_accuracy", "argmax_changed", "samples"),
+            ),
+        ):
+            if any(
+                abs(
+                    float(actual_endpoint[partition][name])
+                    - float(prototype_endpoint[partition][name])
+                )
+                > PROTOTYPE_CONTINUOUS_TOLERANCE
+                for name in continuous
+            ) or any(
+                actual_endpoint[partition][name]
+                != prototype_endpoint[partition][name]
+                for name in discrete
+            ):
+                return False
+    return True
 
 
 def _parity(
@@ -378,6 +454,11 @@ def main() -> int:
             == _reproducible_view(runs[1]),
             "prototype_exact": _reproducible_view(runs[0])
             == _reproducible_view(prototype["runs"][0]),
+            "prototype_behavior_matches": _prototype_behavior_matches(
+                runs[0], prototype["runs"][0]
+            ),
+            "prototype_continuous_tolerance": PROTOTYPE_CONTINUOUS_TOLERANCE,
+            "prototype_scale_tolerance": PROTOTYPE_SCALE_TOLERANCE,
             "actual_run_view_sha256": semantic_sha256(
                 _reproducible_view(runs[0])
             ),
@@ -427,12 +508,10 @@ def main() -> int:
         )
         if (
             not reproduction_diagnostic["internal_reproducible"]
-            or not reproduction_diagnostic["prototype_exact"]
+            or not reproduction_diagnostic["prototype_behavior_matches"]
             or any(
                 run["selected"] is None
                 or run["selected"]["update"] != 64
-                or run["selected"]["model_state_sha256"]
-                != EXPECTED_SELECTED_MODEL_STATE_SHA256
                 for run in runs
             )
         ):
@@ -442,7 +521,9 @@ def main() -> int:
             "schema_version": 1,
             "source_commit": source["source_commit"],
             "prototype_report_sha256": EXPECTED_PROTOTYPE_REPORT_SHA256,
-            "candidate_model_state_sha256": EXPECTED_SELECTED_MODEL_STATE_SHA256,
+            "candidate_model_state_sha256": runs[0]["selected"][
+                "model_state_sha256"
+            ],
             "selected_update": 64,
             "recipe_contract_id": FORMAL_RECIPE.contract_id,
             "demonstration_corpus_sha256": EXPECTED_CORPUS_SHA256,
