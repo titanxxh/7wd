@@ -312,8 +312,7 @@ class Trajectory:
     transitions: int = 1
 
 
-def _load_frozen_inputs() -> tuple[
-    dict[str, object],
+def _load_shared_frozen_inputs() -> tuple[
     dict[str, object],
     dict[str, object],
     dict[str, object],
@@ -361,6 +360,16 @@ def _load_frozen_inputs() -> tuple[
         != EXPECTED_V33_DIRECTION_SHA256
     ):
         raise TerminalReanalysisProbeError("terminal v33 direction differs")
+    return pair_split, sidecars, v33_parameters
+
+
+def _load_frozen_inputs() -> tuple[
+    dict[str, object],
+    dict[str, object],
+    dict[str, object],
+    dict[str, object],
+]:
+    pair_split, sidecars, v33_parameters = _load_shared_frozen_inputs()
     if _sha256_file(PARENT_BUNDLE / "manifest.json") != EXPECTED_PARENT_MANIFEST_FILE_SHA256:
         raise TerminalReanalysisProbeError("terminal parent manifest file differs")
     parent = load_bundle(PARENT_BUNDLE)
