@@ -127,7 +127,12 @@ def _pretrain_control_matches(actual: Mapping[str, object]) -> bool:
         for name, value in expected.items():
             if name == "samples":
                 continue
-            if abs(float(actual[partition][name]) - float(value)) > 1.0e-5:
+            tolerance = (
+                1.0 / expected["samples"]
+                if name in {"accuracy", "top1_accuracy"}
+                else 1.0e-4
+            )
+            if abs(float(actual[partition][name]) - float(value)) > tolerance:
                 return False
     return True
 

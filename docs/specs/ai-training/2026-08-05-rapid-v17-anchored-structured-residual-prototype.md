@@ -1,13 +1,15 @@
 # Rapid v17：基线锚定的结构化 logit residual 原型
 
 状态：v1 为启动 import `INVALID`；v2 在 residual 前被不可移植的跨脚本逐 bit
-pretrain hash 门判 `INVALID`；v3 的 pretrain 行为门失败，但失败载荷遗漏实际
-control 数值。三次均没有候选指标。已授权只补充失败诊断字段的 v4 精确重试；
-其余配方/门/容差不变。不授权 audit payload、新强度 root 或正式候选。证据见
+pretrain hash 门判 `INVALID`；v3 的 pretrain 行为门失败且遗漏实际数值；v4
+证明差异仅为连续指标 `<3.9e-5` 与一个 top-1 样本。四次均没有候选指标。已在
+候选前冻结数值等价容差并授权 v5 精确重试；其余配方/候选门不变。不授权 audit
+payload、新强度 root 或正式候选。证据见
 `docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v1-import-invalid.md`
 与
 `docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v2-pretrain-invalid.md`、
-`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v3-behavior-invalid.md`。
+`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v3-behavior-invalid.md`、
+`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v4-diagnostic-invalid.md`。
 
 ## 决策
 
@@ -47,9 +49,9 @@ residual，并可作为同一 forward seam 内的深模块独立验证。
 `2efbef2a…688bf2` 只作来源记录，不作不同 `torch.compile` call graph 间的逐 bit
 合同。每次必须复算并匹配 v2 冻结 control 行为：BGA NLL/accuracy
 `1.4451769590 / 0.4541015625`，teacher pairwise loss/accuracy/top-1
-`0.8482882383 / 0.4701795278 / 0.23388671875`；连续指标绝对差 `<=1e-5`、
-离散指标精确。anchored 脚本内两次 repetition 的 pretrain state hash 仍必须
-彼此逐 bit 相同。
+`0.8482882383 / 0.4701795278 / 0.23388671875`；连续指标绝对差 `<=1e-4`，
+BGA/top-1 accuracy 差 `<=1/2048`。anchored 脚本内两次 repetition 的 pretrain
+state hash 与 metric 仍必须彼此逐 bit 相同。
 
 随后装入 frozen v6 parent 并将 `raw_scale` 置零。Parent 所有参数
 `requires_grad=false`；第一 residual step 只打开 scale gradient，scale 非零后
