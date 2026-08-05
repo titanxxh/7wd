@@ -1,0 +1,114 @@
+# Rapid v18：正式 bundle、audit 与 fresh-root 强度资格
+
+状态：预注册；未实现、未训练，audit 与新 strength roots 均未读。
+
+## 目的与模块 seam
+
+Rapid v18 prototype 已在历史 update/control 上双重复 `GO`，selected update 64
+state 为 `2814504b…4ce55`。本票不再改训练配方，只证明同一模型可以作为诚实标注、
+Python/C++ 共同验证的部署 bundle，并在全新同 root 双座位强度门上复现增益。
+
+Frozen bundle 的外部 seam 继续只有：
+
+```text
+(information_state[18134], legal_mask[4512]) ->
+    (masked_policy_logits[4512], actor_value)
+```
+
+Dense 与 anchored structured 是这个 seam 的两个 adapter。Manifest 的
+`model.architecture` 必须允许 `dense-resmlp-v1` 与
+`anchored-structured-residual-v1`，Python/C++ validator 都拒绝其他值；旧 bundle
+逐字兼容，不增加 candidate kind、fallback 或新 runner 路径。复杂的 parent+
+structured composition 留在 TorchScript module 内，调用方不感知内部模型图。
+
+## 18A：正式重训与 candidate lock
+
+从 clean implementation commit 在 pinned image
+`seven-wonders-duel-dgx:25.11-v1` 完整重做两次，不复用 prototype state：
+
+- 所有 input/model/action hash、seed `20260805`、256-update pretrain、64-update
+  residual、batch、optimizer、LR、KL、endpoint 与时限完全继承 v18 prototype；
+- 唯一 objective 固定为
+  `0.625*expert_CE + 0.375*pairwise_preference + 4*KL(v6||candidate)`；
+- teacher stream 固定为
+  `rapid-v18-expert-weighted-anchored:teacher-update`；
+- 两次 run 除时间/peak memory 外逐字段相同，selected 都必须是 update 64，
+  state SHA256 都必须精确等于
+  `2814504b04c029f0ba7eaa3bb1eba37b5e34d40cf95239d6f5a44e0e57d4ce55`；
+- control 指标与 prototype report
+  `f7c6fc4b…51e3f` 精确相同，否则 `INVALID`，不得读取 audit。
+
+Candidate lock 写入并封存上述身份、recipe、input/prototype report hashes 后，才允许
+首次 map 现有 BGA/preference `audit` partition。Audit 对两个独立 run 分别评估，
+metrics 与 state hash 必须完全相同；相对各自 frozen v6 audit baseline 同时满足：
+
+- teacher pairwise loss 至少降低 `2%`；
+- pairwise accuracy 至少提高 `0.5pp`，top-1 至少提高 `0.25pp`；
+- BGA NLL 增量 `<=0.005`，accuracy 下降不超过 `0.25pp`；
+- BGA/teacher `KL(v6||candidate)` 各 `<=0.025`；
+- teacher argmax changed 位于 `[0.005,0.10]`，所有指标 finite。
+
+Audit 失败为 18A `NO-GO`，不得导出 bundle 或打开 strength root。
+
+## Bundle 与 runner 验证
+
+Audit GO 后才从第二次 run 的 eager model 导出 CPU FP32 TorchScript：
+
+- manifest schema 仍为 v2，candidate kind 仍为
+  `neural_search_deterministic`，search 仍为 `release-search-v1`；
+- `model.architecture=anchored-structured-residual-v1`；
+- logical checkpoint 绑定 parent/structured/candidate state、selected update、recipe、
+  input/prototype/audit/source hashes；training mix 绑定全部样本与 objective 合同；
+- export 目录先私有 building，再原子 rename；manifest/model/load identity 全部验签；
+- 在 control+audit 的全部允许状态上，CPU eager/TorchScript legal logits 与 value
+  必须逐元素相同，非法 logits 均为 `-1e9`，argmax 完全一致；
+- Clang 17 runner 必须由同一 source commit 构建；Python round-trip、C++
+  `check-frozen-policy-bundle`、一次真实 decision 与旧 Dense bundle 回归全部通过；
+- runner SHA256、bundle SHA256、policy SHA256、candidate lock/audit/report hashes 在
+  打开首个 strength root 前写入 sealed offline report。
+
+18A 输出：
+`artifacts/ai-training/rapid-v18-formal/seed-20260805-v1/`。总时限 `600` 秒；
+超时、OOM、非确定、prototype identity 漂移、bundle/parity/runner 失败为 `INVALID`，
+只允许原合同从全新 output root 重跑。
+
+## 18B：fresh-root 双座位强度门
+
+先在 root registry 注册以下此前未消费域，并由 focused test 证明互不重叠：
+
+| 阶段 | evaluation set | root domain | games |
+|---|---|---:|---:|
+| Screen | `learner-anchored-structured-v1-screen` | `[54400,54416)` | 32 |
+| Confirmation | `learner-anchored-structured-v1-confirmation` | `[54528,54560)` | 每组 64 |
+| Replication | `learner-anchored-structured-v1-replication` | `[54656,54720)` | 每组 128 |
+
+每个 root 交换双方座位，worker `2`、root batch `1`。约 `56.024%` 的历史先手
+优势不能替代任何分座位门。
+
+### Screen read-once
+
+Candidate vs frozen Rapid v6 parent：overall `>=0.5625`、两个座位均 `>=0.5`。
+失败立即 `NO-GO`，不得读取 confirmation/replication。
+
+### Confirmation read-once
+
+按固定顺序运行 candidate-vs-parent、parent-vs-OneStep、candidate-vs-OneStep：
+
+- direct overall `>=0.515625`，两个座位均 `>=0.46875`；
+- 相对 OneStep paired delta overall `>=0`，两个 candidate seat 均 `>=-0.03125`；
+- 双方 decision P95 `<=500 ms`，peak RSS `<4 GiB`；
+- 零非法动作、NaN、crash、OOM、fallback、bundle/contract mismatch。
+
+Confirmation 全过才授权一次 replication。Replication 在 64 个全新 roots 上使用
+相同三组、相同 direct/OneStep delta/资源门；结果与 root/game count 独立验签。
+不得追加 root、调阈值、改 search 或以总体分数覆盖单座位失败。
+
+18B（不含 replication）最多 `45` 分钟；replication 最多 `90` 分钟。
+
+## 出口
+
+- 18A/18B/replication 全部 GO：该 immutable bundle 才成为正式 Rapid v18 seed
+  GO，授权进入 #33 的两个独立训练 seed 复现；Test 仍未读。
+- 任一有效门失败：Rapid v18 strength `NO-GO`，不得进入 #33、Selection、
+  Validation 或 Test。
+- 基础设施 `INVALID`：只按同一 source/runner/bundle/roots 从新输出目录重跑当前步。
