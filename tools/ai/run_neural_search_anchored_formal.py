@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
+from tools.ai.neural_search.anchored_strength import STRENGTH_ROOT_DOMAINS
 from tools.ai.neural_search.bundle import (
     ANCHORED_STRUCTURED_MODEL_ARCHITECTURE,
     SEARCH_CONTRACT,
@@ -341,6 +342,46 @@ def _runner_check(runner: Path, mode: str, bundle: Path) -> dict[str, object]:
     if value.get("ok") is not True:
         raise StructuredProbeError(f"formal runner {mode} check failed")
     return value
+
+
+def _runner_root_domains(runner: Path, bundle: Path) -> dict[str, object]:
+    domains = {}
+    for evaluation_set, root_start, root_count in STRENGTH_ROOT_DOMAINS:
+        result = subprocess.run(
+            [
+                str(runner),
+                "--candidate-bundle",
+                str(bundle),
+                "--opponent-bundle",
+                str(PARENT_BUNDLE),
+                "--evaluation-set",
+                evaluation_set,
+                "--root-start",
+                str(root_start),
+                "--root-count",
+                "0",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env={
+                **os.environ,
+                "OMP_NUM_THREADS": "1",
+                "MKL_NUM_THREADS": "1",
+            },
+        )
+        expected = f"runner accepts {evaluation_set} roots only"
+        if result.returncode == 0 or result.stderr.strip() != expected:
+            raise StructuredProbeError(
+                f"formal runner {evaluation_set} root domain differs"
+            )
+        domains[evaluation_set] = {
+            "root_start": root_start,
+            "root_count": root_count,
+            "zero_count_rejected": True,
+        }
+    return {"ok": True, "domains": domains}
 
 
 def _file_sha256(path: Path) -> str:
@@ -673,6 +714,7 @@ def main() -> int:
         verification = {
             "parity": parity,
             "runner_checks": runner_checks,
+            "root_domains": _runner_root_domains(runner, bundle_root),
             "torchscript_state_sha256": semantic_state_sha256(
                 scripted.state_dict()
             ),

@@ -126,6 +126,26 @@ class AnchoredStrengthTest(unittest.TestCase):
                     "bundle-search-contract": {"ok": True},
                     "bundle-route-parity": {"ok": True},
                 },
+                "root_domains": {
+                    "ok": True,
+                    "domains": {
+                        "learner-anchored-structured-v1-screen": {
+                            "root_start": 54_400,
+                            "root_count": 16,
+                            "zero_count_rejected": True,
+                        },
+                        "learner-anchored-structured-v1-confirmation": {
+                            "root_start": 54_528,
+                            "root_count": 32,
+                            "zero_count_rejected": True,
+                        },
+                        "learner-anchored-structured-v1-replication": {
+                            "root_start": 54_656,
+                            "root_count": 64,
+                            "zero_count_rejected": True,
+                        },
+                    },
+                },
             },
         }
         return {

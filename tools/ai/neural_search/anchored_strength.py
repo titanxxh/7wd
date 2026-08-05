@@ -41,7 +41,7 @@ EXPECTED_AUDIT_PREFERENCE_SHA256 = (
     "91c6bb5576fd5d41f4ca1a84db23083eceb0d7c8b6193099f43fa3c45ae6dc5c"
 )
 EXPECTED_RUNNER_SHA256 = (
-    "3ed7ae9b5d86d86e70988250bea1361f9209baf893877f914b51d6cc655fb749"
+    "e7c36344c43db8f1423f5bbe49abf541f3c69b55e1f174f6b72f8e6212d7ee8c"
 )
 
 SCREEN_EVALUATION_SET = "learner-anchored-structured-v1-screen"
@@ -53,6 +53,15 @@ CONFIRMATION_ROOT_COUNT = 32
 REPLICATION_EVALUATION_SET = "learner-anchored-structured-v1-replication"
 REPLICATION_ROOT_START = 54_656
 REPLICATION_ROOT_COUNT = 64
+STRENGTH_ROOT_DOMAINS = (
+    (SCREEN_EVALUATION_SET, SCREEN_ROOT_START, SCREEN_ROOT_COUNT),
+    (
+        CONFIRMATION_EVALUATION_SET,
+        CONFIRMATION_ROOT_START,
+        CONFIRMATION_ROOT_COUNT,
+    ),
+    (REPLICATION_EVALUATION_SET, REPLICATION_ROOT_START, REPLICATION_ROOT_COUNT),
+)
 MAXIMUM_SECONDS = 45 * 60
 
 
@@ -131,6 +140,7 @@ def validate_offline_evidence(
         raise AnchoredStrengthError("Rapid v18 offline evidence identity differs")
     parity = verification.get("parity", {})
     runner_checks = verification.get("runner_checks", {})
+    root_domains = verification.get("root_domains", {})
     audit_gates = audit_report.get("gates", [])
     candidate_model = candidate_bundle.get("model", {})
     candidate_training = candidate_bundle.get("training", {})
@@ -138,6 +148,7 @@ def validate_offline_evidence(
     if (
         not isinstance(parity, Mapping)
         or not isinstance(runner_checks, Mapping)
+        or not isinstance(root_domains, Mapping)
         or not isinstance(audit_gates, list)
         or not all(isinstance(gate, Mapping) for gate in audit_gates)
         or not all(
@@ -206,6 +217,16 @@ def validate_offline_evidence(
         or set(runner_checks)
         != {"bundle-contract", "bundle-search-contract", "bundle-route-parity"}
         or any(check.get("ok") is not True for check in runner_checks.values())
+        or root_domains.get("ok") is not True
+        or root_domains.get("domains")
+        != {
+            evaluation_set: {
+                "root_start": root_start,
+                "root_count": root_count,
+                "zero_count_rejected": True,
+            }
+            for evaluation_set, root_start, root_count in STRENGTH_ROOT_DOMAINS
+        }
     ):
         raise AnchoredStrengthError("Rapid v18 offline evidence identity differs")
     return {
