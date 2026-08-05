@@ -373,10 +373,61 @@ def main() -> int:
             )
             runs.append(evidence)
             models.append(model)
+        reproduction_diagnostic = {
+            "internal_reproducible": _reproducible_view(runs[0])
+            == _reproducible_view(runs[1]),
+            "prototype_exact": _reproducible_view(runs[0])
+            == _reproducible_view(prototype["runs"][0]),
+            "actual_run_view_sha256": semantic_sha256(
+                _reproducible_view(runs[0])
+            ),
+            "prototype_run_view_sha256": semantic_sha256(
+                _reproducible_view(prototype["runs"][0])
+            ),
+            "expected_selected_model_state_sha256": (
+                EXPECTED_SELECTED_MODEL_STATE_SHA256
+            ),
+            "runs": [
+                {
+                    "pretrain_state_sha256": run["pretrain_state_sha256"],
+                    "pretrain_control": run["pretrain_control"],
+                    "selected": run["selected"],
+                    "endpoint_state_sha256": {
+                        str(endpoint["update"]): endpoint["model_state_sha256"]
+                        for endpoint in run["endpoints"]
+                    },
+                    "endpoint_metrics": {
+                        str(endpoint["update"]): {
+                            "bga": endpoint["bga"],
+                            "teacher": endpoint["teacher"],
+                            "residual_scale": endpoint["residual_scale"],
+                        }
+                        for endpoint in run["endpoints"]
+                    },
+                }
+                for run in runs
+            ],
+            "prototype": {
+                "pretrain_state_sha256": prototype["runs"][0][
+                    "pretrain_state_sha256"
+                ],
+                "pretrain_control": prototype["runs"][0]["pretrain_control"],
+                "selected": prototype["runs"][0]["selected"],
+                "endpoint_state_sha256": {
+                    str(endpoint["update"]): endpoint["model_state_sha256"]
+                    for endpoint in prototype["runs"][0]["endpoints"]
+                },
+            },
+        }
+        reproduction_diagnostic["diagnostic_sha256"] = semantic_sha256(
+            reproduction_diagnostic
+        )
+        _write_json_once(
+            output / "reproduction-diagnostic.json", reproduction_diagnostic
+        )
         if (
-            _reproducible_view(runs[0]) != _reproducible_view(runs[1])
-            or _reproducible_view(runs[0])
-            != _reproducible_view(prototype["runs"][0])
+            not reproduction_diagnostic["internal_reproducible"]
+            or not reproduction_diagnostic["prototype_exact"]
             or any(
                 run["selected"] is None
                 or run["selected"]["update"] != 64

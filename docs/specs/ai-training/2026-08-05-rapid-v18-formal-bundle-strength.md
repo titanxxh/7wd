@@ -1,6 +1,12 @@
 # Rapid v18：正式 bundle、audit 与 fresh-root 强度资格
 
-状态：预注册；未实现、未训练，audit 与新 strength roots 均未读。
+状态：已实现；21 项相关 Python tests、Python/C++ bundle contract 通过。正式 v1
+在第一 repetition pretrain 行为门前 `INVALID`；同 source v2 完成双重复且
+update 32/64 均 GO，但在 candidate lock 前的 prototype exact 门 `INVALID`，原
+failure 未定位 state/metric 差异。两次均未写 candidate lock，audit/strength 均
+未读。已授权 v3 只增加门前 reproduction diagnostic；训练、阈值和隔离不变。
+证据见
+`docs/reports/ai-training/2026-08-05-rapid-v18-formal-v1-v2-invalid.md`。
 
 ## 目的与模块 seam
 
