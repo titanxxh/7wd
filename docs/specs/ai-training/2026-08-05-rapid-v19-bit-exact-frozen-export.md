@@ -1,6 +1,7 @@
 # Rapid v19：bit-exact frozen TorchScript export
 
-状态：19A formal frozen export `GO`；v19 Screen 尚未读取。
+状态：19A `GO`，fresh Screen outcome `NO-GO`；Rapid v19 已关闭，Confirmation 与
+Replication 未读。
 
 ## 目的
 
