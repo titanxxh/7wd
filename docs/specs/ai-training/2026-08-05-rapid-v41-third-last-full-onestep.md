@@ -1,8 +1,13 @@
 # Rapid v41：workload-capped 倒数第三分支 full-OneStep 资格
 
-状态：**PRE-REGISTERED / NOT RUN**。本票只冻结一个独立的快速资格机制；尚未运行
-OneStep、terminal rollout、Q/improvement，也不产生 teacher、模型、bundle、candidate
-或 Rapid Seed。
+状态：**CLOSED / DEVELOPMENT NO-GO**。clean source `19ce067` 上的正式双跑在
+`51.600 s` 内完成，首 root `8.637 s`，reproducible/integrity/时限全部通过；但
+`0/12` roots 对 OneStep action 有严格正 improvement，两个 actor mean 与四代 positive
+count 全为 `0`，因此有效 `NO-GO`。正式证据见
+[v41 报告](../../reports/ai-training/2026-08-05-rapid-v41-third-last-full-onestep-no-go.md)。
+
+本票关闭 workload-capped third-last/full-OneStep operator；不得按失败 root、actor、
+generation、action count、Q range 或 tie 事后过滤挽救。
 
 ## 假设与相对 v40 的独立性
 
