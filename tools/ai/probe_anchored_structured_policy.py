@@ -4,12 +4,19 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 import time
 from pathlib import Path
 from typing import Mapping, Sequence
 
 import torch
 from torch.nn import functional as F
+
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 
 from tools.ai.neural_search.anchored_structured import (
     MAX_RESIDUAL_SCALE,
@@ -50,8 +57,6 @@ from tools.ai.probe_structured_action_policy import (
     _write_json_once,
 )
 
-
-ROOT = Path(__file__).resolve().parents[2]
 PARENT_BUNDLE = ROOT / (
     "artifacts/ai-training/rapid-v6-multigeneration-recovery/"
     "seed-20260803-v1/training/bundle"

@@ -1,7 +1,9 @@
 # Rapid v17：基线锚定的结构化 logit residual 原型
 
-状态：historical development 原型已预注册，尚未运行；不授权 audit payload、
-新强度 root 或正式候选。
+状态：v1 在进入 `main` 前因 repo import path 缺失而 `INVALID`，没有读取数据或
+观察指标；已授权只修启动路径的 v2 精确重试。不授权 audit payload、新强度 root
+或正式候选。证据见
+`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v1-import-invalid.md`。
 
 ## 决策
 
