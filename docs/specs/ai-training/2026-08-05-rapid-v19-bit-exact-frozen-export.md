@@ -1,6 +1,6 @@
 # Rapid v19：bit-exact frozen TorchScript export
 
-状态：实现与合同测试完成；19A 尚未执行，未读取 v19 strength roots。
+状态：19A formal frozen export `GO`；v19 Screen 尚未读取。
 
 ## 目的
 
