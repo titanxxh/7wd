@@ -24,6 +24,13 @@ evaluation set 而 `INVALID`；scratch root shard 数为 `0`，confirmation/repl
 formal report 内新增三组 C++ root-domain 证据。recipe、数据、seed、candidate/audit/
 bundle 门和 strength roots/阈值均不变。证据见
 `docs/reports/ai-training/2026-08-05-rapid-v18-strength-v1-runner-invalid.md`。
+恢复 v7 随后在 source `c961ed5` 完整重做并 `GO`：两次训练 state 相同，fresh
+audit、8,192-state parity、三个 bundle runner gate 与三组 zero-count root-domain
+CLI gate 全过；新 report/bundle SHA256 分别为 `840e5d11…bd926` 与
+`575b9328…e583b1`。root-domain gate 只验证 parser/domain 且固定 `root-count=0`，
+全部 strength root 仍未消费。Strength v2 只能使用该 v7 bundle 与 runner
+`e7c36344…d7ee8c`。证据见
+`docs/reports/ai-training/2026-08-05-rapid-v18-formal-v7-runner-recovery-go.md`。
 证据见
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-v1-v2-invalid.md` 与
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-v3-diagnostic-invalid.md`、

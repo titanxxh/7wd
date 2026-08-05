@@ -1,5 +1,10 @@
 # Rapid v18 formal 18A：audit 与 bundle GO
 
+历史说明：本报告记录 v6 离线 GO。其 runner 尚未注册 anchored strength 域，首次
+18B 在零对局处 `INVALID`；正式 strength 输入已由
+[v7 runner recovery GO](2026-08-05-rapid-v18-formal-v7-runner-recovery-go.md)
+替代。v6 结果不再授权读取 strength root。
+
 状态：18A `GO`。正式 v6 从零完成两次训练，内部 state/metrics 逐 bit 一致；
 candidate lock 后首次读取的 audit 两轮精确一致并通过全部九个门。组合 TorchScript、
 Python/C++ bundle validator、真实搜索和 8,192-state parity 全部通过。Fresh
