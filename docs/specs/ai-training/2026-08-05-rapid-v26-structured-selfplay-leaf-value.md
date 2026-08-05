@@ -85,7 +85,8 @@ Screen/Confirmation/Replication/Selection/Validation/Test roots。
 
 固定 image `seven-wonders-duel-dgx:25.11-v1`，image ID
 `sha256:5eaae3d547b5b7fcb2e3bffb47eb51b320ca3f4ea639cec9fead199c3444fa13`，
-seed `20260805`，CUDA FP32/TF32 deterministic runtime。不得暴露任何超参数 CLI。
+seed `20260805`，`configure_fp32_tf32()` 的 CUDA TF32 deterministic runtime；
+报告必须记录 matmul/conv precision。不得暴露任何超参数 CLI。
 
 1. feature batch `2,048`；mean/variance 只用 update 和 pair-macro weights，以
    float64 累加；std floor `1e-6`，standardized clip `[-8,8]`；
