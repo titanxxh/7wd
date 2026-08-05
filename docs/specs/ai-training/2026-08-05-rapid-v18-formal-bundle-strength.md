@@ -12,7 +12,10 @@ pretrain pairwise accuracy 与其他 accuracy 一样用 `1/2048`；prototype 历
 训练、候选阈值和隔离不变。v5 双重复和 selected 均一致，但未选中的 update 8
 weighted pairwise accuracy 跨进程差 `1.25e-5`，又被行为等价门误按 loss 类连续量
 判 `INVALID`。v6 在任何 candidate/audit 前把 endpoint weighted pairwise accuracy
-同样按 accuracy 使用 `1/2048`；其他字段不变。
+同样按 accuracy 使用 `1/2048`；其他字段不变。v6 随后双重复、audit、bundle、
+8,192-state TorchScript parity 与三个 C++ runner 门全部通过，18A 正式 `GO`；
+strength roots 尚未读。证据见
+`docs/reports/ai-training/2026-08-05-rapid-v18-formal-offline-go.md`。
 证据见
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-v1-v2-invalid.md` 与
 `docs/reports/ai-training/2026-08-05-rapid-v18-formal-v3-diagnostic-invalid.md`、
