@@ -1,6 +1,7 @@
 # Rapid v37：双决策 OneStep 前缀分块终局重分析
 
-状态：**PREREGISTERED / ATTEMPT 1 INVALID / FIXED RERUN NOT STARTED**。
+状态：**CLOSED / DEVELOPMENT NO-GO**。正式证据见
+[`docs/reports/ai-training/2026-08-05-rapid-v37-two-onestep-prefix-no-go.md`](../../reports/ai-training/2026-08-05-rapid-v37-two-onestep-prefix-no-go.md)。
 
 第一次正式尝试从 clean source `1e89e53a7612e4b320f8f9280ef03f3ecd5b802a`
 运行，在 `810.901340202 s` 内完成 runner，但实现错误地把 process
@@ -17,6 +18,11 @@ ignored artifact `invalid-attempt-1-source-1e89e53/report.json`。
 改变 pair、root、world、teacher、parent、chunk、KL、bootstrap 或效果 gate。第一次
 尝试已经计算过 effect payload，但这些值不得用于改变固定设计，也不得作为 GO/NO-GO；
 修复必须从空的 canonical output、全新 process 在新的 clean commit 完整双跑。
+
+修复后的正式双跑从 clean source
+`1e9adf230a93f71c46a9c8d89f13d69cdc141304` 完成，semantic exact、integrity 与时限
+全部通过，正式 verdict 为 **NO-GO**。它关闭本文件冻结的双决策前缀机制，不授权
+teacher ticket、fresh strength、Rapid Seed、Selection、Validation 或 Test。
 
 ## 独立问题与 v36 边界
 
