@@ -1,9 +1,12 @@
 # Rapid v17：基线锚定的结构化 logit residual 原型
 
-状态：v1 在进入 `main` 前因 repo import path 缺失而 `INVALID`，没有读取数据或
-观察指标；已授权只修启动路径的 v2 精确重试。不授权 audit payload、新强度 root
-或正式候选。证据见
-`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v1-import-invalid.md`。
+状态：v1 为启动 import `INVALID`；v2 在 residual 前被不可移植的跨脚本逐 bit
+pretrain hash 门判 `INVALID`，两次均没有候选指标。已授权以行为等价替换该错误
+身份门的 v3 精确重试；其余配方不变。不授权 audit payload、新强度 root 或正式
+候选。证据见
+`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v1-import-invalid.md`
+与
+`docs/reports/ai-training/2026-08-05-rapid-v17-anchored-structured-v2-pretrain-invalid.md`。
 
 ## 决策
 
@@ -39,9 +42,13 @@ residual，并可作为同一 forward seam 内的深模块独立验证。
 - maximum residual scale：`0.25`。
 
 每次 repetition 都从 seed `20260805` 重做 Structured v2 的 256-update、batch
-256 BGA pretrain，不读取或复用 v2 权重文件。其 state 必须重新得到冻结 hash：
-
-`2efbef2a75637e9e0b2a4fd48065a8bed7e6a42040eabd6cdd2e2cb740688bf2`。
+256 BGA pretrain，不读取或复用 v2 权重文件。v2 的跨脚本 state hash
+`2efbef2a…688bf2` 只作来源记录，不作不同 `torch.compile` call graph 间的逐 bit
+合同。每次必须复算并匹配 v2 冻结 control 行为：BGA NLL/accuracy
+`1.4451769590 / 0.4541015625`，teacher pairwise loss/accuracy/top-1
+`0.8482882383 / 0.4701795278 / 0.23388671875`；连续指标绝对差 `<=1e-5`、
+离散指标精确。anchored 脚本内两次 repetition 的 pretrain state hash 仍必须
+彼此逐 bit 相同。
 
 随后装入 frozen v6 parent 并将 `raw_scale` 置零。Parent 所有参数
 `requires_grad=false`；第一 residual step 只打开 scale gradient，scale 非零后

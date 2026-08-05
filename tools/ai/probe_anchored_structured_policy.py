@@ -50,6 +50,7 @@ from tools.ai.probe_structured_action_policy import (
     StructuredProbeError,
     _control_batches,
     _demonstration_sampler,
+    _evaluate_control,
     _preference_rows,
     _sealed_json,
     _source_identity,
@@ -62,9 +63,6 @@ PARENT_BUNDLE = ROOT / (
     "seed-20260803-v1/training/bundle"
 )
 PROBE_CONTRACT_ID = "rapid-v17-anchored-structured-prototype-v1"
-EXPECTED_PRETRAIN_STATE_SHA256 = (
-    "2efbef2a75637e9e0b2a4fd48065a8bed7e6a42040eabd6cdd2e2cb740688bf2"
-)
 PRETRAIN_UPDATES = 256
 PRETRAIN_BATCH_SIZE = 256
 PRETRAIN_LEARNING_RATE = 3.0e-4
@@ -98,6 +96,19 @@ EXPECTED_BASELINE = {
         "samples": 2_048,
     },
 }
+EXPECTED_PRETRAIN_CONTROL = {
+    "bga": {
+        "nll": 1.4451769590377808,
+        "accuracy": 0.4541015625,
+        "samples": 2_048,
+    },
+    "teacher": {
+        "pairwise_loss": 0.8482882383304395,
+        "pairwise_accuracy": 0.47017952780773636,
+        "top1_accuracy": 0.23388671875,
+        "samples": 2_048,
+    },
+}
 
 
 def _finite_metrics(value: Mapping[str, object]) -> bool:
@@ -107,6 +118,18 @@ def _finite_metrics(value: Mapping[str, object]) -> bool:
         for name, metric in partition.items()
         if name != "samples"
     )
+
+
+def _pretrain_control_matches(actual: Mapping[str, object]) -> bool:
+    for partition, expected in EXPECTED_PRETRAIN_CONTROL.items():
+        if actual[partition]["samples"] != expected["samples"]:
+            return False
+        for name, value in expected.items():
+            if name == "samples":
+                continue
+            if abs(float(actual[partition][name]) - float(value)) > 1.0e-5:
+                return False
+    return True
 
 
 def _evaluate_baseline(
@@ -368,8 +391,9 @@ def _run_once(
                 f"{update + 1}/{PRETRAIN_UPDATES}"
             )
     pretrain_state_sha256 = semantic_state_sha256(structured.state_dict())
-    if pretrain_state_sha256 != EXPECTED_PRETRAIN_STATE_SHA256:
-        raise StructuredProbeError("anchored pretrain state identity differs")
+    pretrain_control = _evaluate_control(compiled_structured, controls)
+    if not _pretrain_control_matches(pretrain_control):
+        raise StructuredProbeError("anchored pretrain behavior differs")
 
     parent = _load_bundle_model(PARENT_BUNDLE).to(device).eval()
     model = AnchoredStructuredPolicy(parent, structured).to(device)
@@ -513,6 +537,7 @@ def _run_once(
     return {
         "repetition": repetition,
         "pretrain_state_sha256": pretrain_state_sha256,
+        "pretrain_control": pretrain_control,
         "parent_model_state_sha256": semantic_state_sha256(model.parent.state_dict()),
         "parent_parameters": parameter_count(model.parent),
         "residual_parameters": parameter_count(model.residual),
