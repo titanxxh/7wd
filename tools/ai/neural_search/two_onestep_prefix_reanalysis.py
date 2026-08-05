@@ -38,6 +38,15 @@ PARENT_MODEL_SHA256 = (
 )
 CHANCE_SCHEDULE_ID = terminal.TERMINAL_CHANCE_DOMAIN
 UPDATE_SELECTOR_DOMAIN = "rapid-v37-update-calibration-v1"
+OUTCOME_ISOLATION_CONTRACT = {
+    "root_selection_outcome_free": True,
+    "calibration_subset_outcome_free": True,
+    "teacher_outcome_free": True,
+    "scale_frozen_before_pair_terminal": True,
+    "source_actual_world_excluded": True,
+    "v34_per_root_payload_read": False,
+    "v36_effect_payload_read": False,
+}
 
 
 class TwoOneStepPrefixReanalysisError(RuntimeError):
@@ -161,7 +170,12 @@ def reproducible_view(report: Mapping[str, object]) -> dict[str, object]:
         "runner_elapsed_seconds",
         "runner_peak_rss_kib",
         "runner_peak_cuda_bytes",
+        "peak_rss_kib",
         "progress_events",
     ):
         result.pop(field, None)
     return result
+
+
+def outcome_isolation_exact(value: Mapping[str, object]) -> bool:
+    return dict(value) == OUTCOME_ISOLATION_CONTRACT

@@ -135,6 +135,19 @@ class TwoOneStepPrefixProbeTest(unittest.TestCase):
         )
         self.assertEqual(len(merged["teacher_trace_sha256"]), 64)
 
+    def test_invalid_semantics_fail_closed_instead_of_becoming_no_go(self):
+        for reproducible, integrity in ((False, True), (True, False)):
+            with self.subTest(
+                reproducible=reproducible, integrity=integrity
+            ):
+                with self.assertRaises(probe.TwoOneStepPrefixProbeError):
+                    probe._require_valid_formal_semantics(
+                        reproducible=reproducible, integrity=integrity
+                    )
+        probe._require_valid_formal_semantics(
+            reproducible=True, integrity=True
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

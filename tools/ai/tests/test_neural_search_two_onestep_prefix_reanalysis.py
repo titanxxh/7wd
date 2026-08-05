@@ -108,6 +108,27 @@ class TwoOneStepPrefixReanalysisTest(unittest.TestCase):
             terminal.development_gates(**arguments),
         )
 
+    def test_reproducible_view_excludes_resource_measurements(self):
+        first = {
+            "semantic_hash": "same",
+            "peak_rss_kib": 100,
+            "runner_peak_rss_kib": 200,
+        }
+        second = {
+            "semantic_hash": "same",
+            "peak_rss_kib": 300,
+            "runner_peak_rss_kib": 400,
+        }
+        self.assertEqual(
+            v37.reproducible_view(first), v37.reproducible_view(second)
+        )
+
+    def test_outcome_isolation_contract_preserves_negative_read_flags(self):
+        value = dict(v37.OUTCOME_ISOLATION_CONTRACT)
+        self.assertTrue(v37.outcome_isolation_exact(value))
+        value["v36_effect_payload_read"] = True
+        self.assertFalse(v37.outcome_isolation_exact(value))
+
 
 if __name__ == "__main__":
     unittest.main()

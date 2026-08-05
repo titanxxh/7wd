@@ -35,6 +35,7 @@ from tools.ai.neural_search.two_onestep_prefix_reanalysis import (  # noqa: E402
     FIRST_PROGRESS_DEADLINE_SECONDS,
     GENERATIONS,
     ONESTEP_DECISION_LIMIT,
+    OUTCOME_ISOLATION_CONTRACT,
     PARENT_BUNDLE_SHA256,
     PARENT_MODEL_SHA256,
     REPORT_CONTRACT_ID,
@@ -50,6 +51,7 @@ from tools.ai.neural_search.two_onestep_prefix_reanalysis import (  # noqa: E402
     WORKER_THREADS,
     TwoOneStepPrefixReanalysisError,
     development_gates,
+    outcome_isolation_exact,
     reproducible_view,
     select_pair_descriptors,
 )
@@ -67,6 +69,15 @@ DEFAULT_BUILD_ROOT = Path("/workspace/build")
 
 class TwoOneStepPrefixProbeError(RuntimeError):
     pass
+
+
+def _require_valid_formal_semantics(*, reproducible: bool, integrity: bool) -> None:
+    if not reproducible:
+        raise TwoOneStepPrefixProbeError(
+            "v37 repetitions are not semantically reproducible"
+        )
+    if not integrity:
+        raise TwoOneStepPrefixProbeError("v37 formal integrity differs")
 
 
 def _remaining_timeout(formal_started: float) -> int:
@@ -562,15 +573,7 @@ def _run_once(
             ],
             "actor_value_read": False,
         },
-        "outcome_isolation": {
-            "root_selection_outcome_free": True,
-            "calibration_subset_outcome_free": True,
-            "teacher_outcome_free": True,
-            "scale_frozen_before_pair_terminal": True,
-            "source_actual_world_excluded": True,
-            "v34_per_root_payload_read": False,
-            "v36_effect_payload_read": False,
-        },
+        "outcome_isolation": dict(OUTCOME_ISOLATION_CONTRACT),
         "information_boundary_exact": True,
         "progress_events": [event],
         "first_progress_seconds": first_progress,
@@ -665,7 +668,7 @@ def run_development(*, output: Path, build_root: Path) -> int:
             and not first["rollout"]["actor_value_read"]
             and first["rollout"]["cuda_used"]
             and first["rollout"]["maximum_history"] <= 1024
-            and all(first["outcome_isolation"].values())
+            and outcome_isolation_exact(first["outcome_isolation"])
             and first["counts"]["roots"]
             == sum(EXPECTED_PARTITION_ROOTS.values())
             and first["counts"]["trajectories"]
@@ -685,6 +688,9 @@ def run_development(*, output: Path, build_root: Path) -> int:
             within_deadline=elapsed < TOTAL_DEADLINE_SECONDS,
             first_progress_within_deadline=float(first["first_progress_seconds"])
             < FIRST_PROGRESS_DEADLINE_SECONDS,
+        )
+        _require_valid_formal_semantics(
+            reproducible=reproducible, integrity=integrity
         )
         if elapsed >= TOTAL_DEADLINE_SECONDS:
             raise TwoOneStepPrefixProbeError("v37 exceeded formal deadline")

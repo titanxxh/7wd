@@ -1,6 +1,22 @@
 # Rapid v37：双决策 OneStep 前缀分块终局重分析
 
-状态：**PREREGISTERED / DEVELOPMENT NOT RUN**。
+状态：**PREREGISTERED / ATTEMPT 1 INVALID / FIXED RERUN NOT STARTED**。
+
+第一次正式尝试从 clean source `1e89e53a7612e4b320f8f9280ef03f3ecd5b802a`
+运行，在 `810.901340202 s` 内完成 runner，但实现错误地把 process
+`peak_rss_kib` 纳入 semantic repetition comparison，并对包含两个预期 `false`
+read flags 的 outcome-isolation 字典调用 `all(values)`。因此 report 错误记录
+`reproducible=false`、`integrity=false` 和 `verdict=NO-GO`；按本规格它必须归类
+`INVALID`，不是效果结论。失败 report SHA256 为
+`cc880be4178f3c091bc0348a9e0daf5f01f62c85e8e4bd409a9fdf3f43109a71`，保留在
+ignored artifact `invalid-attempt-1-source-1e89e53/report.json`。
+
+诊断证明两次 repetition 除 process peak RSS 外 semantic view 完全一致，且原 report
+中的 outcome-isolation 字段精确符合正负 read-flag 合同。修复只排除该资源字段、改为
+精确 isolation 字典比较，并令 semantic/integrity failure fail closed 为 INVALID；没有
+改变 pair、root、world、teacher、parent、chunk、KL、bootstrap 或效果 gate。第一次
+尝试已经计算过 effect payload，但这些值不得用于改变固定设计，也不得作为 GO/NO-GO；
+修复必须从空的 canonical output、全新 process 在新的 clean commit 完整双跑。
 
 ## 独立问题与 v36 边界
 
