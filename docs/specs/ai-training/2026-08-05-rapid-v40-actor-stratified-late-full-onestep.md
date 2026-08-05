@@ -1,8 +1,13 @@
 # Rapid v40：actor-stratified 末段 full-OneStep 资格
 
-状态：**PRE-REGISTERED / NOT RUN**。本票只修复 Rapid v39 在任何 teacher/terminal
-输出前暴露的 root actor `7/5` 工程失衡；teacher、world support、chance、时限和效果门
-完全继承 v39，不重跑或改写 v39。
+状态：**CLOSED / DEVELOPMENT NO-GO**。clean source `17e8ca6` 上的正式双跑在
+`340.391 s` 内完成，首 root `12.623 s`，reproducible/integrity/时限全部通过；但只有
+`2/12` roots 对 OneStep action 有严格正 improvement，actor 0 mean 为 `0`、median 为
+`0`，因此有效 `NO-GO`。正式证据见
+[v40 报告](../../reports/ai-training/2026-08-05-rapid-v40-actor-stratified-late-full-onestep-no-go.md)。
+
+本票关闭 second-last branching 上的 actor-stratified full-OneStep improvement operator；
+不得按失败 root、actor、generation、action count、Q range 或 tie 事后过滤挽救。
 
 ## 独立边界
 
@@ -104,4 +109,3 @@ chance word 仍排除 root action、按 world 使用 common random number；20 w
 correction + offline audit + bundle/parity/performance + fresh-root 双座位 strength 票。后续再
 GO 才构成 #33 Rapid Seed，进入两个 12 小时 seed。NO-GO 关闭 actor-stratified
 second-last/full-OneStep operator；INVALID 只修实现、不改本合同。
-
