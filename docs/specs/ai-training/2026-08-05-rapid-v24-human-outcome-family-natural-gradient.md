@@ -2,7 +2,14 @@
 
 ## 状态与问题
 
-状态：**PRE-REGISTERED / NOT RUN**。
+状态：**NO-GO**。正式结果见
+[Rapid v24 真人终局动作族先验 NO-GO 报告](../../reports/ai-training/2026-08-05-rapid-v24-human-outcome-family-prior-no-go.md)。
+
+两次独立运行逐 bit 一致，control micro、两座位和 age 2/3 的 outcome gain 均为
+正，但 control group-macro gain `0.000915684` 未达到 `0.001`，10,000 次按 group
+bootstrap 的 95% CI `[-0.000273126, 0.002130937]` 跨 0，macro accuracy 下降
+`0.41424pp` 也超过 `0.25pp` 上限。因此 audit、candidate 文件与 strength roots 均
+未读/未写；本页后续内容保留为运行前冻结合同。
 
 Rapid v23 证明 actor-relative structured state 在 decision-micro 上有真人终局信号，
 但独立 group 等权 macro 不能超过含先手项的 baseline，因而不能继续调 value 表示。
