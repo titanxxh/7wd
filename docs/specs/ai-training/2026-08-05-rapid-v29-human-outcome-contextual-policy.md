@@ -2,9 +2,10 @@
 
 ## 状态与目标
 
-状态：**DEVELOPMENT PREREGISTERED**。本票冻结 development scan、formal export 与
-fresh-root strength 的单向边界；尚未运行训练，也没有读取任何新 strength、
-Selection、Validation 或 Test root。
+状态：**CLOSED / DEVELOPMENT NO-GO**。两次完整 scan 逐字段精确复现，但六个
+endpoint 都未通过 consumed control/audit 的 outcome 泛化门，因此没有冻结候选，
+也没有读取任何新 strength、Selection、Validation 或 Test root。正式证据见
+[Rapid v29 development NO-GO 报告](../../reports/ai-training/2026-08-05-rapid-v29-human-outcome-contextual-policy-no-go.md)。
 
 Rapid v24/v25 已证明，按对局组与绝对座位中心化的真人终局结果在独立真人分组上有
 稳定正信号，但只给 41 个 action family 加常量不能达到 effect-size 门。v29 保留这
@@ -164,4 +165,3 @@ root、池化历史 stage、换 endpoint、放宽门槛或按比赛结果调配�
 - 只有代码、输入、环境、基础设施、时限或完整性失败才是 `INVALID`；修复后必须按
   同一冻结合同从全新 output root 重跑当前 stage，不得保留训练 state 或重读已经
   有效消费的 root。
-
