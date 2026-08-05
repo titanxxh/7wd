@@ -110,6 +110,15 @@ int main() {
   Check(duel::evaluation::RapidV34TerminalChanceWord(
             1, 2, 3, 4, 5, 6, {1, 7, 12}) ==
         0x22D88E04AF308A31ULL);
+  const std::uint64_t rapid_v39_word =
+      duel::evaluation::RapidV39LateFullOneStepChanceWord(
+          1, 2, 15, 4, 5, 6, {1, 7, 12});
+  Check(rapid_v39_word ==
+        duel::evaluation::RapidV39LateFullOneStepChanceWord(
+            1, 2, 15, 4, 5, 6, {1, 7, 12}));
+  Check(rapid_v39_word !=
+        duel::evaluation::RapidV39LateFullOneStepChanceWord(
+            1, 2, 14, 4, 5, 6, {1, 7, 12}));
   Check(PolicyWord(30000, 1, 0x123456789ABCDEF0ULL, 7) ==
         0x5A2497B844649689ULL);
   Check(SelfPlayPolicyWord(30000, 1, 0x123456789ABCDEF0ULL, 7) ==

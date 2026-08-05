@@ -27,6 +27,7 @@
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -1538,6 +1539,11 @@ constexpr std::string_view kRapidV37RolloutInputContract =
     "rapid-v37-two-onestep-prefix-terminal-rollout-input-v1";
 constexpr std::string_view kRapidV37RolloutOutputContract =
     "rapid-v37-two-onestep-prefix-terminal-rollout-output-v1";
+constexpr int kRapidV39WorldSupport = 16;
+constexpr std::string_view kRapidV39RolloutInputContract =
+    "rapid-v39-late-full-onestep-terminal-rollout-input-v1";
+constexpr std::string_view kRapidV39RolloutOutputContract =
+    "rapid-v39-late-full-onestep-terminal-rollout-output-v1";
 
 struct RapidV36World {
   std::string serialization;
@@ -2061,6 +2067,389 @@ Json RunRapidOneStepPrefixTerminalRollout(
             {"elapsed_seconds", elapsed},
             {"peak_cuda_bytes", peak_cuda_bytes},
             {"peak_rss_kib", usage.ru_maxrss}}}};
+}
+
+void AdvanceRapidV39Chance(open_spiel::State& state,
+                           const RapidV36World& world,
+                           std::uint32_t& chance_ordinal,
+                           std::size_t& transitions,
+                           int maximum_game_length,
+                           int maximum_history_length,
+                           std::uint64_t& chance_actions) {
+  while (state.IsChanceNode()) {
+    auto* duel_state = dynamic_cast<game::DuelState*>(&state);
+    if (!duel_state) {
+      throw std::runtime_error("Rapid v39 chance state is not DuelState");
+    }
+    const std::optional<game::ChanceDescriptor> descriptor =
+        duel_state->CurrentChanceDescriptor();
+    if (!descriptor || descriptor->sorted_material_ids.empty()) {
+      throw std::runtime_error("Rapid v39 chance descriptor is absent");
+    }
+    open_spiel::ActionsAndProbs outcomes = state.ChanceOutcomes();
+    std::sort(outcomes.begin(), outcomes.end());
+    if (outcomes.size() != descriptor->sorted_material_ids.size()) {
+      throw std::runtime_error("Rapid v39 chance candidates differ");
+    }
+    std::vector<double> probabilities;
+    probabilities.reserve(outcomes.size());
+    for (const auto& [action, probability] : outcomes) {
+      static_cast<void>(action);
+      probabilities.push_back(probability);
+    }
+    const std::uint64_t word =
+        protocol::RapidV39LateFullOneStepChanceWord(
+            world.generation, world.pair_index,
+            static_cast<std::uint32_t>(world.quantile_index), chance_ordinal,
+            static_cast<std::uint32_t>(descriptor->scope),
+            descriptor->invocation_index, descriptor->sorted_material_ids);
+    const open_spiel::Action action =
+        outcomes[protocol::SampleIndex(probabilities,
+                                       protocol::UnitInterval(word))]
+            .first;
+    state.ApplyAction(action);
+    ++chance_ordinal;
+    ++transitions;
+    ++chance_actions;
+    if (transitions > static_cast<std::size_t>(maximum_game_length) ||
+        state.History().size() >
+            static_cast<std::size_t>(maximum_history_length)) {
+      throw std::runtime_error("Rapid v39 rollout exceeded history bound");
+    }
+  }
+}
+
+void CompleteRapidV39Result(RapidV36Result& result,
+                            open_spiel::Player root_actor) {
+  const auto* terminal_state =
+      result.state
+          ? dynamic_cast<const game::DuelState*>(result.state.get())
+          : nullptr;
+  const std::vector<double> returns =
+      result.state ? result.state->Returns() : std::vector<double>{};
+  if (!terminal_state || !result.state->IsTerminal() || returns.size() != 2 ||
+      returns[0] != -returns[1] ||
+      (returns[root_actor] != -1.0 && returns[root_actor] != 0.0 &&
+       returns[root_actor] != 1.0)) {
+    throw std::runtime_error("Rapid v39 terminal return differs");
+  }
+  result.terminal_return = static_cast<int>(returns[root_actor]);
+  result.terminal_reason =
+      TerminalReasonName(terminal_state->Terminal().reason);
+  result.maximum_history =
+      std::max(result.maximum_history, result.state->History().size());
+  result.state.reset();
+  result.completed = true;
+}
+
+Json RunRapidV39LateFullOneStepTerminalRollout(
+    const std::map<std::string, std::string>& arguments) {
+  const auto started = std::chrono::steady_clock::now();
+  const std::filesystem::path input_path = Required(arguments, "input");
+  const Json input = ReadJsonFile(input_path, "Rapid v39 rollout input");
+  RequireExactJsonKeys(input,
+                       {"contract_id", "roots", "run_seed",
+                        "schema_version", "worker_threads",
+                        "world_support"},
+                       "Rapid v39 rollout input");
+  if (input.at("contract_id") != kRapidV39RolloutInputContract ||
+      input.at("schema_version") != 1 ||
+      input.at("run_seed") !=
+          protocol::kRapidV39LateFullOneStepChanceRunSeed ||
+      input.at("worker_threads") != kRapidV36WorkerThreads ||
+      input.at("world_support") != kRapidV39WorldSupport ||
+      !input.at("roots").is_array() || input.at("roots").empty()) {
+    throw std::runtime_error("Rapid v39 rollout input contract differs");
+  }
+  if (std::thread::hardware_concurrency() < kRapidV36WorkerThreads) {
+    throw std::runtime_error("Rapid v39 requires 20 worker CPUs");
+  }
+  if (game::OneStepPolicyHash() != kAgeRouterOneStepPolicyHash) {
+    throw std::runtime_error("Rapid v39 OneStep policy hash differs");
+  }
+
+  const auto game_instance = open_spiel::LoadGame("seven_wonders_duel");
+  const int maximum_game_length = game_instance->MaxGameLength();
+  const int maximum_history_length = game_instance->MaxHistoryLength();
+  std::vector<RapidV36World> worlds;
+  std::vector<RapidV36Job> jobs;
+  std::vector<std::size_t> root_action_counts;
+  const Json& roots = input.at("roots");
+  root_action_counts.reserve(roots.size());
+  for (std::size_t root_index = 0; root_index < roots.size(); ++root_index) {
+    const Json& root = roots.at(root_index);
+    RequireExactJsonKeys(
+        root,
+        {"actions", "generation", "pair_index", "partition",
+         "root_actor", "root_index", "worlds"},
+        "Rapid v39 rollout root");
+    const std::uint32_t generation = root.at("generation");
+    const std::uint32_t pair_index = root.at("pair_index");
+    const open_spiel::Player root_actor = root.at("root_actor");
+    const std::string partition = root.at("partition");
+    const std::vector<open_spiel::Action> actions = root.at("actions");
+    const std::vector<std::string> serialized_worlds = root.at("worlds");
+    if (root.at("root_index") != root_index || generation < 1 ||
+        generation > 4 || root_actor < 0 || root_actor > 1 ||
+        (partition != "update" && partition != "control" &&
+         partition != "audit") ||
+        actions.size() < 2 || !std::is_sorted(actions.begin(), actions.end()) ||
+        std::adjacent_find(actions.begin(), actions.end()) != actions.end() ||
+        serialized_worlds.size() != kRapidV39WorldSupport ||
+        std::unordered_set<std::string>(serialized_worlds.begin(),
+                                        serialized_worlds.end())
+                .size() != serialized_worlds.size()) {
+      throw std::runtime_error("Rapid v39 rollout root identity differs");
+    }
+    root_action_counts.push_back(actions.size());
+    for (std::size_t world_index = 0;
+         world_index < serialized_worlds.size(); ++world_index) {
+      const std::size_t global_world_index = worlds.size();
+      worlds.push_back(RapidV36World{serialized_worlds[world_index], actions,
+                                     root_index, world_index, root_actor,
+                                     generation, pair_index});
+      for (std::size_t action_index = 0; action_index < actions.size();
+           ++action_index) {
+        jobs.push_back(RapidV36Job{global_world_index, action_index,
+                                   actions[action_index]});
+      }
+    }
+  }
+  if (jobs.empty()) {
+    throw std::runtime_error("Rapid v39 rollout contains no trajectories");
+  }
+
+  std::vector<open_spiel::Action> root_teacher_actions(
+      worlds.size(), open_spiel::kInvalidAction);
+  std::vector<std::uint64_t> root_teacher_traces(
+      worlds.size(), protocol::StableTraceStart());
+  std::vector<std::exception_ptr> worker_errors(kRapidV36WorkerThreads);
+  std::vector<std::thread> workers;
+  workers.reserve(kRapidV36WorkerThreads);
+  for (int worker_index = 0; worker_index < kRapidV36WorkerThreads;
+       ++worker_index) {
+    workers.emplace_back([&, worker_index] {
+      try {
+        game::OneStepBot teacher;
+        for (std::size_t world_index = static_cast<std::size_t>(worker_index);
+             world_index < worlds.size();
+             world_index += kRapidV36WorkerThreads) {
+          const RapidV36World& world = worlds[world_index];
+          std::unique_ptr<open_spiel::State> state =
+              game_instance->DeserializeState(world.serialization);
+          if (!state || state->IsTerminal() || state->IsChanceNode() ||
+              state->CurrentPlayer() != world.root_actor ||
+              state->LegalActions() != world.legal_actions) {
+            throw std::runtime_error("Rapid v39 root boundary differs");
+          }
+          const auto [action, verbose_text] = teacher.StepVerbose(*state);
+          const Json verbose = Json::parse(verbose_text);
+          if (!verbose.is_object() ||
+              verbose.value("action", open_spiel::kInvalidAction) != action ||
+              verbose.value("policy_hash", "") != game::OneStepPolicyHash() ||
+              !std::binary_search(world.legal_actions.begin(),
+                                  world.legal_actions.end(), action)) {
+            throw std::runtime_error("Rapid v39 root OneStep differs");
+          }
+          root_teacher_actions[world_index] = action;
+          root_teacher_traces[world_index] = protocol::StableTraceAppend(
+              protocol::StableTraceStart(), verbose_text);
+        }
+      } catch (...) {
+        worker_errors[worker_index] = std::current_exception();
+      }
+    });
+  }
+  for (std::thread& worker : workers) worker.join();
+  for (const std::exception_ptr& error : worker_errors) {
+    if (error) std::rethrow_exception(error);
+  }
+
+  Json root_onestep_actions = Json::array();
+  Json root_onestep_trace_hashes = Json::array();
+  std::uint64_t aggregate_root_trace = protocol::StableTraceStart();
+  for (std::size_t root_index = 0; root_index < roots.size(); ++root_index) {
+    const std::size_t first = root_index * kRapidV39WorldSupport;
+    const open_spiel::Action action = root_teacher_actions[first];
+    const std::uint64_t trace = root_teacher_traces[first];
+    for (std::size_t offset = 1; offset < kRapidV39WorldSupport; ++offset) {
+      if (root_teacher_actions[first + offset] != action ||
+          root_teacher_traces[first + offset] != trace) {
+        throw std::runtime_error(
+            "Rapid v39 root OneStep is not information-set invariant");
+      }
+    }
+    root_onestep_actions.push_back(action);
+    root_onestep_trace_hashes.push_back(HexId(trace));
+    aggregate_root_trace =
+        protocol::StableTraceAppend(aggregate_root_trace, HexId(trace));
+  }
+
+  std::vector<RapidV36Result> results(jobs.size());
+  worker_errors.assign(kRapidV36WorkerThreads, nullptr);
+  workers.clear();
+  for (int worker_index = 0; worker_index < kRapidV36WorkerThreads;
+       ++worker_index) {
+    workers.emplace_back([&, worker_index] {
+      try {
+        game::OneStepBot teacher;
+        for (std::size_t job_index = static_cast<std::size_t>(worker_index);
+             job_index < jobs.size();
+             job_index += kRapidV36WorkerThreads) {
+          const RapidV36Job& job = jobs[job_index];
+          const RapidV36World& world = worlds[job.world_index];
+          std::unique_ptr<open_spiel::State> state =
+              game_instance->DeserializeState(world.serialization);
+          const std::vector<open_spiel::Action> root_legal =
+              state ? state->LegalActions()
+                    : std::vector<open_spiel::Action>{};
+          if (!state || state->IsTerminal() || state->IsChanceNode() ||
+              state->CurrentPlayer() != world.root_actor ||
+              root_legal != world.legal_actions ||
+              !std::binary_search(root_legal.begin(), root_legal.end(),
+                                  job.action)) {
+            throw std::runtime_error("Rapid v39 rollout boundary differs");
+          }
+          state->ApplyAction(job.action);
+          RapidV36Result result;
+          result.state = std::move(state);
+          while (!result.state->IsTerminal()) {
+            AdvanceRapidV39Chance(*result.state, world,
+                                  result.chance_ordinal, result.transitions,
+                                  maximum_game_length, maximum_history_length,
+                                  result.chance_actions);
+            result.maximum_history =
+                std::max(result.maximum_history,
+                         result.state->History().size());
+            if (result.state->IsTerminal()) break;
+            if (result.state->IsChanceNode() ||
+                result.state->CurrentPlayer() < 0 ||
+                result.state->CurrentPlayer() > 1) {
+              throw std::runtime_error("Rapid v39 player boundary differs");
+            }
+            std::vector<open_spiel::Action> legal =
+                result.state->LegalActions();
+            std::sort(legal.begin(), legal.end());
+            if (legal.empty()) {
+              throw std::runtime_error("Rapid v39 player has no legal action");
+            }
+            const auto [action, verbose_text] =
+                teacher.StepVerbose(*result.state);
+            const Json verbose = Json::parse(verbose_text);
+            if (!verbose.is_object() ||
+                verbose.value("action", open_spiel::kInvalidAction) != action ||
+                verbose.value("policy_hash", "") !=
+                    game::OneStepPolicyHash() ||
+                !std::binary_search(legal.begin(), legal.end(), action)) {
+              throw std::runtime_error("Rapid v39 OneStep decision differs");
+            }
+            result.teacher_trace_hash = protocol::StableTraceAppend(
+                result.teacher_trace_hash, verbose_text);
+            result.state->ApplyAction(action);
+            ++result.transitions;
+            ++result.onestep_decisions;
+            if (result.transitions >
+                    static_cast<std::size_t>(maximum_game_length) ||
+                result.state->History().size() >
+                    static_cast<std::size_t>(maximum_history_length)) {
+              throw std::runtime_error(
+                  "Rapid v39 rollout exceeded history bound");
+            }
+          }
+          CompleteRapidV39Result(result, world.root_actor);
+          results[job_index] = std::move(result);
+        }
+      } catch (...) {
+        worker_errors[worker_index] = std::current_exception();
+      }
+    });
+  }
+  for (std::thread& worker : workers) worker.join();
+  for (const std::exception_ptr& error : worker_errors) {
+    if (error) std::rethrow_exception(error);
+  }
+
+  Json terminal_returns = Json::array();
+  Json terminal_reasons = Json::array();
+  for (std::size_t root_index = 0; root_index < roots.size(); ++root_index) {
+    Json root_returns = Json::array();
+    Json root_reasons = Json::array();
+    for (std::size_t action_index = 0;
+         action_index < root_action_counts[root_index]; ++action_index) {
+      Json action_returns = Json::array();
+      Json action_reasons = Json::array();
+      for (int world_index = 0; world_index < kRapidV39WorldSupport;
+           ++world_index) {
+        action_returns.push_back(nullptr);
+        action_reasons.push_back(nullptr);
+      }
+      root_returns.push_back(std::move(action_returns));
+      root_reasons.push_back(std::move(action_reasons));
+    }
+    terminal_returns.push_back(std::move(root_returns));
+    terminal_reasons.push_back(std::move(root_reasons));
+  }
+
+  std::uint64_t continuation_onestep_decisions = 0;
+  std::uint64_t chance_actions = 0;
+  std::size_t maximum_observed_history = 0;
+  std::uint64_t aggregate_trace_hash = protocol::StableTraceStart();
+  for (std::size_t job_index = 0; job_index < jobs.size(); ++job_index) {
+    const RapidV36Job& job = jobs[job_index];
+    const RapidV36World& world = worlds[job.world_index];
+    const RapidV36Result& result = results[job_index];
+    if (!result.completed || result.terminal_reason.empty()) {
+      throw std::runtime_error("Rapid v39 rollout result is absent");
+    }
+    Json& return_slot = terminal_returns.at(world.root_index)
+                            .at(job.action_index)
+                            .at(world.quantile_index);
+    Json& reason_slot = terminal_reasons.at(world.root_index)
+                            .at(job.action_index)
+                            .at(world.quantile_index);
+    if (!return_slot.is_null() || !reason_slot.is_null()) {
+      throw std::runtime_error("Rapid v39 rollout result is duplicated");
+    }
+    return_slot = result.terminal_return;
+    reason_slot = result.terminal_reason;
+    continuation_onestep_decisions += result.onestep_decisions;
+    chance_actions += result.chance_actions;
+    maximum_observed_history =
+        std::max(maximum_observed_history, result.maximum_history);
+    aggregate_trace_hash = protocol::StableTraceAppend(
+        aggregate_trace_hash, HexId(result.teacher_trace_hash));
+  }
+
+  rusage usage{};
+  if (getrusage(RUSAGE_SELF, &usage) != 0) {
+    throw std::runtime_error("cannot read Rapid v39 peak RSS");
+  }
+  const double elapsed = std::chrono::duration<double>(
+                             std::chrono::steady_clock::now() - started)
+                             .count();
+  return {
+      {"contract_id", kRapidV39RolloutOutputContract},
+      {"schema_version", 1},
+      {"root_onestep_actions", std::move(root_onestep_actions)},
+      {"root_onestep_trace_hashes", std::move(root_onestep_trace_hashes)},
+      {"terminal_returns", std::move(terminal_returns)},
+      {"terminal_reasons", std::move(terminal_reasons)},
+      {"metrics",
+       {{"trajectories", jobs.size()},
+        {"worker_threads", kRapidV36WorkerThreads},
+        {"world_support", kRapidV39WorldSupport},
+        {"root_onestep_decisions", worlds.size()},
+        {"continuation_onestep_decisions", continuation_onestep_decisions},
+        {"chance_actions", chance_actions},
+        {"maximum_history", maximum_observed_history},
+        {"teacher_policy_id", game::OneStepPolicyId()},
+        {"teacher_policy_hash", std::string(game::OneStepPolicyHash())},
+        {"root_teacher_trace_hash", HexId(aggregate_root_trace)},
+        {"teacher_trace_hash", HexId(aggregate_trace_hash)},
+        {"actor_value_read", false},
+        {"cuda_used", false},
+        {"elapsed_seconds", elapsed},
+        {"peak_rss_kib", usage.ru_maxrss}}}};
 }
 
 Json PlayGame(const std::shared_ptr<const open_spiel::Game>& game,
@@ -3727,6 +4116,13 @@ int main(int argc, char** argv) {
                  kRapidV37RolloutOutputContract,
                  kRapidV37OneStepDecisionLimit)
                  .dump()
+                << '\n';
+      return 0;
+    }
+    if (mode &&
+        *mode == "rapid-v39-late-full-onestep-terminal-rollout") {
+      CheckArgumentNames(arguments, {"mode", "input"});
+      std::cout << RunRapidV39LateFullOneStepTerminalRollout(arguments).dump()
                 << '\n';
       return 0;
     }
