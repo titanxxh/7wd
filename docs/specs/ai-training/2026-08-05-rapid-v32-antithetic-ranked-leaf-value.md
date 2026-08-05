@@ -2,7 +2,8 @@
 
 ## 状态与问题
 
-状态：**PREREGISTERED / DEVELOPMENT ONLY**。
+状态：**CLOSED / DEVELOPMENT NO-GO**。正式结果见
+[Rapid v32 development NO-GO 报告](../../reports/ai-training/2026-08-05-rapid-v32-antithetic-ranked-leaf-value-no-go.md)。
 
 Rapid v26 证明 1,335 维 actor-relative public-state 表示能从旧 g1–g4 自博弈中
 泛化 terminal value，但把完整终局回报广播到每个状态后，g3 MSE 与 pair-bootstrap
