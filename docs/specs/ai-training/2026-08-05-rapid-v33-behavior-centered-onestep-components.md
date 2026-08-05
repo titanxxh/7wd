@@ -2,7 +2,14 @@
 
 ## 状态与目标
 
-状态：**PREREGISTERED / DEVELOPMENT ONLY**。
+状态：**CLOSED / DEVELOPMENT NO-GO**。
+
+正式结果见
+[`docs/reports/ai-training/2026-08-05-rapid-v33-behavior-centered-onestep-components-no-go.md`](../../reports/ai-training/2026-08-05-rapid-v33-behavior-centered-onestep-components-no-go.md)。
+source `5875edb980b1f51b1eeb30963806e5b408372bba` 上的两次完整运行逐 bit
+一致，但 combined macro gain、pair bootstrap、early gain 与 generation protection
+四个预注册效果门失败。本机制不得产生 candidate，也不得通过过滤 late/age、删除
+generation 或扫描 KL/ridge/component 挽救。
 
 Rapid v28 的 full-policy chosen-action terminal update 在新 token29 上方向反转；
 Rapid v26/v30/v32 又关闭了把 terminal return 作为绝对、TD potential 或 pairwise
@@ -225,3 +232,5 @@ OneStep component sidecar，做一次 independent audit；随后还须预注册 
 进入 neural-guided information-set search、完成 action/actor/information-set parity、
 CPU P95/RSS 和 fresh-root 双座 strength。在这些完成前不得称为 Rapid seed，不得进入
 #33 的 2×12h、generation 96、Selection、Validation 或 Test。
+
+正式 verdict 为 **NO-GO**，因此上述 Development GO 出口没有授权。v33 到此关闭。
