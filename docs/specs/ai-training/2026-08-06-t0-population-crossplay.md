@@ -3,8 +3,9 @@
 状态：**FROZEN / IMPLEMENTED / FORMAL EXECUTION PENDING**。
 
 本票在不训练、不读取 Selection/Validation/Test 的前提下，对仍可恢复的 Rapid g0--g4
-与 frozen-v6 建立两张完整交叉 payoff matrix：一张衡量随机 raw network policy，另一张
-衡量同一网络绑定 `release-search-v1` 后的 deterministic bundle policy。结果只用于决定
+与 frozen-v6 建立两张完整交叉 payoff matrix：一张衡量以温度 `1` 从 raw network masked
+logits 采样的随机策略，另一张衡量同一网络绑定 `release-search-v1` 后的 deterministic
+bundle policy。结果只用于决定
 下一张 regularized PG 训练票的起点与 opponent sampling 假设，不构成完整游戏
 exploitability、Nash 策略、候选晋级或发布证据。
 
@@ -28,6 +29,13 @@ replication 只有 `52.34375%`。v17 证明 structured residual 可学习但未�
 
 raw policy ID 固定为 model SHA256 前 16 个十六进制字符按无符号 64 位大端解析；bundle
 ID 继续使用 manifest 中由 bundle SHA256 导出的身份。两类 ID 不得混用。
+
+六个 `dense-resmlp-v1` 模型的第一项输出合同是
+`masked_policy_logits_actor_value`，不是概率。raw cell 必须以显式
+`--candidate-logits`/`--opponent-logits` 类型加载原始 `policy.ts`：runner 要求每个非法动作
+logit 精确等于架构常量 `-1e9`、每个 logit 与 value 都 finite，然后只对合法动作执行稳定的
+temperature-1 softmax，并使用既有 policy RNG 采样。该解释不生成或修改模型文件，不改变
+model hash/raw ID，也不允许把 PPO 的 `torchscript_stochastic` 概率输出静默改成 logits。
 
 | 名称 | bundle 路径（相对仓库） | bundle SHA256 / ID | model SHA256 / raw ID |
 |---|---|---|---|
@@ -82,6 +90,21 @@ Development 使用全部 64 roots；每个 root 交换座位，共 128 局。两
 - 容器必须存在 `/.dockerenv`、只能看到 loopback interface，并由 launcher 通过
   `SEVEN_WONDERS_DUEL_IMAGE_ID` 声明上面的 exact image ID；不允许网络、RPC、fallback、
   低预算 search、temperature 修改或 policy rewrap。
+
+### 首次正式尝试的 fail-closed 修复记录
+
+授权后的首次 Development 尝试以 clean commit
+`4b6cd6a6f23bfeab30c7aa04f0ebc3cdfae3ce22` 启动，preflight 全部通过，但首个
+`development/raw/g0-vs-g1` cell 在任何 root shard 完成前以
+`TorchScript policy has illegal probability` 失败。检查两个原始 TorchScript graph 和固定
+mask fixture 后确认：非法位置精确为 `-1e9`、graph 含 `where` 而不含 `softmax`，因此故障是
+orchestrator 把已登记的 masked logits 当成概率，不是模型漂移或数值 epsilon。
+
+该无效输出已原样保留在忽略目录
+`artifacts/ai-training/population-crossplay-v1-invalid-4b6cd6a-logits-contract/`；其中只有
+`run-manifest.json` 与首 cell 的 failure manifest，没有 root shard、cell report 或矩阵结论。
+修复必须经 focused/full tests、形成新的 clean commit，并从不存在的唯一正式输出根重新
+执行；禁止恢复或复用这次无效 scratch。
 
 正式入口固定为 `tools/ai/run_population_crossplay.py`。`--output` 不得重定向，只接受下文
 唯一正式输出根。入口先验证 clean source、容器/断网 runtime、同一 build tree 并重建两个
@@ -208,7 +231,7 @@ Development cell，重建 raw/bundle matrices、recommended parent 与 confirmat
 |---|---|
 | 六个正式策略身份完整且不漂移 | pre/post manifest+artifact hash、derived raw ID、runner describe 单元/集成测试 |
 | root 域唯一且边界正确 | Python `ROOT_DOMAINS` 测试、C++ `EvaluationRootDomain`/range test、protocol CTest |
-| raw/bundle 语义不混合 | 54-task canonical manifest、policy kind/ID/hash 校验、独立矩阵字段测试 |
+| raw/bundle 语义不混合 | 54-task canonical manifest、显式 `torchscript_logits_stochastic` 与 temperature-1 masked-softmax regression、policy kind/ID/hash 校验、独立矩阵字段测试 |
 | 每个 root 双座位且矩阵完整 | 每 cell 128 games、64 pair cardinality、aggregate exact pair-set test |
 | 原始报告未被伪造 | Development aggregate 与 Confirmation 启动时都对每 cell 重新运行 `summarize_runner_output()` 并匹配 canonical hash；重新构造 matrices/plan |
 | 受限 mixture 算法正确且确定 | 四类 matrix fixture、重复运行逐字段一致、finite/gap tests |

@@ -89,6 +89,7 @@ int main() {
   using duel::evaluation::IsmctsBeliefWord;
   using duel::evaluation::IsmctsChanceWord;
   using duel::evaluation::IsRootRangeInDomain;
+  using duel::evaluation::MaskedLogitsToProbabilities;
   using duel::evaluation::PlanningChanceWord;
   using duel::evaluation::PolicyKind;
   using duel::evaluation::PolicyRuntimeContract;
@@ -149,6 +150,9 @@ int main() {
   Check(PolicyRuntimeContract(PolicyKind::kTorchscriptStochastic) ==
         duel::evaluation::PolicyRuntime{"torchscript_stochastic", true, false,
                                         true});
+  Check(PolicyRuntimeContract(PolicyKind::kTorchscriptLogitsStochastic) ==
+        duel::evaluation::PolicyRuntime{"torchscript_logits_stochastic", true,
+                                        false, true});
   Check(PolicyRuntimeContract(PolicyKind::kNeuralSearchDeterministic) ==
         duel::evaluation::PolicyRuntime{"neural_search_deterministic", false,
                                         true, false});
@@ -596,6 +600,28 @@ int main() {
   Check(SampleIndex({0.2, 0.3, 0.5}, 0.2) == 1);
   Check(SampleIndex({0.2, 0.3, 0.5}, 0.5) == 2);
   Check(SampleIndex({0.2, 0.3, 0.5}, 0.999999) == 2);
+
+  const std::vector<double> logit_probabilities =
+      MaskedLogitsToProbabilities(
+          {-1.0e9, 1000.0, 1001.0, -1.0e9},
+          {false, true, true, false});
+  Check(logit_probabilities.size() == 2);
+  Check(std::abs(logit_probabilities[0] - 0.2689414213699951) < 1e-15);
+  Check(std::abs(logit_probabilities[1] - 0.7310585786300049) < 1e-15);
+  bool illegal_logit_rejected = false;
+  try {
+    MaskedLogitsToProbabilities({0.0, 1.0}, {false, true});
+  } catch (const std::invalid_argument&) {
+    illegal_logit_rejected = true;
+  }
+  Check(illegal_logit_rejected);
+  bool empty_legal_mask_rejected = false;
+  try {
+    MaskedLogitsToProbabilities({-1.0e9}, {false});
+  } catch (const std::invalid_argument&) {
+    empty_legal_mask_rejected = true;
+  }
+  Check(empty_legal_mask_rejected);
 
   const double chance = duel::evaluation::UnitInterval(
       ChanceWord(30000, 0, 0, {1, 2, 3}));

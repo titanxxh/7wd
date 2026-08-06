@@ -166,6 +166,13 @@ class Policy {
                   std::nullopt, std::move(policy_hash));
   }
 
+  static Policy ScriptedLogits(std::uint64_t policy_id,
+                               const std::string& path,
+                               std::optional<std::string> policy_hash) {
+    return Policy(policy_id, path, Kind::kScriptedLogits, path, std::nullopt,
+                  std::nullopt, std::move(policy_hash));
+  }
+
   static Policy Frozen(const std::string& path) {
     const std::filesystem::path root(path);
     const Json header = ReadJsonFile(root / "manifest.json", "policy manifest");
@@ -434,6 +441,8 @@ class Policy {
       return protocol::PolicyKind::kBuiltinDeterministic;
     case Kind::kScripted:
       return protocol::PolicyKind::kTorchscriptStochastic;
+    case Kind::kScriptedLogits:
+      return protocol::PolicyKind::kTorchscriptLogitsStochastic;
     case Kind::kFrozen:
     case Kind::kSeatRoutedFrozen:
     case Kind::kAgeRoutedFrozen:
@@ -616,13 +625,25 @@ class Policy {
       }
       std::vector<bool> legal(game::kNumDistinctActions, false);
       for (open_spiel::Action action : legal_actions) legal[action] = true;
-      probabilities.reserve(legal_actions.size());
-      for (int action = 0; action < game::kNumDistinctActions; ++action) {
-        const double probability = all_probabilities[0][action].item<double>();
-        if (!legal[action] && probability != 0.0) {
-          throw std::runtime_error("TorchScript policy has illegal probability");
+      if (kind_ == Kind::kScriptedLogits) {
+        std::vector<double> logits;
+        logits.reserve(game::kNumDistinctActions);
+        for (int action = 0; action < game::kNumDistinctActions; ++action) {
+          logits.push_back(all_probabilities[0][action].item<double>());
         }
-        if (legal[action]) probabilities.push_back(probability);
+        probabilities =
+            protocol::MaskedLogitsToProbabilities(logits, legal);
+      } else {
+        probabilities.reserve(legal_actions.size());
+        for (int action = 0; action < game::kNumDistinctActions; ++action) {
+          const double probability =
+              all_probabilities[0][action].item<double>();
+          if (!legal[action] && probability != 0.0) {
+            throw std::runtime_error(
+                "TorchScript policy has illegal probability");
+          }
+          if (legal[action]) probabilities.push_back(probability);
+        }
       }
       timing.information_state_ns->push_back(
           std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -656,6 +677,7 @@ class Policy {
     kOneStep,
     kIsmcts,
     kScripted,
+    kScriptedLogits,
     kFrozen,
     kSeatRoutedFrozen,
     kAgeRoutedFrozen,
@@ -1057,11 +1079,15 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
 Policy LoadPolicy(const std::map<std::string, std::string>& arguments,
                   const std::string& name) {
   const std::string* value_text = Optional(arguments, name);
+  const std::string* logits_text = Optional(arguments, name + "-logits");
   const std::string* bundle_text = Optional(arguments, name + "-bundle");
-  if ((value_text == nullptr) == (bundle_text == nullptr)) {
+  const int policy_inputs = static_cast<int>(value_text != nullptr) +
+                            static_cast<int>(logits_text != nullptr) +
+                            static_cast<int>(bundle_text != nullptr);
+  if (policy_inputs != 1) {
     throw std::invalid_argument(
-        "exactly one of --" + name + " or --" + name +
-        "-bundle is required");
+        "exactly one of --" + name + ", --" + name + "-logits, or --" +
+        name + "-bundle is required");
   }
   const std::string* id_text = Optional(arguments, name + "-id");
   const std::string* hash_text = Optional(arguments, name + "-hash");
@@ -1077,7 +1103,7 @@ Policy LoadPolicy(const std::map<std::string, std::string>& arguments,
     }
     return policy;
   }
-  const std::string& value = *value_text;
+  const std::string& value = logits_text ? *logits_text : *value_text;
   const auto check_builtin_id =
       [&](std::uint64_t expected) {
         if (id_text &&
@@ -1086,28 +1112,30 @@ Policy LoadPolicy(const std::map<std::string, std::string>& arguments,
               name + " ID does not match built-in policy");
         }
       };
-  if (value == "uniform") {
-    check_builtin_id(protocol::kUniformPolicyId);
-    return Policy::Uniform();
-  }
-  if (value == "greedy:v1") {
-    check_builtin_id(game::GreedyPolicyId());
-    return Policy::Greedy();
-  }
-  if (value == "one_step:v1") {
-    check_builtin_id(game::OneStepPolicyId());
-    return Policy::OneStep();
-  }
-  constexpr std::array<game::IsmctsProfile, 4> profiles{
-      game::IsmctsProfile::kL0,
-      game::IsmctsProfile::kL1,
-      game::IsmctsProfile::kL2,
-      game::IsmctsProfile::kL3,
-  };
-  for (game::IsmctsProfile profile : profiles) {
-    if (value == game::GetIsmctsConfig(profile).token) {
-      check_builtin_id(game::IsmctsPolicyId(profile));
-      return Policy::Ismcts(profile);
+  if (!logits_text) {
+    if (value == "uniform") {
+      check_builtin_id(protocol::kUniformPolicyId);
+      return Policy::Uniform();
+    }
+    if (value == "greedy:v1") {
+      check_builtin_id(game::GreedyPolicyId());
+      return Policy::Greedy();
+    }
+    if (value == "one_step:v1") {
+      check_builtin_id(game::OneStepPolicyId());
+      return Policy::OneStep();
+    }
+    constexpr std::array<game::IsmctsProfile, 4> profiles{
+        game::IsmctsProfile::kL0,
+        game::IsmctsProfile::kL1,
+        game::IsmctsProfile::kL2,
+        game::IsmctsProfile::kL3,
+    };
+    for (game::IsmctsProfile profile : profiles) {
+      if (value == game::GetIsmctsConfig(profile).token) {
+        check_builtin_id(game::IsmctsPolicyId(profile));
+        return Policy::Ismcts(profile);
+      }
     }
   }
   std::error_code error;
@@ -1119,9 +1147,11 @@ Policy LoadPolicy(const std::map<std::string, std::string>& arguments,
     throw std::invalid_argument(
         "missing --" + name + "-id for TorchScript policy");
   }
-  return Policy::Scripted(
-      ParseUint64(*id_text, name + " ID"), value,
-      hash_text ? std::optional<std::string>(*hash_text) : std::nullopt);
+  const std::uint64_t policy_id = ParseUint64(*id_text, name + " ID");
+  const std::optional<std::string> policy_hash =
+      hash_text ? std::optional<std::string>(*hash_text) : std::nullopt;
+  return logits_text ? Policy::ScriptedLogits(policy_id, value, policy_hash)
+                     : Policy::Scripted(policy_id, value, policy_hash);
 }
 
 void ValidatePolicyDomain(const Policy& policy, protocol::EvaluationSet set) {
@@ -4188,9 +4218,10 @@ int main(int argc, char** argv) {
             Optional(arguments, "describe-policies")) {
       CheckArgumentNames(arguments,
                          {"describe-policies", "candidate",
-                          "candidate-bundle", "candidate-id",
-                          "candidate-hash", "opponent", "opponent-bundle",
-                          "opponent-id", "opponent-hash"});
+                          "candidate-logits", "candidate-bundle",
+                          "candidate-id", "candidate-hash", "opponent",
+                          "opponent-logits", "opponent-bundle", "opponent-id",
+                          "opponent-hash"});
       if (*describe != "true") {
         throw std::invalid_argument("--describe-policies must be true");
       }
@@ -4207,9 +4238,10 @@ int main(int argc, char** argv) {
       return 0;
     }
     CheckArgumentNames(arguments,
-                       {"mode", "candidate", "candidate-bundle",
-                        "candidate-id", "candidate-hash", "opponent",
-                        "opponent-bundle", "opponent-id", "opponent-hash",
+                       {"mode", "candidate", "candidate-logits",
+                        "candidate-bundle", "candidate-id", "candidate-hash",
+                        "opponent", "opponent-logits", "opponent-bundle",
+                        "opponent-id", "opponent-hash",
                         "evaluation-set", "root-start", "root-count"});
     const protocol::EvaluationSet evaluation_set =
         ParseEvaluationSet(Required(arguments, "evaluation-set"));

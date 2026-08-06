@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -129,6 +130,7 @@ enum class PolicyKind {
   kBuiltinStochastic,
   kBuiltinDeterministic,
   kTorchscriptStochastic,
+  kTorchscriptLogitsStochastic,
   kNeuralSearchDeterministic,
 };
 
@@ -150,6 +152,8 @@ inline constexpr PolicyRuntime PolicyRuntimeContract(PolicyKind kind) {
     return {"builtin_deterministic", false, true, false};
   case PolicyKind::kTorchscriptStochastic:
     return {"torchscript_stochastic", true, false, true};
+  case PolicyKind::kTorchscriptLogitsStochastic:
+    return {"torchscript_logits_stochastic", true, false, true};
   case PolicyKind::kNeuralSearchDeterministic:
     return {"neural_search_deterministic", false, true, false};
   }
@@ -465,6 +469,47 @@ inline std::uint64_t SelfPlayPolicyWord(
 
 inline double UnitInterval(std::uint64_t word) {
   return static_cast<double>(word >> 11) / 9007199254740992.0;
+}
+
+inline constexpr double kMaskedPolicyLogit = -1.0e9;
+
+inline std::vector<double> MaskedLogitsToProbabilities(
+    const std::vector<double>& logits, const std::vector<bool>& legal) {
+  if (logits.empty() || logits.size() != legal.size()) {
+    throw std::invalid_argument("masked logits shape mismatch");
+  }
+  double maximum = -std::numeric_limits<double>::infinity();
+  std::size_t legal_count = 0;
+  for (std::size_t action = 0; action < logits.size(); ++action) {
+    if (!std::isfinite(logits[action])) {
+      throw std::invalid_argument("masked logits are not finite");
+    }
+    if (!legal[action]) {
+      if (logits[action] != kMaskedPolicyLogit) {
+        throw std::invalid_argument("masked logits have an illegal-action value");
+      }
+      continue;
+    }
+    maximum = std::max(maximum, logits[action]);
+    ++legal_count;
+  }
+  if (legal_count == 0) {
+    throw std::invalid_argument("masked logits have no legal action");
+  }
+  std::vector<double> probabilities;
+  probabilities.reserve(legal_count);
+  double total = 0.0;
+  for (std::size_t action = 0; action < logits.size(); ++action) {
+    if (!legal[action]) continue;
+    const double probability = std::exp(logits[action] - maximum);
+    probabilities.push_back(probability);
+    total += probability;
+  }
+  if (!std::isfinite(total) || total <= 0.0) {
+    throw std::invalid_argument("masked logits probability sum is invalid");
+  }
+  for (double& probability : probabilities) probability /= total;
+  return probabilities;
 }
 
 inline std::size_t SampleIndex(const std::vector<double>& probabilities,

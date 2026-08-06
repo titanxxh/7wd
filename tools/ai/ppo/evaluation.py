@@ -80,8 +80,12 @@ POLICY_KINDS = frozenset(
         "builtin_stochastic",
         "builtin_deterministic",
         "torchscript_stochastic",
+        "torchscript_logits_stochastic",
         "neural_search_deterministic",
     )
+)
+TORCHSCRIPT_POLICY_KINDS = frozenset(
+    ("torchscript_stochastic", "torchscript_logits_stochastic")
 )
 PROTOCOL_FIELDS = (
     "protocol_version",
@@ -231,14 +235,26 @@ def _policy_artifact_sha256(token, name):
         raise EvaluationError(f"cannot hash {name} policy file: {error}") from error
 
 
-def _expected_policy_kind(token):
+def _expected_policy_kind(token, *, logits=False):
     if token == "uniform":
+        _require(not logits, "logits policy must be a TorchScript file")
         return "builtin_stochastic"
     if token in BUILTIN_POLICY_TOKENS:
+        _require(not logits, "logits policy must be a TorchScript file")
         return "builtin_deterministic"
     if Path(token).is_dir():
+        _require(not logits, "logits policy must be a TorchScript file")
         return "neural_search_deterministic"
-    return "torchscript_stochastic"
+    return "torchscript_logits_stochastic" if logits else "torchscript_stochastic"
+
+
+def _compatible_policy_kinds(token):
+    expected = _expected_policy_kind(token)
+    return (
+        TORCHSCRIPT_POLICY_KINDS
+        if expected == "torchscript_stochastic"
+        else {expected}
+    )
 
 
 def _validate_policy_domain(token, evaluation_set):
@@ -272,7 +288,13 @@ def _validate_roots(evaluation_set, root_start, root_count):
     )
 
 
-def _policy_metadata(payload, name, expected_token=None, expected_id=None):
+def _policy_metadata(
+    payload,
+    name,
+    expected_token=None,
+    expected_id=None,
+    expected_kind=None,
+):
     result = {field: _field(payload, f"{name}_{field}") for field in POLICY_FIELDS}
     policy_id = result["id"]
     token = result["token"]
@@ -283,7 +305,12 @@ def _policy_metadata(payload, name, expected_token=None, expected_id=None):
     _uint64(policy_id, f"{name} ID")
     _require(isinstance(token, str) and token, f"{name} token is invalid")
     _require(kind in POLICY_KINDS, f"{name} policy kind is invalid")
-    _require(kind == _expected_policy_kind(token), f"{name} policy kind mismatch")
+    compatible_kinds = (
+        {expected_kind}
+        if expected_kind is not None
+        else _compatible_policy_kinds(token)
+    )
+    _require(kind in compatible_kinds, f"{name} policy kind mismatch")
     if kind == "neural_search_deterministic":
         _lower_hex(policy_hash, 64, f"{name} policy hash")
         _require(
@@ -352,7 +379,16 @@ def _protocol_metadata(payload):
     return {name: payload[name] for name in PROTOCOL_FIELDS}
 
 
-def _description_metadata(payload, candidate, candidate_id, opponent, opponent_id):
+def _description_metadata(
+    payload,
+    candidate,
+    candidate_id,
+    opponent,
+    opponent_id,
+    *,
+    candidate_logits=False,
+    opponent_logits=False,
+):
     _require(isinstance(payload, dict), "policy description must be an object")
     expected_fields = set(PROTOCOL_FIELDS)
     for name in ("candidate", "opponent"):
@@ -360,9 +396,19 @@ def _description_metadata(payload, candidate, candidate_id, opponent, opponent_i
     _require(set(payload) == expected_fields, "policy description fields mismatch")
     protocol = _protocol_metadata(payload)
     candidate_metadata = _policy_metadata(
-        payload, "candidate", candidate, candidate_id
+        payload,
+        "candidate",
+        candidate,
+        candidate_id,
+        _expected_policy_kind(candidate, logits=candidate_logits),
     )
-    opponent_metadata = _policy_metadata(payload, "opponent", opponent, opponent_id)
+    opponent_metadata = _policy_metadata(
+        payload,
+        "opponent",
+        opponent,
+        opponent_id,
+        _expected_policy_kind(opponent, logits=opponent_logits),
+    )
     _require(
         candidate_metadata["id"] != opponent_metadata["id"],
         "candidate and opponent policies must differ",
@@ -504,8 +550,8 @@ def _validate_game(item, root_seed, seat, candidate_kind, opponent_kind):
             and 0 <= entry[1] < 4512,
             "runner transcript action is invalid",
         )
-    candidate_torch = candidate_kind == "torchscript_stochastic"
-    opponent_torch = opponent_kind == "torchscript_stochastic"
+    candidate_torch = candidate_kind in TORCHSCRIPT_POLICY_KINDS
+    opponent_torch = opponent_kind in TORCHSCRIPT_POLICY_KINDS
     _timing_samples(
         _field(item, "information_state_ns"),
         candidate_decision_count,
@@ -618,7 +664,7 @@ def _policy_timing_summary(games, prefix, kind):
     decision_name = f"{prefix}decision_ns"
     information = None
     inference = None
-    if kind == "torchscript_stochastic":
+    if kind in TORCHSCRIPT_POLICY_KINDS:
         information = _timing_summary(
             [sample for item in games for sample in item[information_name]]
         )
@@ -651,9 +697,9 @@ def summarize_runner_output(payload):
     if all(artifact_presence):
         for name, metadata in (("candidate", candidate), ("opponent", opponent)):
             artifact = payload[f"{name}_artifact_sha256"]
-            if metadata["policy_kind"] in (
-                "torchscript_stochastic",
-                "neural_search_deterministic",
+            if (
+                metadata["policy_kind"] in TORCHSCRIPT_POLICY_KINDS
+                or metadata["policy_kind"] == "neural_search_deterministic"
             ):
                 _lower_hex(artifact, 64, f"{name} artifact hash")
                 if metadata["policy_kind"] == "neural_search_deterministic":
@@ -758,21 +804,40 @@ def _run_json(command, description):
         raise EvaluationError(f"{description} returned invalid JSON: {error}") from error
 
 
-def _policy_command(name, token, policy_id):
-    option = f"--{name}-bundle" if Path(token).is_dir() else f"--{name}"
+def _policy_command(name, token, policy_id, *, logits=False):
+    expected_kind = _expected_policy_kind(token, logits=logits)
+    if expected_kind == "neural_search_deterministic":
+        option = f"--{name}-bundle"
+    elif expected_kind == "torchscript_logits_stochastic":
+        option = f"--{name}-logits"
+    else:
+        option = f"--{name}"
     command = [option, token]
     if policy_id is not None:
         command.extend([f"--{name}-id", str(policy_id)])
     return command
 
 
-def _describe_policies(runner, candidate, candidate_id, opponent, opponent_id):
+def _describe_policies(
+    runner,
+    candidate,
+    candidate_id,
+    opponent,
+    opponent_id,
+    *,
+    candidate_logits=False,
+    opponent_logits=False,
+):
     command = [
         str(runner),
         "--describe-policies",
         "true",
-        *_policy_command("candidate", candidate, candidate_id),
-        *_policy_command("opponent", opponent, opponent_id),
+        *_policy_command(
+            "candidate", candidate, candidate_id, logits=candidate_logits
+        ),
+        *_policy_command(
+            "opponent", opponent, opponent_id, logits=opponent_logits
+        ),
     ]
     return _run_json(command, "policy description")
 
@@ -1052,6 +1117,8 @@ def run_validation(
     evaluation_set="validation",
     workers=1,
     scratch_dir=None,
+    candidate_logits=False,
+    opponent_logits=False,
 ):
     runner = Path(runner).resolve()
     _require(runner.is_file(), f"evaluation runner is missing: {runner}")
@@ -1070,8 +1137,14 @@ def run_validation(
         and 1 <= workers <= MAX_WORKERS,
         "workers must be in [1,24]",
     )
+    _require(
+        isinstance(candidate_logits, bool) and isinstance(opponent_logits, bool),
+        "TorchScript logits flags must be boolean",
+    )
     candidate = _policy_argument(candidate, candidate_id, "candidate")
     opponent = _policy_argument(opponent, opponent_id, "opponent")
+    _expected_policy_kind(candidate, logits=candidate_logits)
+    _expected_policy_kind(opponent, logits=opponent_logits)
     _validate_policy_domain(candidate, evaluation_set)
     _validate_policy_domain(opponent, evaluation_set)
     _require(
@@ -1087,14 +1160,26 @@ def run_validation(
     opponent_artifact_sha256 = _policy_artifact_sha256(opponent, "opponent")
     runner_sha256 = hashlib.sha256(runner.read_bytes()).hexdigest()
     description = _describe_policies(
-        runner, candidate, candidate_id, opponent, opponent_id
+        runner,
+        candidate,
+        candidate_id,
+        opponent,
+        opponent_id,
+        candidate_logits=candidate_logits,
+        opponent_logits=opponent_logits,
     )
     _require(
         hashlib.sha256(runner.read_bytes()).hexdigest() == runner_sha256,
         "evaluation runner hash changed during policy description",
     )
     protocol, candidate_metadata, opponent_metadata = _description_metadata(
-        description, candidate, candidate_id, opponent, opponent_id
+        description,
+        candidate,
+        candidate_id,
+        opponent,
+        opponent_id,
+        candidate_logits=candidate_logits,
+        opponent_logits=opponent_logits,
     )
     _require(
         _policy_artifact_sha256(candidate, "candidate")
@@ -1130,8 +1215,12 @@ def run_validation(
     )
     command_prefix = [
         str(runner),
-        *_policy_command("candidate", candidate, candidate_id),
-        *_policy_command("opponent", opponent, opponent_id),
+        *_policy_command(
+            "candidate", candidate, candidate_id, logits=candidate_logits
+        ),
+        *_policy_command(
+            "opponent", opponent, opponent_id, logits=opponent_logits
+        ),
     ]
 
     def evaluate(directory):

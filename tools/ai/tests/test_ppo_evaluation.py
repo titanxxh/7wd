@@ -169,6 +169,58 @@ class PpoEvaluationTest(unittest.TestCase):
                     scratch_dir=root / "other-scratch",
                 )
 
+    def test_runs_explicit_masked_logits_torchscript_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner = root / "runner"
+            candidate = root / "policy.ts"
+            candidate.write_bytes(b"masked-logits-policy")
+            token = str(candidate.resolve())
+            policy_map = policies(
+                {
+                    token: policy(
+                        token,
+                        "torchscript_logits_stochastic",
+                        policy_id=13,
+                    )
+                }
+            )
+            write_protocol_runner(runner, runner_config(policy_map))
+            report = run_validation(
+                runner,
+                candidate,
+                13,
+                "uniform",
+                0x554E49464F524D01,
+                evaluation_set="validation",
+                root_start=31664,
+                root_count=1,
+                scratch_dir=root / "scratch",
+                candidate_logits=True,
+            )
+
+            self.assertEqual(
+                report["candidate_policy_kind"],
+                "torchscript_logits_stochastic",
+            )
+            self.assertIsNotNone(
+                report["summary"]["timings_ns"]["candidate"]["inference"]
+            )
+            with self.assertRaisesRegex(
+                EvaluationError, "logits policy must be a TorchScript file"
+            ):
+                run_validation(
+                    runner,
+                    "greedy:v1",
+                    None,
+                    "uniform",
+                    0x554E49464F524D01,
+                    evaluation_set="validation",
+                    root_start=31664,
+                    root_count=1,
+                    candidate_logits=True,
+                )
+
     def test_summarizes_fixed_double_seat_pairs(self):
         summary = summarize_runner_output(payload(root_count=3))
 

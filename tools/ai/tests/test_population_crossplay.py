@@ -134,15 +134,18 @@ class PopulationCrossplayTest(unittest.TestCase):
             with mock.patch(
                 "tools.ai.run_population_crossplay.run_validation",
                 side_effect=EvaluationError("fixture failure"),
-            ), self.assertRaises(PopulationCrossplayError):
-                _evaluate_task(
-                    runner=Path(directory) / "runner",
-                    output=output,
-                    task=task,
-                    stage="development",
-                    runner_sha256="a" * 64,
-                    expected_protocol={},
-                )
+            ) as run_validation_mock:
+                with self.assertRaises(PopulationCrossplayError):
+                    _evaluate_task(
+                        runner=Path(directory) / "runner",
+                        output=output,
+                        task=task,
+                        stage="development",
+                        runner_sha256="a" * 64,
+                        expected_protocol={},
+                    )
+            self.assertTrue(run_validation_mock.call_args.kwargs["candidate_logits"])
+            self.assertTrue(run_validation_mock.call_args.kwargs["opponent_logits"])
             scratch = (
                 output
                 / ".failures/development/raw"
@@ -620,7 +623,7 @@ class PopulationCrossplayTest(unittest.TestCase):
             {
                 str(token): policy(
                     str(token),
-                    "torchscript_stochastic",
+                    "torchscript_logits_stochastic",
                     frozen.raw_id,
                 )
             }

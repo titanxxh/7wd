@@ -26,6 +26,7 @@ from tools.ai.neural_search.rapid import (  # noqa: E402
 )
 from tools.ai.neural_search.split import semantic_sha256  # noqa: E402
 from tools.ai.population_crossplay import (  # noqa: E402
+    ANCHORS,
     CONFIRMATION_EVALUATION_SET,
     CONFIRMATION_PLAN_CONTRACT_ID,
     CONFIRMATION_REPORT_CONTRACT_ID,
@@ -628,6 +629,8 @@ def _evaluate_task(
             workers=EVALUATION_WORKERS,
             progress=progress,
             scratch_dir=scratch,
+            candidate_logits=task.mode == "raw",
+            opponent_logits=task.mode == "raw" and task.opponent not in ANCHORS,
         )
     except EvaluationError as error:
         raise PopulationCrossplayError(

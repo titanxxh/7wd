@@ -403,7 +403,11 @@ def describe_inventory(
         descriptions[mode] = {}
         for policy in FROZEN_POLICIES:
             token, policy_id = task_endpoint(policy.name, mode, root=root)
-            option = "--candidate-bundle" if mode == "bundle" else "--candidate"
+            option = (
+                "--candidate-bundle"
+                if mode == "bundle"
+                else "--candidate-logits"
+            )
             completed = subprocess.run(
                 [
                     str(runner),
@@ -448,7 +452,7 @@ def describe_inventory(
                 else policy.bundle_sha256
             )
             expected_kind = (
-                "torchscript_stochastic"
+                "torchscript_logits_stochastic"
                 if mode == "raw"
                 else "neural_search_deterministic"
             )
@@ -509,7 +513,9 @@ def _validate_report_endpoint(
     token, policy_id = task_endpoint(name, mode, root=root)
     expected_hash = policy.model_sha256[:16] if mode == "raw" else policy.bundle_sha256
     expected_kind = (
-        "torchscript_stochastic" if mode == "raw" else "neural_search_deterministic"
+        "torchscript_logits_stochastic"
+        if mode == "raw"
+        else "neural_search_deterministic"
     )
     expected_contract = None if mode == "raw" else policy.bundle_sha256
     expected_artifact = policy.model_sha256 if mode == "raw" else policy.bundle_sha256

@@ -107,8 +107,12 @@ def game(
 ):
     candidate = candidate or policies()["greedy:v1"]
     opponent = opponent or policies()["uniform"]
-    candidate_torch = candidate["policy_kind"] == "torchscript_stochastic"
-    opponent_torch = opponent["policy_kind"] == "torchscript_stochastic"
+    torchscript_kinds = (
+        "torchscript_stochastic",
+        "torchscript_logits_stochastic",
+    )
+    candidate_torch = candidate["policy_kind"] in torchscript_kinds
+    opponent_torch = opponent["policy_kind"] in torchscript_kinds
     candidate_deterministic = candidate["policy_kind"] == "builtin_deterministic"
     opponent_deterministic = opponent["policy_kind"] == "builtin_deterministic"
     return {
@@ -222,8 +226,14 @@ def update_counter(delta):
         output.truncate()
         json.dump(value, output)
 
-candidate = config['policies'][arguments['--candidate']]
-opponent = config['policies'][arguments['--opponent']]
+def policy_token(name):
+    for option in (f'--{name}', f'--{name}-logits', f'--{name}-bundle'):
+        if option in arguments:
+            return arguments[option]
+    raise KeyError(name)
+
+candidate = config['policies'][policy_token('candidate')]
+opponent = config['policies'][policy_token('opponent')]
 
 def add_policy(value, name, metadata):
     for key, item in metadata.items():
@@ -297,23 +307,35 @@ try:
                 ],
                 'information_state_ns': (
                     [10 + seat]
-                    if candidate_kind == 'torchscript_stochastic'
+                    if candidate_kind in (
+                        'torchscript_stochastic',
+                        'torchscript_logits_stochastic',
+                    )
                     else None
                 ),
                 'inference_ns': (
                     [20 + seat]
-                    if candidate_kind == 'torchscript_stochastic'
+                    if candidate_kind in (
+                        'torchscript_stochastic',
+                        'torchscript_logits_stochastic',
+                    )
                     else None
                 ),
                 'decision_ns': [30 + seat],
                 'opponent_information_state_ns': (
                     [40 + seat]
-                    if opponent_kind == 'torchscript_stochastic'
+                    if opponent_kind in (
+                        'torchscript_stochastic',
+                        'torchscript_logits_stochastic',
+                    )
                     else None
                 ),
                 'opponent_inference_ns': (
                     [50 + seat]
-                    if opponent_kind == 'torchscript_stochastic'
+                    if opponent_kind in (
+                        'torchscript_stochastic',
+                        'torchscript_logits_stochastic',
+                    )
                     else None
                 ),
                 'opponent_decision_ns': [60 + seat],
