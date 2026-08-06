@@ -66,9 +66,25 @@ T0 没有 cycle，raw population 对 anchors 又整体偏弱，restricted soluti
 
 动作：人工复核 T0 Development；若获授权，只运行 sealed plan 中三项 Confirmation。无论三项结果如何，因没有预登记 cycle，T1 opponent distribution 保持原样。另冻结 ARM64 training contract、source/image/build/package hashes、device policy、determinism、rollout topology 与空闲机吞吐门。
 
-硬门：`g4` 必须 strict-load 到 `DenseResMlp`；eager/TorchScript 对全部合法 logits、概率、value 和 sampled action 一致；零更新导出必须与原 raw actor 一致。
+硬门：`g4` 必须 strict-load 到 `DenseResMlp`；同设备 eager/TorchScript 对全部合法 logits、概率、value 和确定性动作通过冻结容差；零更新导出必须与原 raw actor 一致。CPU/GPU 是另一项数值合同，不能把同设备 TorchScript 门直接复制成跨设备 raw-logit bit parity。
 
 Kill：任何 artifact/hash 漂移、非 strict load、CPU/GPU parity 失败或旧 x86_64 contract 被静默改写，均不进入训练。
+
+#### ARM64 learner-compute 合成诊断（非 acceptance benchmark）
+
+在 source `1d98af6`、同一 pinned image 和 stopped ComfyUI 条件下，用只读挂载的 raw `g4` `policy.ts` strict-load `13,706,657` 参数 `DenseResMlp`。临时 harness 使用 fixed seed Gaussian input、每样本 16 个确定性 legal actions、policy cross-entropy + `.5` value MSE、Adam `3e-4`，每个配置先 warm up 2 steps，再取 CPU 5 次或 GPU 12 次 optimizer step 的 median。模型和 optimizer 只存在于 `--rm --network none` 容器内；没有生成对局、读取 root 或写模型。
+
+| device | batch | threads | median optimizer step | synthetic samples/s | peak CUDA allocation |
+|---|---:|---:|---:|---:|---:|
+| CPU | 64 | 1 | `.103645 s` | `617.5` | — |
+| CPU | 64 | 16 | `.057702 s` | `1,109.1` | — |
+| CPU | 256 | 16 | `.088827 s` | `2,882.0` | — |
+| GB10 CUDA, IEEE FP32 | 64 | 1 | `.007139 s` | `8,964.3` | `302,255,104 B` |
+| GB10 CUDA, IEEE FP32 | 256 | 1 | `.007742 s` | `33,066.4` | `320,516,096 B` |
+
+在 32 个相同 synthetic inputs 上，TF32/high precision 的 CPU↔GPU legal-logit / legal-probability / value 最大绝对差分别为 `7.4339e-4 / 1.0676e-4 / 2.3842e-7`，deterministic argmax mismatch `0/32`。关闭 TF32 并使用 `highest`/IEEE FP32 后分别为 `2.1458e-6 / 2.5332e-7 / 0`，argmax mismatch 仍为 `0/32`。因此 P0 应以新 PyTorch API 显式冻结 CUDA matmul IEEE FP32，并在**真实合法信息状态 fixture** 上为 legal probability、value 和 deterministic action 分别预注册容差；不能要求跨设备 raw logits bit-identical，也不能因 synthetic `0/32` 就宣布 sampled-action 或完整训练确定性。
+
+该诊断只测固定 batch 已驻留设备后的 dense forward/backward/Adam，不含 pyspiel rollout、CPU→GPU transfer、ragged legal KL、history opponents、checkpoint/export 或 I/O。batch-256 的约 `11.5x` learner-compute 差距支持实现 device-aware learner，但不能外推端到端训练加速比，也不构成 training runtime acceptance evidence。
 
 ### P1：loss-only 因子筛选
 
@@ -103,7 +119,7 @@ Kill：只有 bundle/search 改善、只有单座改善、或 Confirmation 不�
 
 固定 P2 胜出 loss、数据和预算，只比较：原 dense head 与在同一 base logits 上加入 structured residual。初始 residual 必须精确为零；内部只对 legal candidates gather/score，再 scatter 到现有 4512-output bundle seam。
 
-GO：初始 legal logits/probability/value/TorchScript 最大绝对误差均 `<=1e-6`；相同预算下 residual raw 对 dense control 的 paired 95% CI 下界 `>.5` 且两座 point estimate 均 `>.5`；BGA NLL 增量 `<=.002`、accuracy 下降 `<=.25pp`、reference KL `<=.02`；对 anchor/population 的保持门沿用 P2；每千 decisions 的 wall time 增量 `<=25%`。action-family 与 pairwise-preference 只作解释性诊断，不参与 winner selection。
+GO：同设备、同 dtype 的初始 eager/TorchScript legal logits/probability/value 最大绝对误差均 `<=1e-6`，deterministic action 完全一致；跨设备另用 P0 冻结的 IEEE FP32 合同。相同预算下 residual raw 对 dense control 的 paired 95% CI 下界 `>.5` 且两座 point estimate 均 `>.5`；BGA NLL 增量 `<=.002`、accuracy 下降 `<=.25pp`、reference KL `<=.02`；对 anchor/population 的保持门沿用 P2；每千 decisions 的 wall time 增量 `<=25%`。action-family 与 pairwise-preference 只作解释性诊断，不参与 winner selection。
 
 Kill：初始 parity 失败、只改善 teacher loss、BGA NLL 再次越门，或 raw 强度无改善，即保留 P2 dense actor，关闭 residual 路线。
 
