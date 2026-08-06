@@ -1,0 +1,70 @@
+{
+  "algorithm_id": "da_is_exit_v1",
+  "belief_proposal": {
+    "belief_hash": "duel-conditioned-determinization-v2",
+    "boundary": "acting-player-information-state",
+    "contract_sha256": "2500a49f1e63121f9d083faa7e8a5854dcb4c509ffd9ec6a25b703d716a4fb99",
+    "id": "observation-closed-proposal-v1",
+    "large_domain": "deterministic-unique-up-to-16",
+    "policy_conditioned": false,
+    "sampler": "observation-closed-v1",
+    "small_domain": "enumerate-all-compatible-worlds",
+    "weights": "uniform-over-returned-worlds",
+    "world_id": "duel-belief-world-v3",
+    "world_limit": 16
+  },
+  "candidate_kind": "neural_search_deterministic",
+  "contracts": {
+    "action_registry_sha256": "9bc81570c4362c352d2e6a39c7174bdbfc3b0b2d5213cdcaec062fcc388751f3",
+    "chance_scope_registry_sha256": "ce6e5b115bac55781672c828b8bea4f800a7907068d3253827f4ab7749ed89b0",
+    "material_sha256": "dd15a1e9076ee6dac3e33b43138774c3d7d8117fa551ce3be8a7f1fe61496a1d",
+    "observation_schema_sha256": "9682e9b504750786d15fa744f4b53d0914034bc915485941c7264d01d9fc67ef",
+    "rules_contract_sha256": "c2bc6419d90d23c9a0e1d8fac0617bc922d94bb7800127177b357dd9a9e2378e",
+    "state_schema_sha256": "9682e9b504750786d15fa744f4b53d0914034bc915485941c7264d01d9fc67ef",
+    "wonder_contract_sha256": "ad0ef371db4bbcee70a366bca22f68a767c439ffa9835ecbd8f5ef1d8bb08a52"
+  },
+  "model": {
+    "action_count": 4512,
+    "dtype": "float32",
+    "file": "policy.ts",
+    "format": "torchscript",
+    "information_state_size": 18134,
+    "output": "masked_policy_logits_actor_value"
+  },
+  "rng": {
+    "algorithm": "splitmix64",
+    "belief_lane": "policy-id-knowledge-hash-simulation-index-v1",
+    "chance_lane": "policy-id-knowledge-hash-simulation-index-descriptor-ordinal-v1",
+    "contract_sha256": "c33f870bd953e9cc6ec4d062c370726a5c8c7170545eafba1012de2b596ae3e8",
+    "id": "neural-search-splitmix64-v1",
+    "root_tie_break": "maximum-visits-lowest-action-v1",
+    "route_request_id": "game-seed-decision-index-worker-simulation-v1",
+    "search_schedule": "fixed-worker-stride-v1"
+  },
+  "schema_version": 2,
+  "search": {
+    "belief_worlds": 16,
+    "c_puct": 1.5,
+    "id": "release-search-v1",
+    "maximum_choice_depth": 8,
+    "proof_transitions_per_root_action": 256,
+    "root_actions": "all",
+    "search_workers": 16,
+    "selection": "argmax_visits",
+    "simulations": 256
+  },
+  "targets": {
+    "belief": "absent-v1",
+    "contract_sha256": "a81d48424d0db3b1ffe564d09afc55ebfc255a2bf990d4bbc921e65438da85be",
+    "demonstration_policy": "masked-expert-action-only",
+    "id": "da-is-exit-targets-v1",
+    "self_play_policy": "full-root-visit-distribution-divided-by-256",
+    "value": "complete-terminal-return-actor-perspective-only"
+  },
+  "training": {
+    "checkpoint_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "generation": 96,
+    "run_seed": 20260803,
+    "training_mix_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+  }
+}
