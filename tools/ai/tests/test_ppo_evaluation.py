@@ -20,6 +20,16 @@ from tools.ai.tests.test_agent_evaluation import (
 
 
 class PpoEvaluationTest(unittest.TestCase):
+    def test_population_crossplay_root_domains_are_registered_exactly(self):
+        self.assertEqual(
+            ROOT_DOMAINS["learner-population-crossplay-v1-development"],
+            (57_216, 57_280),
+        )
+        self.assertEqual(
+            ROOT_DOMAINS["learner-population-crossplay-v1-confirmation"],
+            (57_280, 57_344),
+        )
+
     def test_rapid_v18_root_domains_are_registered_exactly(self):
         self.assertEqual(
             ROOT_DOMAINS["learner-anchored-structured-v1-screen"],

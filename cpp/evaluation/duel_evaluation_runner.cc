@@ -931,6 +931,10 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Confirmation;
   if (value == "learner-anchored-runtime-frozen-v1-replication")
     return protocol::EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Replication;
+  if (value == "learner-population-crossplay-v1-development")
+    return protocol::EvaluationSet::kLearnerPopulationCrossplayV1Development;
+  if (value == "learner-population-crossplay-v1-confirmation")
+    return protocol::EvaluationSet::kLearnerPopulationCrossplayV1Confirmation;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -1036,6 +1040,10 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-anchored-runtime-frozen-v1-confirmation";
   case protocol::EvaluationSet::kLearnerAnchoredRuntimeFrozenV1Replication:
     return "learner-anchored-runtime-frozen-v1-replication";
+  case protocol::EvaluationSet::kLearnerPopulationCrossplayV1Development:
+    return "learner-population-crossplay-v1-development";
+  case protocol::EvaluationSet::kLearnerPopulationCrossplayV1Confirmation:
+    return "learner-population-crossplay-v1-confirmation";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:
