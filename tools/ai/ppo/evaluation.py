@@ -63,6 +63,8 @@ ROOT_DOMAINS = {
     "learner-anchored-runtime-frozen-v1-replication": (55424, 55488),
     "learner-population-crossplay-v1-development": (57216, 57280),
     "learner-population-crossplay-v1-confirmation": (57280, 57344),
+    "learner-regularized-pg-v1-calibration": (57344, 57360),
+    "learner-regularized-pg-v1-development": (57360, 57424),
     "selection": (60000, 60512),
     "neural-validation": (60512, 61536),
     "test-v1": (40000, 48192),

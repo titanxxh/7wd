@@ -283,6 +283,12 @@ int main() {
   Check(EvaluationRootDomain(
             EvaluationSet::kLearnerPopulationCrossplayV1Confirmation) ==
         duel::evaluation::RootDomain{57280, 57344});
+  Check(EvaluationRootDomain(
+            EvaluationSet::kLearnerRegularizedPgV1Calibration) ==
+        duel::evaluation::RootDomain{57344, 57360});
+  Check(EvaluationRootDomain(
+            EvaluationSet::kLearnerRegularizedPgV1Development) ==
+        duel::evaluation::RootDomain{57360, 57424});
   Check(EvaluationRootDomain(EvaluationSet::kSelection) ==
         duel::evaluation::RootDomain{60000, 60512});
   Check(EvaluationRootDomain(EvaluationSet::kNeuralValidation) ==
@@ -380,6 +386,10 @@ int main() {
       EvaluationSet::kLearnerPopulationCrossplayV1Development, 57216, 64));
   Check(IsRootRangeInDomain(
       EvaluationSet::kLearnerPopulationCrossplayV1Confirmation, 57280, 64));
+  Check(IsRootRangeInDomain(
+      EvaluationSet::kLearnerRegularizedPgV1Calibration, 57344, 16));
+  Check(IsRootRangeInDomain(
+      EvaluationSet::kLearnerRegularizedPgV1Development, 57360, 64));
   Check(!IsRootRangeInDomain(
       EvaluationSet::kLearnerOneStepPreferenceV1Screen, 53631, 16));
   Check(!IsRootRangeInDomain(
@@ -414,6 +424,10 @@ int main() {
       EvaluationSet::kLearnerPopulationCrossplayV1Development, 57215, 64));
   Check(!IsRootRangeInDomain(
       EvaluationSet::kLearnerPopulationCrossplayV1Confirmation, 57280, 65));
+  Check(!IsRootRangeInDomain(
+      EvaluationSet::kLearnerRegularizedPgV1Calibration, 57343, 16));
+  Check(!IsRootRangeInDomain(
+      EvaluationSet::kLearnerRegularizedPgV1Development, 57360, 65));
   Check(!IsRootRangeInDomain(EvaluationSet::kDevelopment, 24224, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kTune, 24352, 128));
   Check(!IsRootRangeInDomain(EvaluationSet::kHoldout, 24480, 128));

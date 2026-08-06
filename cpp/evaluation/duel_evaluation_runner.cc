@@ -957,6 +957,10 @@ protocol::EvaluationSet ParseEvaluationSet(std::string_view value) {
     return protocol::EvaluationSet::kLearnerPopulationCrossplayV1Development;
   if (value == "learner-population-crossplay-v1-confirmation")
     return protocol::EvaluationSet::kLearnerPopulationCrossplayV1Confirmation;
+  if (value == "learner-regularized-pg-v1-calibration")
+    return protocol::EvaluationSet::kLearnerRegularizedPgV1Calibration;
+  if (value == "learner-regularized-pg-v1-development")
+    return protocol::EvaluationSet::kLearnerRegularizedPgV1Development;
   if (value == "selection")
     return protocol::EvaluationSet::kSelection;
   if (value == "neural-validation")
@@ -1066,6 +1070,10 @@ std::string_view EvaluationSetName(protocol::EvaluationSet set) {
     return "learner-population-crossplay-v1-development";
   case protocol::EvaluationSet::kLearnerPopulationCrossplayV1Confirmation:
     return "learner-population-crossplay-v1-confirmation";
+  case protocol::EvaluationSet::kLearnerRegularizedPgV1Calibration:
+    return "learner-regularized-pg-v1-calibration";
+  case protocol::EvaluationSet::kLearnerRegularizedPgV1Development:
+    return "learner-regularized-pg-v1-development";
   case protocol::EvaluationSet::kSelection:
     return "selection";
   case protocol::EvaluationSet::kNeuralValidation:

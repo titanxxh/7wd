@@ -93,6 +93,12 @@ def main():
     check_root_domain(
         runner, "learner-anchored-runtime-frozen-v1-replication", 55_424
     )
+    check_root_domain(
+        runner, "learner-regularized-pg-v1-calibration", 57_344
+    )
+    check_root_domain(
+        runner, "learner-regularized-pg-v1-development", 57_360
+    )
 
 
 if __name__ == "__main__":

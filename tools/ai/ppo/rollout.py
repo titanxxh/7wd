@@ -99,6 +99,7 @@ class PolicyAssignment:
     policy_id: int
     policy: object
     record: bool
+    sampling_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,7 @@ class Decision:
     game_id: int
     decision_index: int
     target_return: float
+    old_legal_log_probabilities: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -243,7 +245,9 @@ def collect_game(game, task, master_seed=MASTER_SEED):
             task.game_index,
             player,
             decision_index,
-            assignment.policy_id,
+            assignment.policy_id
+            if assignment.sampling_id is None
+            else assignment.sampling_id,
         )
         action = sample_categorical(
             legal_actions, output.probabilities, _unit_interval(seed)
@@ -252,13 +256,19 @@ def collect_game(game, task, master_seed=MASTER_SEED):
         if probability <= 0.0:
             raise RolloutError("sampled action has zero probability")
         if assignment.record:
+            old_legal_log_probabilities = tuple(
+                math.log(value) for value in output.probabilities
+            )
+            selected_offset = legal_actions.index(action)
             phase, age = _decision_metadata(state, player)
             decisions.append(
                 Decision(
                     information_state=information_state,
                     legal_actions=legal_actions,
                     action=action,
-                    old_log_probability=math.log(probability),
+                    old_log_probability=old_legal_log_probabilities[
+                        selected_offset
+                    ],
                     old_value=output.value,
                     acting_player=player,
                     phase=phase,
@@ -267,6 +277,7 @@ def collect_game(game, task, master_seed=MASTER_SEED):
                     game_id=game_id,
                     decision_index=decision_index,
                     target_return=0.0,
+                    old_legal_log_probabilities=old_legal_log_probabilities,
                 )
             )
         transcript.append((f"player{player}", action))
