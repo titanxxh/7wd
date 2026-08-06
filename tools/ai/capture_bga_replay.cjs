@@ -49,6 +49,21 @@ const now = new Date();
 const cutoff = new Date(Date.UTC(now.getUTCFullYear() - 2, now.getUTCMonth(), now.getUTCDate()));
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 const displayId = value => redactLogs ? '<redacted>' : value;
+let requestedStopSignal = null;
+let activeBrowser = null;
+let activeContext = null;
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    if (requestedStopSignal !== null) return;
+    requestedStopSignal = signal;
+    console.log(`[stop-requested] signal=${signal}`);
+    Promise.resolve()
+      .then(() => activeContext?.close())
+      .then(() => activeBrowser?.close())
+      .catch(() => {});
+  });
+}
 
 function readEnv() {
   return Object.fromEntries(
@@ -84,6 +99,7 @@ async function retry(label, action, attempts = 2) {
       return await action();
     } catch (error) {
       lastError = error;
+      if (requestedStopSignal !== null) throw error;
       if (error.code === 'BGA_REPLAY_LIMIT') throw error;
       if (attempt < attempts) {
         console.log(`[retry] ${label}: ${error.message}`);
@@ -499,10 +515,12 @@ function existingCapture(tableId) {
 
 async function main() {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  activeBrowser = browser;
   let context;
   try {
     const session = await openSession(browser);
     context = session.context;
+    activeContext = context;
     const history = requestedTableIds === null
       ? await scanHistory(context, session.token)
       : null;
@@ -531,6 +549,17 @@ async function main() {
     writePrivate(manifestPath, manifest);
     for (const historyGame of games) {
       const tableId = historyGame.table_id;
+      if (requestedStopSignal !== null) {
+        manifest.games.push({
+          ...historyGame,
+          status: 'stopped_signal',
+          signal: requestedStopSignal,
+        });
+        manifest.stopped_at = new Date().toISOString();
+        writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
+        console.log(`[stop] table=${displayId(tableId)} signal=${requestedStopSignal}`);
+        break;
+      }
       const existing = existingCapture(tableId);
       if (existing) {
         manifest.games.push({
@@ -629,6 +658,18 @@ async function main() {
         writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
         console.log(`[captured] table=${displayId(tableId)} packets=${converted.capture.replay.packets.length}`);
       } catch (error) {
+        if (requestedStopSignal !== null) {
+          manifest.games.push({
+            ...game,
+            status: 'stopped_signal',
+            signal: requestedStopSignal,
+            error: error.message,
+          });
+          manifest.stopped_at = new Date().toISOString();
+          writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
+          console.log(`[stop] table=${displayId(tableId)} signal=${requestedStopSignal}`);
+          break;
+        }
         if (error.code === 'BGA_REPLAY_LIMIT') {
           manifest.games.push({
             ...game,
@@ -676,8 +717,9 @@ async function main() {
       manifest: manifestPath,
     }, null, 2));
   } finally {
-    await context?.close();
-    await browser.close();
+    await Promise.allSettled([context?.close(), browser.close()]);
+    activeContext = null;
+    activeBrowser = null;
   }
 }
 
