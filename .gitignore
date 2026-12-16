@@ -1,6 +1,16 @@
 .idea
+.scratch/
 - graphics
 - backup
 *.json
+!package.json
+!tools/ai/action_schema.json
+!tools/ai/wonder_contracts.json
+!cpp/generated/schema_manifest.json
 node_modules
+.venv/
 sevenwondersduel.css
+__pycache__/
+*.py[cod]
+/build/
+/artifacts/
