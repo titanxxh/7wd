@@ -1,0 +1,12 @@
+[Unit]
+Description=Check daily whether the four-weekly BGA elo scan is due
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+RandomizedDelaySec=10min
+AccuracySec=1min
+Unit=bga-elo-scan.service
+
+[Install]
+WantedBy=timers.target

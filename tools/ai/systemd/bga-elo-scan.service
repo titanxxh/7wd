@@ -1,0 +1,12 @@
+[Unit]
+Description=Scan the BGA all-time elo top 100 every four weeks and queue their replays
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/xxh/7wd
+UMask=0077
+TimeoutStartSec=6h
+TimeoutStopSec=30s
+ExecStart=/usr/bin/node /home/xxh/7wd/tools/ai/run_bga_elo_scan_cycle.cjs

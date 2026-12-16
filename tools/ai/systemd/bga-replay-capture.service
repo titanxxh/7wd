@@ -1,0 +1,12 @@
+[Unit]
+Description=Capture BGA replays with three accounts
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/xxh/7wd
+UMask=0077
+TimeoutStartSec=infinity
+TimeoutStopSec=30s
+ExecStart=/usr/bin/node /home/xxh/7wd/tools/ai/run_bga_capture_cycle.cjs
