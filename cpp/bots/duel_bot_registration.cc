@@ -42,6 +42,7 @@ class DuelBotFactory final : public BotFactory {
 REGISTER_SPIEL_BOT("duel_greedy", DuelBotFactory<GreedyBot>);
 REGISTER_SPIEL_BOT("duel_one_step", DuelBotFactory<OneStepBot>);
 REGISTER_SPIEL_BOT("duel_tuned_greedy", DuelBotFactory<TunedGreedyBot>);
+REGISTER_SPIEL_BOT("duel_strategist", DuelBotFactory<StrategistBot>);
 
 }  // namespace
 }  // namespace open_spiel::seven_wonders_duel

@@ -2420,6 +2420,915 @@ void CheckIsmctsFailures(
 
 } // namespace
 
+// The methodology evaluator is a difference of per-player values, so both
+// viewpoints must be exact negations on every node of four seeded games
+// (Ages 0-III and terminal states are required) and on the Age III fixtures.
+void CheckStrategistEvaluator(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  const duel::StrategistEvaluator evaluator;
+  int evaluated = 0;
+  int terminals = 0;
+  std::set<int> ages;
+  for (std::uint64_t root : {7001ULL, 7002ULL, 7003ULL, 7004ULL}) {
+    std::uint64_t chance_seed = root;
+    std::uint64_t action_seed = root + 1000000;
+    std::unique_ptr<open_spiel::State> state = game->NewInitialState();
+    while (true) {
+      const auto& duel_state =
+          dynamic_cast<const duel::DuelState&>(*state);
+      if (!state->IsChanceNode()) {
+        const duel::EvaluationBreakdown first =
+            evaluator.EvaluateState(duel_state, 0);
+        const duel::EvaluationBreakdown second =
+            evaluator.EvaluateState(duel_state, 1);
+        CheckFinite(first);
+        CheckOpposite(first, second);
+        ++evaluated;
+        ages.insert(duel_state.Age());
+      }
+      if (state->IsTerminal()) {
+        ++terminals;
+        break;
+      }
+      open_spiel::Action action;
+      if (state->IsChanceNode()) {
+        const open_spiel::ActionsAndProbs outcomes =
+            state->ChanceOutcomes();
+        action = outcomes[Next(chance_seed) % outcomes.size()].first;
+      } else {
+        const std::vector<open_spiel::Action> legal =
+            state->LegalActions();
+        action = legal[Next(action_seed) % legal.size()];
+      }
+      state->ApplyAction(action);
+    }
+  }
+  Check(terminals == 4);
+  Check(evaluated > 100);
+  Check(ages.contains(0) && ages.contains(1) && ages.contains(2) &&
+        ages.contains(3));
+  CheckThrows([&] {
+    static_cast<void>(evaluator.EvaluateState(*FirstPlayerTurn(game), 2));
+  });
+
+  // Methodology direction checks on small fixtures. Every player turn needs
+  // an available card.
+  const auto with_card = [](testing::DuelFixtureBuilder builder, int age) {
+    const std::array<duel::MaterialPlacement, 3> slot{
+        Draft(1, 5, 1), Draft(2, 5, 5), Draft(3, 7, 6)};
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 1}, slot[age - 1]);
+    return builder.Build();
+  };
+  auto senate_builder = TurnBuilder(game, 0, 2);
+  senate_builder.SetSenate(0, {2, 0, 1, 0, 0, 0}, 9)
+      .SetSenate(1, {0, 0, 0, 0, 0, 0}, 12);
+  const std::unique_ptr<duel::DuelState> senate =
+      with_card(senate_builder, 2);
+  Check(evaluator.EvaluateState(*senate, 0).politics > 0);
+  // Age I: trailing militarily wins the right to choose the Age II starter.
+  Check(evaluator.EvaluateState(*with_card(TurnBuilder(game, 0, 1, -2), 1), 0)
+            .military == 4.0);
+  Check(evaluator.EvaluateState(*with_card(TurnBuilder(game, 0, 1, 2), 1), 0)
+            .military == -4.0);
+  // Level: whoever takes the last card chooses, and play-again flips decide
+  // who that is. One card left: the mover takes it.
+  Check(evaluator.EvaluateState(*with_card(TurnBuilder(game, 0, 1), 1), 0)
+            .military == 3.0);
+  const auto race_builder = [&](int cards, std::initializer_list<int> own,
+                                std::initializer_list<int> theirs) {
+    auto builder = TurnBuilder(game, 0, 1);
+    for (int index = 0; index < cards; ++index) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kBuilding,
+           static_cast<std::int16_t>(1 + 2 * index)},
+          Draft(1, 5, 1 + 2 * index));
+    }
+    int position = 1;
+    for (int id : own) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kWonder, static_cast<std::int16_t>(id)},
+          Owned(position++, 0));
+    }
+    position = 5;
+    for (int id : theirs) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kWonder, static_cast<std::int16_t>(id)},
+          Owned(position++, 1));
+    }
+    return builder;
+  };
+  const auto race_military = [&](const testing::DuelFixtureBuilder& builder) {
+    const std::unique_ptr<duel::DuelState> state = builder.Build();
+    CheckOpposite(evaluator.EvaluateState(*state, 0),
+                  evaluator.EvaluateState(*state, 1));
+    return evaluator.EvaluateState(*state, 0).military;
+  };
+  const auto last_cards = [&](int cards, std::initializer_list<int> own,
+                              std::initializer_list<int> theirs) {
+    return race_military(race_builder(cards, own, theirs));
+  };
+  // A prepared conspiracy sits on its foundation building.
+  const auto prepare = [](testing::DuelFixtureBuilder& builder, int id,
+                          open_spiel::Player owner) {
+    builder
+        .SetPlacement(
+            {duel::MaterialKind::kConspiracy, static_cast<std::int16_t>(id)},
+            {duel::Zone::kPlayerArea, 1, static_cast<std::int8_t>(owner),
+             duel::KnownToPlayer(owner),
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kPrepared)})
+        .SetPlacement(
+            {duel::MaterialKind::kBuilding,
+             static_cast<std::int16_t>(owner == 0 ? 91 : 90)},
+            {duel::Zone::kConspiracyFoundation, 1,
+             static_cast<std::int8_t>(owner), duel::kKnownToBoth,
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+  };
+  // Two cards: the opponent takes the last unless the mover plays again.
+  Check(last_cards(2, {}, {}) == -3.0);
+  Check(last_cards(2, {4}, {8}) == 3.0);
+  // Three cards: the opponent's play-again takes the last two.
+  Check(last_cards(3, {}, {}) == 3.0);
+  Check(last_cards(3, {4}, {8}) == -3.0);
+  Check(last_cards(3, {4, 10}, {8}) == 3.0);
+  // Removing conspiracies change the count before a later main action (the
+  // fixture's mover can no longer trigger on this turn). Four cards: the
+  // opponent takes the last, unless the mover's Turn of Events (11) discards
+  // one; a mover's play-again wins, unless the opponent's Turn of Events
+  // answers it.
+  Check(last_cards(4, {}, {}) == -3.0);
+  {
+    auto builder = race_builder(4, {}, {});
+    prepare(builder, 11, 0);
+    Check(race_military(builder) == 3.0);
+  }
+  Check(last_cards(4, {4}, {}) == 3.0);
+  {
+    auto builder = race_builder(4, {4}, {});
+    prepare(builder, 11, 1);
+    Check(race_military(builder) == -3.0);
+  }
+  // Built fixtures whose mover can still trigger a prepared conspiracy.
+  const auto triggering = [&](const testing::DuelFixtureBuilder& builder) {
+    std::unique_ptr<duel::DuelState> state = builder.Build();
+    const_cast<duel::DuelStateData&>(testing::DuelFixtureBuilder::Data(*state))
+        .may_trigger_prepared_conspiracy = true;
+    return state;
+  };
+  const auto military = [&](const duel::DuelState& state) {
+    CheckOpposite(evaluator.EvaluateState(state, 0),
+                  evaluator.EvaluateState(state, 1));
+    return evaluator.EvaluateState(state, 0).military;
+  };
+  // Two cards: Turn of Events triggered now discards one, and the mover
+  // takes the last.
+  {
+    auto builder = race_builder(2, {}, {});
+    prepare(builder, 11, 0);
+    Check(race_military(builder) == -3.0);
+    Check(military(*triggering(builder)) == 3.0);
+  }
+  // An owned Turn of Events is prepared by taking a card, then discards.
+  {
+    auto builder = race_builder(4, {}, {});
+    builder.SetPlacement(
+        {duel::MaterialKind::kConspiracy, 11},
+        {duel::Zone::kPlayerArea, 1, 0, duel::KnownToPlayer(0), 0});
+    Check(race_military(builder) == 3.0);
+  }
+  // Property Fraud (7) builds a face-up, non-senator row-1 card. It counts
+  // only when triggered at once (the target may be gone later) and only for
+  // a target without shields: building 2 is brown, building 9 red.
+  for (int target : {2, 9}) {
+    auto builder = race_builder(3, {}, {});
+    builder.SetPlacement(
+        {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(target)},
+        Draft(1, 1, 5));
+    Check(race_military(builder) == -3.0);
+    prepare(builder, 7, 0);
+    Check(race_military(builder) == -3.0);
+    Check(military(*triggering(builder)) == (target == 2 ? 3.0 : -3.0));
+    if (target == 2) {
+      // Once triggered, the construction still to come removes the card.
+      std::unique_ptr<duel::DuelState> state = triggering(builder);
+      state->ApplyAction(
+          Action(generated::ActionKind::kTriggerConspiracy, {7}));
+      Check(state->CurrentNodeKind() ==
+            duel::NodeKind::kConstructLastRowBuilding);
+      Check(military(*state) == 3.0);
+    }
+  }
+  // The race holds at the nodes inside a turn: Turn of Events at three
+  // cards must discard twice to leave the mover the last card.
+  {
+    auto builder = race_builder(3, {}, {});
+    prepare(builder, 11, 0);
+    std::unique_ptr<duel::DuelState> state = triggering(builder);
+    Check(military(*state) == 3.0);
+    state->ApplyAction(
+        Action(generated::ActionKind::kTriggerConspiracy, {11}));
+    Check(state->CurrentNodeKind() ==
+          duel::NodeKind::kDiscardAvailableCardRequired);
+    Check(military(*state) == 3.0);
+    state->ApplyAction(
+        Action(generated::ActionKind::kDiscardAvailableCard, {1}));
+    Check(state->CurrentNodeKind() ==
+          duel::NodeKind::kDiscardAvailableCardOptional);
+    Check(military(*state) == 3.0);
+    {
+      // A card the discard reveals may carry a Pantheon token whose choice
+      // comes first (the engine then stacks the reveal frame above the
+      // optional discard); the discard still waits behind it.
+      auto& data = const_cast<duel::DuelStateData&>(
+          testing::DuelFixtureBuilder::Data(*state));
+      const duel::NodeFrame optional = data.current;
+      data.pending.push_back(optional);
+      data.pending.push_back(
+          {duel::NodeKind::kRevealDraftAfterConspiracyDiscard, 0,
+           optional.source});
+      data.current = {duel::NodeKind::kChooseAndPlaceDivinity, 0,
+                      duel::MaterialNodeSource(*duel::ToMaterialIndex(
+                          {duel::MaterialKind::kMythology, 1}))};
+      Check(military(*state) == 3.0);
+      data.pending.pop_back();
+      data.pending.pop_back();
+      data.current = optional;
+    }
+    state->ApplyAction(
+        Action(generated::ActionKind::kSkipDiscardAvailableCard, {}));
+    Check(military(*state) == -3.0);
+  }
+  // Curia Julia (13) triggers an unprepared conspiracy at once: built with
+  // one of three cards, it leaves two for the extra turn, and an unprepared
+  // Turn of Events discards one of them right away.
+  {
+    auto builder = race_builder(3, {13}, {});
+    builder.SetCoins(0, 20).SetPlacement(
+        {duel::MaterialKind::kConspiracy, 11},
+        {duel::Zone::kPlayerArea, 1, 0, duel::KnownToPlayer(0), 0});
+    std::unique_ptr<duel::DuelState> state = builder.Build();
+    state->ApplyAction(
+        Action(generated::ActionKind::kConstructWonder, {1, 13}));
+    Check(state->CurrentNodeKind() ==
+          duel::NodeKind::kTriggerUnpreparedConspiracy);
+    Check(military(*state) == 3.0);
+    state->ApplyAction(
+        Action(generated::ActionKind::kSkipTriggerUnpreparedConspiracy, {}));
+    Check(military(*state) == -3.0);
+  }
+  // The choice itself is asked once Age II has begun; it keeps its value.
+  {
+    duel::GlobalTracks tracks;
+    tracks.age = 2;
+    tracks.game_start_player = 0;
+    tracks.age_start_player = open_spiel::kInvalidPlayer;
+    testing::DuelFixtureBuilder builder(game);
+    builder.SetCurrent({duel::NodeKind::kSelectStartPlayer, 1})
+        .SetTracks(tracks)
+        .SetTerminal(
+            {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
+        .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5));
+    const std::unique_ptr<duel::DuelState> choosing = builder.Build();
+    Check(evaluator.EvaluateState(*choosing, 1).military == 4.0);
+    Check(evaluator.EvaluateState(*choosing, 0).military == -4.0);
+  }
+  // One shield from a military victory with turns left is a sudden-death
+  // threat; nine shields away with two turns left is not.
+  const auto age_three = [&](int conflict) {
+    auto builder = TurnBuilder(game, 1, 3, conflict);
+    builder
+        .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(3, 7, 6))
+        .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(3, 7, 8))
+        .SetPlacement({duel::MaterialKind::kBuilding, 5}, Draft(3, 6, 7))
+        .SetPlacement({duel::MaterialKind::kBuilding, 7}, Draft(3, 6, 9));
+    return builder.Build();
+  };
+  for (int conflict : {8, 0}) {
+    const std::unique_ptr<duel::DuelState> late = age_three(conflict);
+    CheckOpposite(evaluator.EvaluateState(*late, 0),
+                  evaluator.EvaluateState(*late, 1));
+  }
+  Check(evaluator.EvaluateState(*age_three(8), 0).immediate_threat > 0);
+  Check(evaluator.EvaluateState(*age_three(0), 0).immediate_threat == 0);
+
+  // Science outs: the opponent holds symbols 3-7; a second card with the
+  // missing symbol 1 raises the threat.
+  const auto five_symbols = [&](int second_card) {
+    auto builder = TurnBuilder(game, 0, 3);
+    int position = 1;
+    for (int id : {13, 14, 15, 16, 52}) {
+      builder.SetPlacement({duel::MaterialKind::kBuilding,
+                            static_cast<std::int16_t>(id)},
+                           Owned(position++, 1, true));
+    }
+    builder
+        .SetPlacement({duel::MaterialKind::kBuilding, 53}, Draft(3, 7, 6))
+        .SetPlacement({duel::MaterialKind::kBuilding,
+                       static_cast<std::int16_t>(second_card)},
+                      Draft(3, 7, 8));
+    return builder.Build();
+  };
+  const double one_out =
+      evaluator.EvaluateState(*five_symbols(1), 0).immediate_threat;
+  const double two_outs =
+      evaluator.EvaluateState(*five_symbols(55), 0).immediate_threat;
+  for (int second_card : {1, 55}) {
+    const std::unique_ptr<duel::DuelState> late = five_symbols(second_card);
+    CheckOpposite(evaluator.EvaluateState(*late, 0),
+                  evaluator.EvaluateState(*late, 1));
+  }
+  Check(one_out < 0);
+  Check(two_outs < one_out);
+
+  // Two safe cards over one face-down card are a single safe move, so the
+  // opponent opens next (Node Kayles, not parity): (5,5) and (5,7) cover
+  // hidden (4,6); (5,9) would uncover hidden (4,10).
+  const duel::MaterialPlacement hidden_six{duel::Zone::kDraftPool, 1406, -1,
+                                           duel::kKnownToNone, 0};
+  const duel::MaterialPlacement hidden_ten{duel::Zone::kDraftPool, 1410, -1,
+                                           duel::kKnownToNone, 0};
+  auto opening_builder = TurnBuilder(game, 0, 1);
+  opening_builder
+      .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(1, 5, 5))
+      .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(1, 5, 7))
+      .SetPlacement({duel::MaterialKind::kBuilding, 5}, Draft(1, 5, 9))
+      .SetPlacement({duel::MaterialKind::kBuilding, 7}, hidden_six)
+      .SetPlacement({duel::MaterialKind::kBuilding, 9}, hidden_ten);
+  const std::unique_ptr<duel::DuelState> opening = opening_builder.Build();
+  // Mover bonus 1 plus 1.5 for leaving the opening to the opponent.
+  Check(evaluator.EvaluateState(*opening, 0).tempo == 2.5);
+  // Without the unsafe card (5,9) and the hidden (4,10) it covered, the two
+  // safe cards still decide it.
+  {
+    auto builder = opening_builder;
+    builder
+        .SetPlacement({duel::MaterialKind::kBuilding, 5},
+                      {duel::Zone::kBox, 0, -1, duel::kKnownToNone, 0})
+        .SetPlacement({duel::MaterialKind::kBuilding, 9},
+                      {duel::Zone::kBox, 0, -1, duel::kKnownToNone, 0});
+    const std::unique_ptr<duel::DuelState> state = builder.Build();
+    CheckOpposite(evaluator.EvaluateState(*state, 0),
+                  evaluator.EvaluateState(*state, 1));
+    Check(evaluator.EvaluateState(*state, 0).tempo == 2.5);
+  }
+
+  // Reveal-order flips. Wonders 4, 8, 10 and 11 play again; wonder 1 does not.
+  const auto place_wonders = [](testing::DuelFixtureBuilder& builder,
+                                open_spiel::Player player,
+                                std::initializer_list<int> ids,
+                                bool constructed = false) {
+    int position = player == 0 ? 1 : 5;
+    for (int id : ids) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kWonder, static_cast<std::int16_t>(id)},
+          Owned(position++, player, constructed));
+    }
+  };
+  // In the opening fixture the opponent is hooked. Equal ready flips cancel;
+  // a second play-again lets the opponent hand the opening back.
+  const auto flip_opening = [&](std::initializer_list<int> own,
+                                std::initializer_list<int> theirs) {
+    auto builder = opening_builder;
+    place_wonders(builder, 0, own);
+    place_wonders(builder, 1, theirs);
+    return builder.Build();
+  };
+  Check(evaluator.EvaluateState(*flip_opening({4}, {8}), 0).tempo == 2.5);
+  const duel::EvaluationBreakdown outflipped =
+      evaluator.EvaluateState(*flip_opening({4}, {8, 10}), 0);
+  CheckOpposite(outflipped,
+                evaluator.EvaluateState(*flip_opening({4}, {8, 10}), 1));
+  Check(outflipped.tempo < 0);
+  Check(evaluator.EvaluateState(*flip_opening({4, 10}, {8}), 0).tempo >
+        2.5);
+
+  // Holding flips: the last one is worth the most and each further one
+  // less (the structure holds one safe card, so no opening is at stake).
+  const auto holding = [&](std::initializer_list<int> own,
+                           std::initializer_list<int> theirs) {
+    auto builder = TurnBuilder(game, 0, 2);
+    place_wonders(builder, 0, own);
+    place_wonders(builder, 1, theirs);
+    return evaluator.EvaluateState(*with_card(builder, 2), 0).tempo;
+  };
+  const double none = holding({}, {});
+  const double first = holding({4}, {}) - none;
+  const double second = holding({4, 8}, {}) - holding({4}, {});
+  const double third = holding({4, 8, 10}, {}) - holding({4, 8}, {});
+  Check(first > second && second > third && third > 0);
+  Check(holding({4}, {8}) == none);
+  // Wonders without play-again are not flips; Theology makes them flips.
+  Check(holding({1}, {}) == none);
+  {
+    auto builder = TurnBuilder(game, 0, 2);
+    place_wonders(builder, 0, {1});
+    builder.SetPlacement({duel::MaterialKind::kProgress, 9},
+                         Owned(1, 0, false));
+    Check(evaluator.EvaluateState(*with_card(builder, 2), 0).tempo ==
+          holding({4}, {}));
+  }
+
+  // Divinity activations are flips too; Anubis can also unbuild one's own
+  // play-again wonder and Ra can take the opponent's. The opponent has no
+  // coins for the Pantheon.
+  const auto pantheon = [&](int divinity) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetCoins(1, 0).SetPlacement(
+        {duel::MaterialKind::kDivinity, static_cast<std::int16_t>(divinity)},
+        {duel::Zone::kPantheon, 1, -1, duel::kKnownToBoth,
+         static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    place_wonders(builder, 0, {4}, true);
+    place_wonders(builder, 1, {11});
+    const std::unique_ptr<duel::DuelState> state = with_card(builder, 2);
+    CheckOpposite(evaluator.EvaluateState(*state, 0),
+                  evaluator.EvaluateState(*state, 1));
+    return evaluator.EvaluateState(*state, 0).tempo;
+  };
+  const double enki = pantheon(1);
+  {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetCoins(1, 0);
+    place_wonders(builder, 0, {4}, true);
+    place_wonders(builder, 1, {11});
+    const double empty_pantheon =
+        evaluator.EvaluateState(*with_card(builder, 2), 0).tempo;
+    Check(enki > empty_pantheon);
+  }
+  Check(pantheon(10) > enki);  // Anubis
+  Check(pantheon(12) > enki);  // Ra
+
+  // Decree 16: each conspirator taken by its controller plays again.
+  const auto conspirator_decree = [&](int chamber) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetSenate(0, {1, 0, 0, 0, 0, 0}, 11)
+        .SetSenate(1, {0, 1, 0, 0, 0, 0}, 11)
+        .SetPlacement({duel::MaterialKind::kBuilding, 81}, Draft(2, 5, 7))
+        .SetPlacement({duel::MaterialKind::kBuilding, 82}, Draft(2, 5, 9))
+        .SetPlacement(
+            {duel::MaterialKind::kDecree, 16},
+            {duel::Zone::kBoard, static_cast<std::int16_t>(chamber * 10 + 1),
+             -1, duel::kKnownToBoth,
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    const std::unique_ptr<duel::DuelState> state = with_card(builder, 2);
+    CheckOpposite(evaluator.EvaluateState(*state, 0),
+                  evaluator.EvaluateState(*state, 1));
+    return evaluator.EvaluateState(*state, 0).tempo;
+  };
+  Check(conspirator_decree(1) > none);
+  Check(conspirator_decree(2) < none);
+
+  // An offering token pays for one activation only. Player 0 (the game
+  // start player) sees printed costs 3 and 4 at spaces 6 and 5 and has no
+  // coins, so one token of 4 buys a single pass.
+  const auto offering_passes = [&](std::initializer_list<int> spaces) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetCoins(0, 0).SetCoins(1, 0).SetPlacement(
+        {duel::MaterialKind::kOffering, 3}, Owned(1, 0));
+    int divinity = 1;
+    for (int space : spaces) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kDivinity,
+           static_cast<std::int16_t>(divinity++)},
+          {duel::Zone::kPantheon, static_cast<std::int16_t>(space), -1,
+           duel::kKnownToBoth,
+           static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    }
+    return evaluator.EvaluateState(*with_card(builder, 2), 0).tempo;
+  };
+  Check(offering_passes({6}) > none);
+  Check(offering_passes({6, 5}) == offering_passes({6}));
+
+  // Isis builds a wonder from the discard pile; when it can only build a
+  // play-again wonder, the pass and the extra turn cancel out.
+  const auto isis = [&](std::initializer_list<int> unbuilt) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetCoins(1, 0)
+        .SetPlacement({duel::MaterialKind::kBuilding, 30},
+                      {duel::Zone::kDiscard, 1, -1, duel::kKnownToBoth,
+                       static_cast<duel::MaterialFlags>(
+                           duel::MaterialFlag::kFaceUp)})
+        .SetPlacement(
+            {duel::MaterialKind::kDivinity, 11},
+            {duel::Zone::kPantheon, 1, -1, duel::kKnownToBoth,
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    place_wonders(builder, 0, unbuilt);
+    return evaluator.EvaluateState(*with_card(builder, 2), 0).tempo;
+  };
+  Check(isis({4}) == holding({4}, {}));
+  Check(isis({1}) > holding({1}, {}));
+
+  // Ra's stolen play-again wonder shares the slots left under the 7-wonder
+  // limit: with five wonders built and two of the player's own play-again
+  // wonders unbuilt, Ra is worth no more flips than any other pass.
+  const auto crowded = [&](int divinity) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetCoins(1, 0).SetPlacement(
+        {duel::MaterialKind::kDivinity, static_cast<std::int16_t>(divinity)},
+        {duel::Zone::kPantheon, 1, -1, duel::kKnownToBoth,
+         static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    builder
+        .SetPlacement({duel::MaterialKind::kWonder, 1}, Owned(1, 0, true))
+        .SetPlacement({duel::MaterialKind::kWonder, 2}, Owned(2, 0, true))
+        .SetPlacement({duel::MaterialKind::kWonder, 4}, Owned(3, 0))
+        .SetPlacement({duel::MaterialKind::kWonder, 8}, Owned(4, 0))
+        .SetPlacement({duel::MaterialKind::kWonder, 3}, Owned(5, 1, true))
+        .SetPlacement({duel::MaterialKind::kWonder, 5}, Owned(6, 1, true))
+        .SetPlacement({duel::MaterialKind::kWonder, 6}, Owned(7, 1, true))
+        .SetPlacement({duel::MaterialKind::kWonder, 10}, Owned(8, 1));
+    return evaluator.EvaluateState(*with_card(builder, 2), 0).tempo;
+  };
+  Check(crowded(12) == crowded(1));
+
+  // A prepared Turn of Events discards cards before the main action, so it
+  // is a flip. Property Fraud builds a row-1 card, which covers nothing, so
+  // it never hands the opening back.
+  const auto prepared_conspiracy = [&](int id, bool prepared) {
+    auto builder = TurnBuilder(game, 0, 2);
+    if (prepared) {
+      prepare(builder, id, 0);
+    } else {
+      builder.SetPlacement(
+          {duel::MaterialKind::kConspiracy, static_cast<std::int16_t>(id)},
+          {duel::Zone::kPlayerArea, 1, 0, duel::KnownToPlayer(0), 0});
+    }
+    const std::unique_ptr<duel::DuelState> state = with_card(builder, 2);
+    CheckOpposite(evaluator.EvaluateState(*state, 0),
+                  evaluator.EvaluateState(*state, 1));
+    return evaluator.EvaluateState(*state, 0).tempo;
+  };
+  Check(prepared_conspiracy(11, true) > prepared_conspiracy(11, false));
+  Check(prepared_conspiracy(7, true) == prepared_conspiracy(7, false));
+
+  // Offering tokens can be combined on one activation: tokens of 2 and 3
+  // bring a printed 8 down to the 3 coins the player has.
+  const auto combined = [&](bool divinity) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetCoins(0, 3).SetCoins(1, 0)
+        .SetPlacement({duel::MaterialKind::kOffering, 1}, Owned(1, 0))
+        .SetPlacement({duel::MaterialKind::kOffering, 2}, Owned(2, 0));
+    if (divinity) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kDivinity, 1},
+          {duel::Zone::kPantheon, 1, -1, duel::kKnownToBoth,
+           static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    }
+    return evaluator.EvaluateState(*with_card(builder, 2), 0).tempo;
+  };
+  Check(combined(true) > combined(false));
+  // Each token goes where it covers the price: 3 to the printed 3 and 4 to
+  // the printed 4 buys two passes with no coins.
+  const auto two_tokens = [&](std::initializer_list<int> spaces) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetCoins(0, 0).SetCoins(1, 0)
+        .SetPlacement({duel::MaterialKind::kOffering, 2}, Owned(1, 0))
+        .SetPlacement({duel::MaterialKind::kOffering, 3}, Owned(2, 0));
+    int divinity = 1;
+    for (int space : spaces) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kDivinity,
+           static_cast<std::int16_t>(divinity++)},
+          {duel::Zone::kPantheon, static_cast<std::int16_t>(space), -1,
+           duel::kKnownToBoth,
+           static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    }
+    return evaluator.EvaluateState(*with_card(builder, 2), 0).tempo;
+  };
+  Check(two_tokens({6, 5}) > two_tokens({6}));
+  // Ra counts as a way to take a play-again wonder whenever all the tokens
+  // together pay for it: tokens of 2 and 3 cover its printed 5, although the
+  // best count of passes spends the 3 on Enki's printed 3.
+  const auto ra_or_zeus = [&](int divinity) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetCoins(0, 0).SetCoins(1, 0)
+        .SetPlacement({duel::MaterialKind::kOffering, 1}, Owned(1, 0))
+        .SetPlacement({duel::MaterialKind::kOffering, 2}, Owned(2, 0))
+        .SetPlacement(
+            {duel::MaterialKind::kDivinity, 1},
+            {duel::Zone::kPantheon, 6, -1, duel::kKnownToBoth,
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)})
+        .SetPlacement(
+            {duel::MaterialKind::kDivinity,
+             static_cast<std::int16_t>(divinity)},
+            {duel::Zone::kPantheon, 4, -1, duel::kKnownToBoth,
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    place_wonders(builder, 1, {8});
+    const std::unique_ptr<duel::DuelState> state = with_card(builder, 2);
+    CheckOpposite(evaluator.EvaluateState(*state, 0),
+                  evaluator.EvaluateState(*state, 1));
+    return evaluator.EvaluateState(*state, 0).tempo;
+  };
+  Check(ra_or_zeus(12) > ra_or_zeus(9));
+
+  // Age II opening: (5,5) and (5,7) both uncover hidden row-4 cards, so
+  // the mover is hooked. A pass both players can pay for goes to the hooked
+  // mover, who moves first; two such passes cancel out.
+  const auto opening_two = [&] {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(2, 5, 7));
+    std::int16_t hidden = 5;
+    for (int column : {4, 6, 8}) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, hidden},
+          {duel::Zone::kDraftPool, static_cast<std::int16_t>(2400 + column),
+           -1, duel::kKnownToNone, 0});
+      hidden += 2;
+    }
+    return builder;
+  };
+  const auto in_pantheon = [](testing::DuelFixtureBuilder& builder,
+                              int divinity, int space) {
+    builder.SetPlacement(
+        {duel::MaterialKind::kDivinity, static_cast<std::int16_t>(divinity)},
+        {duel::Zone::kPantheon, static_cast<std::int16_t>(space), -1,
+         duel::kKnownToBoth,
+         static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+  };
+  const auto opening_tempo = [&](const duel::DuelState& state) {
+    CheckOpposite(evaluator.EvaluateState(state, 0),
+                  evaluator.EvaluateState(state, 1));
+    return evaluator.EvaluateState(state, 0).tempo;
+  };
+  const auto age_two_opening = [&](int passes) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(2, 5, 7));
+    std::int16_t hidden = 5;
+    for (int column : {4, 6, 8}) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, hidden},
+          {duel::Zone::kDraftPool, static_cast<std::int16_t>(2400 + column),
+           -1, duel::kKnownToNone, 0});
+      hidden += 2;
+    }
+    for (int space = 1; space <= passes; ++space) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kDivinity, static_cast<std::int16_t>(space)},
+          {duel::Zone::kPantheon, static_cast<std::int16_t>(space), -1,
+           duel::kKnownToBoth,
+           static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    }
+    const std::unique_ptr<duel::DuelState> state = builder.Build();
+    CheckOpposite(evaluator.EvaluateState(*state, 0),
+                  evaluator.EvaluateState(*state, 1));
+    return evaluator.EvaluateState(*state, 0).tempo;
+  };
+  // Mover bonus 1 and an opening burden of 2 in Age II.
+  Check(age_two_opening(0) == -1.0);
+  Check(age_two_opening(1) == 3.0);
+  Check(age_two_opening(2) == -1.0);
+  // Passes only one player can pay for are not shared: with 4 coins each,
+  // the mover (game start player) affords Enki at space 6 and the opponent
+  // Ishtar at space 1, so one pass answers the other.
+  {
+    auto builder = opening_two();
+    builder.SetCoins(0, 4).SetCoins(1, 4);
+    in_pantheon(builder, 1, 6);
+    in_pantheon(builder, 2, 1);
+    Check(opening_tempo(*builder.Build()) == -1.0);
+  }
+  // The fight is played out with each player's coins. The mover pays 6, 5
+  // and 4 at spaces 3-5 but has 6 coins, so it gets one divinity besides
+  // its Turn of Events; the opponent, with 18 coins, takes the other two
+  // and stays level. Holding values differ, so only the sign is pinned:
+  // the opening burden of 2 decides it. Divinities 1-3 bring no coins.
+  {
+    auto builder = opening_two();
+    builder.SetCoins(0, 6).SetCoins(1, 18);
+    for (int space : {3, 4, 5}) in_pantheon(builder, space - 2, space);
+    prepare(builder, 11, 0);
+    Check(opening_tempo(*triggering(builder)) < 0);
+  }
+  // The other way round: the opponent's 6 coins pay for one of four
+  // divinities (none bringing coins), so the mover takes three and outlasts
+  // a Turn of Events.
+  {
+    auto builder = opening_two();
+    builder.SetCoins(1, 6);
+    for (int space : {1, 2, 3, 4}) {
+      in_pantheon(builder, space == 4 ? 5 : space, space);
+    }
+    prepare(builder, 11, 1);
+    Check(opening_tempo(*builder.Build()) > 3.0);
+  }
+  // A Turn of Events the mover can trigger now hands the opening back; once
+  // the trigger window has passed it waits for a later turn.
+  {
+    auto builder = opening_two();
+    prepare(builder, 11, 0);
+    Check(opening_tempo(*triggering(builder)) == 7.0);
+    Check(opening_tempo(*builder.Build()) == 3.0);
+  }
+  // With six wonders built, the hooked mover takes the last slot with a
+  // play-again wonder and the opponent's wonder is gone; a divinity both
+  // can pay for evens it out again.
+  const auto last_slot = [&](bool divinity) {
+    auto builder = opening_two();
+    place_wonders(builder, 0, {1, 2, 3}, true);
+    place_wonders(builder, 1, {5, 6, 9}, true);
+    builder
+        .SetPlacement({duel::MaterialKind::kWonder, 4}, Owned(4, 0))
+        .SetPlacement({duel::MaterialKind::kWonder, 8}, Owned(8, 1));
+    if (divinity) in_pantheon(builder, 1, 1);
+    return opening_tempo(*builder.Build());
+  };
+  Check(last_slot(false) == 3.0);
+  Check(last_slot(true) == -1.0);
+  // Isis denial: with only play-again wonders left, Isis builds one from
+  // the discard pile and keeps the turn. The mover pays 3 for it, keeps the
+  // opponent from passing with it, and then triggers Turn of Events on the
+  // extra turn.
+  {
+    auto builder = opening_two();
+    builder.SetCoins(0, 3).SetCoins(1, 8)
+        .SetPlacement({duel::MaterialKind::kBuilding, 30},
+                      {duel::Zone::kDiscard, 1, -1, duel::kKnownToBoth,
+                       static_cast<duel::MaterialFlags>(
+                           duel::MaterialFlag::kFaceUp)});
+    in_pantheon(builder, 11, 6);
+    place_wonders(builder, 0, {4, 8});
+    place_wonders(builder, 1, {1});
+    prepare(builder, 11, 0);
+    Check(opening_tempo(*builder.Build()) > 3.0);
+  }
+  const duel::MaterialPlacement discarded{
+      duel::Zone::kDiscard, 1, -1, duel::kKnownToBoth,
+      static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)};
+  // Means pay their coins inside the fight. The hooked mover has 3 coins:
+  // divinity 6 at space 6 pays it 12 and Astarte (4) 7 Astarte coins, so
+  // after the opponent answers with Enki (1) at space 1 it still pays 4 for
+  // Ishtar (2) at space 5. A divinity without coins leaves it short.
+  // Holding values are equal (one pass each).
+  const auto paid = [&](int divinity) {
+    auto builder = opening_two();
+    builder.SetCoins(0, 3).SetCoins(1, 3);
+    in_pantheon(builder, divinity, 6);
+    in_pantheon(builder, 1, 1);
+    in_pantheon(builder, 2, 5);
+    return opening_tempo(*builder.Build());
+  };
+  Check(paid(6) == 3.0);
+  Check(paid(4) == 3.0);
+  Check(paid(3) == -1.0);
+  // The player not hooked moves too. Here (5,9) covers nothing, so the
+  // mover takes it and the opponent is hooked; the opponent would pass with
+  // Isis, building its wonder 1 from the discard pile. With 3 coins the
+  // mover takes Isis first, building its play-again wonder 4 and keeping
+  // the turn; with 2 it cannot. The holding values do not change.
+  const auto isis_first = [&](int coins) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetCoins(0, coins)
+        .SetCoins(1, 8)
+        .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(2, 5, 9))
+        .SetPlacement({duel::MaterialKind::kBuilding, 30}, discarded);
+    std::int16_t hidden = 5;
+    for (int column : {4, 6}) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, hidden},
+          {duel::Zone::kDraftPool, static_cast<std::int16_t>(2400 + column),
+           -1, duel::kKnownToNone, 0});
+      hidden += 2;
+    }
+    in_pantheon(builder, 11, 6);
+    place_wonders(builder, 0, {4});
+    place_wonders(builder, 1, {1});
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(isis_first(3) - isis_first(2) - 4.0) < 1e-9);
+  Check(isis_first(3) > 0);
+  // Turn of Events adds its discard to the empty discard pile, so Isis must
+  // then build the opponent's play-again wonder 8 and keeps its turn
+  // instead of passing.
+  {
+    auto builder = opening_two();
+    builder.SetCoins(0, 0).SetCoins(1, 3);
+    in_pantheon(builder, 11, 1);
+    place_wonders(builder, 1, {8});
+    prepare(builder, 11, 0);
+    Check(opening_tempo(*triggering(builder)) > 1.0);
+  }
+  // Ra (12) takes the opponent's play-again wonder 8, the opponent's only
+  // answer; a plain pass leaves it.
+  const auto ra = [&](int divinity) {
+    auto builder = opening_two();
+    builder.SetCoins(0, 3).SetCoins(1, 8);
+    in_pantheon(builder, divinity, 6);
+    place_wonders(builder, 1, {8});
+    return opening_tempo(*builder.Build());
+  };
+  Check(ra(12) > 0);
+  Check(ra(1) < 0);
+  // With seven wonders built, Anubis (10), paid with an offering token,
+  // unbuilds the mover's play-again wonder 4; after the opponent's answer
+  // with the Gate (16) the mover builds it again.
+  const auto anubis = [&](int divinity) {
+    auto builder = opening_two();
+    builder.SetCoins(0, 8).SetCoins(1, 6).SetPlacement(
+        {duel::MaterialKind::kOffering, 2}, Owned(1, 0));
+    place_wonders(builder, 0, {1, 2, 3, 4}, true);
+    place_wonders(builder, 1, {5, 6, 9}, true);
+    in_pantheon(builder, divinity, 6);
+    in_pantheon(builder, 16, 1);
+    return opening_tempo(*builder.Build());
+  };
+  // A plain pass would leave 1.4 from the holding values alone.
+  Check(anubis(10) > 3.0);
+  Check(anubis(1) < 0);
+
+  // Astarte coins pay for cards like treasury coins.
+  const auto astarte = [&](int astarte_coins) {
+    auto builder = TurnBuilder(game, 0, 1);
+    builder.SetCoins(0, 0)
+        .SetAstarteCoins(0, astarte_coins)
+        .SetPlacement({duel::MaterialKind::kDivinity, 4}, Owned(1, 0, false))
+        .SetPlacement({duel::MaterialKind::kBuilding, 2}, Draft(1, 5, 1));
+    return builder.Build();
+  };
+  Check(evaluator.EvaluateState(*astarte(7), 0).card_access >
+        evaluator.EvaluateState(*astarte(0), 0).card_access);
+}
+
+void CheckStrategistBot(const duel::DuelState& turn,
+                        const open_spiel::State& chance,
+                        const duel::DuelState& terminal) {
+  duel::StrategistBot strategist;
+  Check(duel::kStrategistToken == "strategist:v1");
+  Check(duel::StrategistPolicyHash() == "4ff739bbbe4b7e9d");
+  Check(duel::StrategistPolicyId() != duel::GreedyPolicyId());
+  Check(duel::StrategistPolicyId() != duel::OneStepPolicyId());
+  CheckThrows([&] { static_cast<void>(strategist.Step(chance)); });
+  CheckThrows([&] { static_cast<void>(strategist.Step(terminal)); });
+  CheckThrows([&] {
+    static_cast<void>(strategist.StepAllActionsVerbose(chance));
+  });
+
+  const std::string saved = turn.Serialize();
+  const std::vector<open_spiel::Action> legal = turn.LegalActions();
+  const auto verbose = strategist.StepVerbose(turn);
+  Check(std::binary_search(legal.begin(), legal.end(), verbose.first));
+  Check(strategist.Step(turn) == verbose.first);
+  Check(strategist.StepVerbose(turn) == verbose);
+  Check(duel::StrategistBot().StepVerbose(turn) == verbose);
+  const nlohmann::json detail = nlohmann::json::parse(verbose.second);
+  Check(detail.at("policy_hash") == duel::StrategistPolicyHash());
+  Check(detail.at("response_policy") ==
+        "strategist_canonical_world_greedy_rollout_v1");
+  CheckFiniteJson(detail.at("breakdown"));
+  const auto all = strategist.StepAllActionsVerbose(turn);
+  Check(all.first == verbose.first);
+  nlohmann::json all_detail = nlohmann::json::parse(all.second);
+  Check(all_detail.at("action_preferences").size() == legal.size());
+  all_detail.erase("action_preferences");
+  Check(all_detail == detail);
+  Check(turn.Serialize() == saved);
+}
+
+std::vector<nlohmann::json> PredictedResponses(const std::string& verbose) {
+  // Keep the parsed document alive for the whole loop.
+  const nlohmann::json detail = nlohmann::json::parse(verbose);
+  std::vector<nlohmann::json> responses;
+  for (const nlohmann::json& preference : detail.at("action_preferences")) {
+    responses.push_back(preference.at("opponent_response"));
+  }
+  Check(!responses.empty());
+  return responses;
+}
+
+// Strategist and OneStep share the process-level search caches, which keep
+// the first value written for a key. If their key spaces collided, the bot
+// that searches a fresh state second would copy the first bot's predicted
+// opponent responses, so each order is checked on a state nobody searched.
+void CheckStrategistCacheIsolation(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  const auto fresh = [&](open_spiel::Player actor, std::array<int, 5> ids) {
+    auto builder = TurnBuilder(game, actor, 1);
+    for (int index = 0; index < 5; ++index) {
+      builder.SetPlacement({duel::MaterialKind::kBuilding,
+                            static_cast<std::int16_t>(ids[index])},
+                           Draft(1, 5, 1 + 2 * index));
+    }
+    return builder.Build();
+  };
+  duel::OneStepBot one_step;
+  duel::StrategistBot strategist;
+
+  const std::unique_ptr<duel::DuelState> first =
+      fresh(0, {12, 13, 17, 21, 2});
+  const auto one_step_first = one_step.StepAllActionsVerbose(*first);
+  const auto strategist_second = strategist.StepAllActionsVerbose(*first);
+  Check(PredictedResponses(strategist_second.second) !=
+        PredictedResponses(one_step_first.second));
+  Check(one_step.StepAllActionsVerbose(*first) == one_step_first);
+
+  const std::unique_ptr<duel::DuelState> second =
+      fresh(1, {9, 14, 18, 22, 4});
+  const auto strategist_first = strategist.StepAllActionsVerbose(*second);
+  const auto one_step_second = one_step.StepAllActionsVerbose(*second);
+  Check(PredictedResponses(one_step_second.second) !=
+        PredictedResponses(strategist_first.second));
+  Check(strategist.StepAllActionsVerbose(*second) == strategist_first);
+}
+
 int main(int argc, char **argv) {
   const std::shared_ptr<const open_spiel::Game> game =
       open_spiel::LoadGame("seven_wonders_duel");
@@ -2877,6 +3786,9 @@ int main(int argc, char **argv) {
   Check(duel::OneStepPolicyId() != 0);
   Check(!duel::OneStepPolicyHash().empty());
   Check(duel::OneStepPolicyId() != duel::GreedyPolicyId());
+  CheckStrategistEvaluator(game);
+  CheckStrategistBot(*one_step_turn, *chance, *win);
+  CheckStrategistCacheIsolation(game);
 
   const std::unique_ptr<duel::DuelState> guaranteed_threat =
       HiddenExtraTurnScienceThreat(game, false);

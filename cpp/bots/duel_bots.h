@@ -8,6 +8,7 @@
 
 #include "open_spiel/spiel_bots.h"
 #include "cpp/bots/duel_heuristic.h"
+#include "cpp/bots/duel_strategist.h"
 
 namespace open_spiel::seven_wonders_duel {
 
@@ -42,6 +43,8 @@ std::uint64_t GreedyPolicyId();
 std::string_view GreedyPolicyHash();
 std::uint64_t OneStepPolicyId();
 std::string_view OneStepPolicyHash();
+std::uint64_t StrategistPolicyId();
+std::string_view StrategistPolicyHash();
 
 class IsmctsBot final : public open_spiel::Bot {
  public:
@@ -84,6 +87,22 @@ class OneStepBot final : public open_spiel::Bot {
       const State& state) override;
   std::pair<Action, std::string> StepAllActionsVerbose(
       const State& state);
+};
+
+inline constexpr std::string_view kStrategistToken = "strategist:v1";
+
+// The one-step search of OneStepBot with the methodology evaluator in every
+// leaf: root actions, the modelled opponent response and continuations.
+class StrategistBot final : public open_spiel::Bot {
+ public:
+  Action Step(const State& state) override;
+  std::pair<Action, std::string> StepVerbose(
+      const State& state) override;
+  std::pair<Action, std::string> StepAllActionsVerbose(
+      const State& state);
+
+ private:
+  StrategistEvaluator evaluator_;
 };
 
 }

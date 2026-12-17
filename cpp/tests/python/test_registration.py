@@ -56,7 +56,7 @@ class RegistrationTest(unittest.TestCase):
     def test_duel_bots_use_only_duel_decision_nodes(self):
         game = pyspiel.load_game("seven_wonders_duel")
         other = pyspiel.load_game("tic_tac_toe")
-        for name in ("duel_greedy", "duel_one_step"):
+        for name in ("duel_greedy", "duel_one_step", "duel_strategist"):
             self.assertIn(name, pyspiel.bots_that_can_play_game(game))
             self.assertNotIn(name, pyspiel.bots_that_can_play_game(other))
             with self.assertRaises(ValueError):

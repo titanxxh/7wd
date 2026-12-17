@@ -42,6 +42,7 @@ target_sources(
     cpp/bots/duel_bot_registration.cc
     cpp/bots/duel_bots.cc
     cpp/bots/duel_heuristic.cc
+    cpp/bots/duel_strategist.cc
 )
 target_include_directories(pyspiel PRIVATE "${CMAKE_SOURCE_DIR}")
 
@@ -109,6 +110,7 @@ target_sources(
   PRIVATE
     cpp/bots/duel_bots.cc
     cpp/bots/duel_heuristic.cc
+    cpp/bots/duel_strategist.cc
 )
 add_duel_test(duel_belief_test cpp/tests/duel_belief_test.cc)
 target_sources(
@@ -123,6 +125,7 @@ target_sources(
   PRIVATE
     cpp/bots/duel_bots.cc
     cpp/bots/duel_heuristic.cc
+    cpp/bots/duel_strategist.cc
     cpp/testing/duel_subgame.cc
     cpp/testing/duel_subgame_fixtures.cc
 )
@@ -256,6 +259,7 @@ if(SEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER)
     cpp/bots/duel_belief.cc
     cpp/bots/duel_bots.cc
     cpp/bots/duel_heuristic.cc
+    cpp/bots/duel_strategist.cc
     cpp/game/duel_rules.cc
     cpp/game/seven_wonders_duel.cc
     cpp/generated/action_registry.cc
@@ -310,6 +314,7 @@ add_executable(
   cpp/bots/duel_belief.cc
   cpp/bots/duel_bots.cc
   cpp/bots/duel_heuristic.cc
+  cpp/bots/duel_strategist.cc
   cpp/game/duel_rules.cc
   cpp/game/seven_wonders_duel.cc
   cpp/generated/action_registry.cc

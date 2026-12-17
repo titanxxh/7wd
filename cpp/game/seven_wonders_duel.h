@@ -498,6 +498,7 @@ class DuelFixtureBuilder;
 
 class DuelGame;
 class DuelBeliefSampler;
+class DuelEvaluator;
 class DuelHeuristic;
 class DuelState;
 
@@ -581,6 +582,7 @@ class DuelState final : public State {
 
   friend class DuelGame;
   friend class DuelBeliefSampler;
+  friend class DuelEvaluator;
   friend class DuelHeuristic;
   friend std::uint64_t KnowledgeHash(const DuelState&, Player);
   friend class testing::DuelFixtureBuilder;

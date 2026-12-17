@@ -136,7 +136,10 @@ std::uint64_t GreedyRolloutPolicyId() {
 
 struct SearchContext {
   DuelBeliefSampler sampler;
-  DuelHeuristic heuristic;
+  // Leaf evaluator, and its identity in every search cache key: 0 for the
+  // default heuristic, so Greedy and OneStep keep their keys; TunedGreedy
+  // and the Strategist set their own.
+  const DuelEvaluator* evaluator = &DefaultDuelHeuristic();
   std::uint64_t weights_id = 0;
   bool parallel_action_evaluation = true;
   std::size_t belief_world_limit = kBeliefWorldLimit;
@@ -374,7 +377,7 @@ bool HasGuaranteedImmediateWin(const DuelState& state,
   }
   if (state.Age() == 0) return false;
   const Player player = state.CurrentPlayer();
-  if (!context.heuristic.HasImmediateWinPotential(state, player)) {
+  if (!context.evaluator->HasImmediateWinPotential(state, player)) {
     return false;
   }
   const std::uint64_t knowledge_hash = KnowledgeHash(state, player);
@@ -460,7 +463,7 @@ CandidateEvaluation EvaluateAction(
           HasGuaranteedImmediateWin(world, remaining_depth, context);
     }
     AddWeighted(result.evaluation.breakdown,
-                context.heuristic.EvaluateState(world, player),
+                context.evaluator->EvaluateState(world, player),
                 weighted.weight);
   }
   if (all_win) {
@@ -503,7 +506,7 @@ OneStepWorldEvaluation ResolveOneStepRootWorld(
       root_terminal.reason != TerminalReason::kDraw &&
       root_terminal.winner == 1 - player;
   result.final_loss = result.root_loss;
-  result.breakdown = context.heuristic.EvaluateState(*world, player);
+  result.breakdown = context.evaluator->EvaluateState(*world, player);
   result.state = std::move(world);
   return result;
 }
@@ -572,7 +575,7 @@ GreedySelection ChooseGreedyFromWorlds(
       context.threat_suppression_depth == 0 && legal.size() > 1) {
     RunParallelTasks(legal.size(), [&](std::size_t index) {
       SearchContext local_context;
-      local_context.heuristic = context.heuristic;
+      local_context.evaluator = context.evaluator;
       local_context.weights_id = context.weights_id;
       local_context.parallel_action_evaluation = false;
       local_context.belief_world_limit = context.belief_world_limit;
@@ -609,7 +612,7 @@ GreedySelection ChooseGreedy(const DuelState& state,
 }
 
 void ResolveOneStepResponses(
-    Player player,
+    Player player, const SearchContext& base,
     std::span<const WeightedWorld> root_worlds,
     std::vector<std::optional<OneStepWorldEvaluation>>& evaluations) {
   const Player opponent = 1 - player;
@@ -688,6 +691,8 @@ void ResolveOneStepResponses(
   RunParallelTasks(searches.size(), [&](std::size_t search_index) {
     ResponseSearch& search = searches[search_index];
     SearchContext context;
+    context.evaluator = base.evaluator;
+    context.weights_id = base.weights_id;
     context.parallel_action_evaluation = false;
     context.belief_world_limit = 1;
     context.evaluate_opponent_threats = false;
@@ -711,6 +716,8 @@ void ResolveOneStepResponses(
     const auto [response, opponent_knowledge] = *responses[index];
     const std::size_t world_index = index % root_worlds.size();
     SearchContext context;
+    context.evaluator = base.evaluator;
+    context.weights_id = base.weights_id;
     context.parallel_action_evaluation = false;
     context.belief_world_limit = 1;
     context.evaluate_opponent_threats = false;
@@ -728,7 +735,7 @@ void ResolveOneStepResponses(
         terminal.winner == opponent;
     AddWeighted(
         evaluation.breakdown,
-        context.heuristic.EvaluateState(*evaluation.state, player),
+        context.evaluator->EvaluateState(*evaluation.state, player),
         1);
   });
 }
@@ -767,7 +774,8 @@ OneStepEvaluation AggregateOneStepAction(
 }
 
 std::vector<OneStepEvaluation>
-EvaluateOneStepActions(Player player, std::span<const Action> legal,
+EvaluateOneStepActions(Player player, const SearchContext& base,
+                       std::span<const Action> legal,
                        std::span<const WeightedWorld> worlds,
                        std::uint64_t knowledge_hash) {
   std::vector<std::optional<OneStepWorldEvaluation>> world_evaluations(
@@ -776,12 +784,14 @@ EvaluateOneStepActions(Player player, std::span<const Action> legal,
     const std::size_t action_index = index / worlds.size();
     const std::size_t world_index = index % worlds.size();
     SearchContext context;
+    context.evaluator = base.evaluator;
+    context.weights_id = base.weights_id;
     context.parallel_action_evaluation = false;
     world_evaluations[index] =
         ResolveOneStepRootWorld(player, legal[action_index],
                                 worlds[world_index], knowledge_hash, context);
   });
-  ResolveOneStepResponses(player, worlds, world_evaluations);
+  ResolveOneStepResponses(player, base, worlds, world_evaluations);
   std::vector<OneStepEvaluation> evaluations(legal.size());
   for (std::size_t index = 0; index < legal.size(); ++index) {
     evaluations[index] =
@@ -872,7 +882,7 @@ Action SelectContinuationAction(
     }
     if (i && candidate.rank < best_value.rank) continue;
     AddWeighted(candidate.breakdown,
-                context.heuristic.EvaluateState(world, player), 1.0);
+                context.evaluator->EvaluateState(world, player), 1.0);
     if (!i || Better(candidate, legal[i], best_value, legal[best])) {
       best = i;
       best_value = candidate;
@@ -1827,8 +1837,9 @@ std::pair<Action, std::string> DecideIsmcts(PreparedIsmctsRoot input,
   std::future<std::vector<OneStepEvaluation>> guidance;
   if (legal.size() > 1) {
     guidance = std::async(std::launch::async, [&] {
-      return EvaluateOneStepActions(player, legal, guidance_worlds,
-                                    knowledge_hash);
+      const SearchContext default_context;
+      return EvaluateOneStepActions(player, default_context, legal,
+                                    guidance_worlds, knowledge_hash);
     });
   }
   std::vector<RootActionSearch> root;
@@ -2389,7 +2400,7 @@ GreedySelection SelectGreedyDecision(const State& state,
     throw std::runtime_error("GreedyBot has no legal action");
   }
   SearchContext context;
-  context.heuristic = heuristic;
+  context.evaluator = &heuristic;
   context.weights_id = weights_id;
   return ChooseGreedy(*duel_state, kMaxGameLength, context);
 }
@@ -2415,27 +2426,36 @@ struct OneStepSelection {
   std::size_t best_index;
 };
 
-OneStepSelection SelectOneStepDecision(const State& state) {
+std::string HexId(std::uint64_t id) {
+  std::ostringstream stream;
+  stream << std::hex << std::setfill('0') << std::setw(16) << id;
+  return stream.str();
+}
+
+// One-step search shared by OneStep and Strategist; only the leaf evaluator
+// in `base` and the reported identity differ.
+OneStepSelection SelectOneStepDecision(const State& state,
+                                       const SearchContext& base,
+                                       std::string_view bot) {
   const auto* duel_state = dynamic_cast<const DuelState*>(&state);
   if (!duel_state || state.IsTerminal() || state.IsChanceNode()) {
-    throw std::invalid_argument(
-        "OneStepBot requires a duel player decision node");
+    throw std::invalid_argument(std::string(bot) +
+                                " requires a duel player decision node");
   }
   const Player player = state.CurrentPlayer();
   std::vector<Action> legal = state.LegalActions();
   if (legal.empty()) {
-    throw std::runtime_error("OneStepBot has no legal action");
+    throw std::runtime_error(std::string(bot) + " has no legal action");
   }
   std::sort(legal.begin(), legal.end());
-  SearchContext context;
   std::vector<WeightedWorld> worlds =
-      context.sampler.Sample(
+      base.sampler.Sample(
           *duel_state, player,
           duel_state->Age() == 0 ? 1 : kBeliefWorldLimit);
   const std::uint64_t knowledge_hash =
       KnowledgeHash(*duel_state, player);
   std::vector<OneStepEvaluation> evaluations =
-      EvaluateOneStepActions(player, legal, worlds, knowledge_hash);
+      EvaluateOneStepActions(player, base, legal, worlds, knowledge_hash);
   std::size_t best_index = 0;
   for (std::size_t index = 1; index < legal.size(); ++index) {
     if (Better(evaluations[index].evaluation, legal[index],
@@ -2446,6 +2466,88 @@ OneStepSelection SelectOneStepDecision(const State& state) {
   }
   return {std::move(legal), std::move(worlds), knowledge_hash,
           std::move(evaluations), best_index};
+}
+
+std::pair<Action, std::string> DescribeOneStepDecision(
+    const OneStepSelection& selection, std::string_view policy_hash,
+    std::string_view response_policy, bool all_actions) {
+  const auto& [legal, worlds, knowledge_hash, evaluations, best_index] =
+      selection;
+  const Action best_action = legal[best_index];
+  const OneStepEvaluation& best = evaluations[best_index];
+  Json detail{
+      {"action", best_action},
+      {"belief_hash", BeliefHash(worlds)},
+      {"breakdown", BreakdownJson(best.evaluation.breakdown)},
+      {"knowledge_hash", knowledge_hash},
+      {"policy_hash", policy_hash},
+      {"response_belief_worlds", 1},
+      {"response_policy", response_policy},
+      {"response_second_order_threats", false},
+      {"tactical_rank", TacticalRankName(best.evaluation.rank)},
+  };
+  if (all_actions) {
+    Json preferences = Json::array();
+    for (std::size_t index = 0; index < legal.size(); ++index) {
+      const OneStepEvaluation& evaluation = evaluations[index];
+      preferences.push_back({
+          {"action_id", legal[index]},
+          {"breakdown", BreakdownJson(evaluation.evaluation.breakdown)},
+          {"opponent_response",
+           evaluation.opponent_response
+               ? Json(*evaluation.opponent_response)
+               : Json(nullptr)},
+          {"tactical_rank",
+           TacticalRankName(evaluation.evaluation.rank)},
+          {"tactical_rank_ordinal",
+           static_cast<int>(evaluation.evaluation.rank)},
+      });
+    }
+    detail["action_preferences"] = std::move(preferences);
+  }
+  detail["opponent_response"] =
+      best.opponent_response
+          ? Json(*best.opponent_response)
+          : Json(nullptr);
+  return {best_action, detail.dump()};
+}
+
+std::string StrategistCanonicalBytes() {
+  return std::string(
+             "strategist:v1\n"
+             "search=one-step-root-plus-response-v1\n"
+             "evaluator=") +
+         std::string(StrategistEvaluator::kVersion) +
+         "\nroot-belief-worlds=16\nroot-actions=all\n"
+         "response=canonical-world-greedy-rollout-v1\n"
+         "response-evaluator=same\n"
+         "response-belief-worlds=1\n"
+         "response-second-order-threats=0\n"
+         "response-control-period=complete\n"
+         "continuation=canonical-node-greedy-v1\n"
+         "planning-chance=splitmix64-v1\n"
+         "belief=conditioned-determinization-v2\n"
+         "state=" +
+         std::string(kStateSchemaSha256) + "\naction=" +
+         std::string(kGameActionRegistrySha256) + "\nmaterial=" +
+         std::string(generated::kMaterialSha256) + "\nwonder=" +
+         std::string(generated::kWonderContractSha256);
+}
+
+constexpr std::string_view kOneStepResponsePolicy =
+    "canonical_world_greedy_rollout_v1";
+constexpr std::string_view kStrategistResponsePolicy =
+    "strategist_canonical_world_greedy_rollout_v1";
+
+// The Strategist's evaluator identity keeps its searches apart from every
+// other bot's in all search caches.
+SearchContext StrategistContext(const StrategistEvaluator& evaluator) {
+  static const std::uint64_t weights_id = protocol::StableBytesHash(
+      "search-evaluator\n" + std::string(StrategistEvaluator::kVersion));
+  SearchContext context;
+  context.evaluator = &evaluator;
+  context.weights_id = weights_id;
+  return context;
 }
 
 }  // namespace
@@ -2462,11 +2564,8 @@ std::pair<Action, std::string> GreedyBot::StepVerbose(const State& state) {
 TunedGreedyBot::TunedGreedyBot(std::string_view token)
     : heuristic_(ParseMultipliers(token)),
       policy_id_(protocol::StableBytesHash(
-          std::string(GreedyPolicyHash()) + "\n" + std::string(token))) {
-  std::ostringstream stream;
-  stream << std::hex << std::setfill('0') << std::setw(16) << policy_id_;
-  policy_hash_ = stream.str();
-}
+          std::string(GreedyPolicyHash()) + "\n" + std::string(token))),
+      policy_hash_(HexId(policy_id_)) {}
 
 Action TunedGreedyBot::Step(const State& state) {
   return SelectGreedyDecision(state, heuristic_, policy_id_).action;
@@ -2478,73 +2577,56 @@ std::pair<Action, std::string> TunedGreedyBot::StepVerbose(const State& state) {
 }
 
 Action OneStepBot::Step(const State& state) {
-  const OneStepSelection selection = SelectOneStepDecision(state);
+  const OneStepSelection selection =
+      SelectOneStepDecision(state, SearchContext{}, "OneStepBot");
   return selection.legal[selection.best_index];
 }
 
 std::pair<Action, std::string> OneStepBot::StepVerbose(
     const State& state) {
-  const auto [legal, worlds, knowledge_hash, evaluations, best_index] =
-      SelectOneStepDecision(state);
-  const Action best_action = legal[best_index];
-  const OneStepEvaluation& best = evaluations[best_index];
-  Json detail{
-      {"action", best_action},
-      {"belief_hash", BeliefHash(worlds)},
-      {"breakdown", BreakdownJson(best.evaluation.breakdown)},
-      {"knowledge_hash", knowledge_hash},
-      {"policy_hash", OneStepPolicyHash()},
-      {"response_belief_worlds", 1},
-      {"response_policy", "canonical_world_greedy_rollout_v1"},
-      {"response_second_order_threats", false},
-      {"tactical_rank", TacticalRankName(best.evaluation.rank)},
-  };
-  detail["opponent_response"] =
-      best.opponent_response
-          ? Json(*best.opponent_response)
-          : Json(nullptr);
-  return {best_action, detail.dump()};
+  return DescribeOneStepDecision(
+      SelectOneStepDecision(state, SearchContext{}, "OneStepBot"),
+      OneStepPolicyHash(), kOneStepResponsePolicy, false);
 }
 
 std::pair<Action, std::string> OneStepBot::StepAllActionsVerbose(
     const State& state) {
-  const auto [legal, worlds, knowledge_hash, evaluations, best_index] =
-      SelectOneStepDecision(state);
-  const Action best_action = legal[best_index];
-  const OneStepEvaluation& best = evaluations[best_index];
-  Json preferences = Json::array();
-  for (std::size_t index = 0; index < legal.size(); ++index) {
-    const OneStepEvaluation& evaluation = evaluations[index];
-    preferences.push_back({
-        {"action_id", legal[index]},
-        {"breakdown", BreakdownJson(evaluation.evaluation.breakdown)},
-        {"opponent_response",
-         evaluation.opponent_response
-             ? Json(*evaluation.opponent_response)
-             : Json(nullptr)},
-        {"tactical_rank",
-         TacticalRankName(evaluation.evaluation.rank)},
-        {"tactical_rank_ordinal",
-         static_cast<int>(evaluation.evaluation.rank)},
-    });
-  }
-  Json detail{
-      {"action", best_action},
-      {"action_preferences", std::move(preferences)},
-      {"belief_hash", BeliefHash(worlds)},
-      {"breakdown", BreakdownJson(best.evaluation.breakdown)},
-      {"knowledge_hash", knowledge_hash},
-      {"policy_hash", OneStepPolicyHash()},
-      {"response_belief_worlds", 1},
-      {"response_policy", "canonical_world_greedy_rollout_v1"},
-      {"response_second_order_threats", false},
-      {"tactical_rank", TacticalRankName(best.evaluation.rank)},
-  };
-  detail["opponent_response"] =
-      best.opponent_response
-          ? Json(*best.opponent_response)
-          : Json(nullptr);
-  return {best_action, detail.dump()};
+  return DescribeOneStepDecision(
+      SelectOneStepDecision(state, SearchContext{}, "OneStepBot"),
+      OneStepPolicyHash(), kOneStepResponsePolicy, true);
+}
+
+std::uint64_t StrategistPolicyId() {
+  static const std::uint64_t id =
+      protocol::StableBytesHash(StrategistCanonicalBytes());
+  return id;
+}
+
+std::string_view StrategistPolicyHash() {
+  static const std::string hash = HexId(StrategistPolicyId());
+  return hash;
+}
+
+Action StrategistBot::Step(const State& state) {
+  const OneStepSelection selection = SelectOneStepDecision(
+      state, StrategistContext(evaluator_), "StrategistBot");
+  return selection.legal[selection.best_index];
+}
+
+std::pair<Action, std::string> StrategistBot::StepVerbose(
+    const State& state) {
+  return DescribeOneStepDecision(
+      SelectOneStepDecision(state, StrategistContext(evaluator_),
+                            "StrategistBot"),
+      StrategistPolicyHash(), kStrategistResponsePolicy, false);
+}
+
+std::pair<Action, std::string> StrategistBot::StepAllActionsVerbose(
+    const State& state) {
+  return DescribeOneStepDecision(
+      SelectOneStepDecision(state, StrategistContext(evaluator_),
+                            "StrategistBot"),
+      StrategistPolicyHash(), kStrategistResponsePolicy, true);
 }
 
 }

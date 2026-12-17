@@ -723,6 +723,11 @@ EvaluationBreakdown DuelHeuristic::EvaluateState(
   return player == 0 ? value : Negate(value);
 }
 
+const DuelHeuristic& DefaultDuelHeuristic() {
+  static const DuelHeuristic heuristic;
+  return heuristic;
+}
+
 bool DuelHeuristic::HasImmediateWinPotential(
     const DuelState& state, Player player) const {
   if (player != 0 && player != 1) {

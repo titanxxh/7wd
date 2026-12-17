@@ -156,6 +156,12 @@ class Policy {
                   std::nullopt, std::nullopt, std::nullopt);
   }
 
+  static Policy Strategist() {
+    return Policy(game::StrategistPolicyId(),
+                  std::string(game::kStrategistToken), Kind::kStrategist,
+                  std::nullopt, std::nullopt, std::nullopt);
+  }
+
   static Policy Ismcts(game::IsmctsProfile profile) {
     Policy policy(game::IsmctsPolicyId(profile),
                   std::string(game::GetIsmctsConfig(profile).token),
@@ -445,6 +451,7 @@ class Policy {
     case Kind::kGreedy:
     case Kind::kTunedGreedy:
     case Kind::kOneStep:
+    case Kind::kStrategist:
     case Kind::kIsmcts:
       return protocol::PolicyKind::kBuiltinDeterministic;
     case Kind::kScripted:
@@ -700,6 +707,7 @@ class Policy {
     kGreedy,
     kTunedGreedy,
     kOneStep,
+    kStrategist,
     kIsmcts,
     kScripted,
     kScriptedLogits,
@@ -799,6 +807,8 @@ class Policy {
       bot_ = std::make_unique<game::GreedyBot>();
     } else if (kind == Kind::kOneStep) {
       bot_ = std::make_unique<game::OneStepBot>();
+    } else if (kind == Kind::kStrategist) {
+      bot_ = std::make_unique<game::StrategistBot>();
     }
     if (path) {
       module_.emplace(torch::jit::load(*path, torch::kCPU));
@@ -1159,6 +1169,10 @@ Policy LoadPolicy(const std::map<std::string, std::string>& arguments,
     if (value == "one_step:v1") {
       check_builtin_id(game::OneStepPolicyId());
       return Policy::OneStep();
+    }
+    if (value == game::kStrategistToken) {
+      check_builtin_id(game::StrategistPolicyId());
+      return Policy::Strategist();
     }
     constexpr std::array<game::IsmctsProfile, 4> profiles{
         game::IsmctsProfile::kL0,

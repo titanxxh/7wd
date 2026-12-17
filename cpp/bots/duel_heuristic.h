@@ -38,7 +38,22 @@ struct ActionEvaluation {
   EvaluationBreakdown breakdown;
 };
 
-class DuelHeuristic {
+// Leaf evaluator used by the Greedy and one-step searches.
+class DuelEvaluator {
+ public:
+  virtual ~DuelEvaluator() = default;
+  virtual EvaluationBreakdown EvaluateState(const DuelState& state,
+                                            Player player) const = 0;
+  virtual bool HasImmediateWinPotential(const DuelState& state,
+                                        Player player) const = 0;
+
+ protected:
+  static const DuelStateData& Data(const DuelState& state) {
+    return state.data_;
+  }
+};
+
+class DuelHeuristic final : public DuelEvaluator {
  public:
   // The nonterminal fields of EvaluationBreakdown, in declaration order.
   using Multipliers = std::array<double, 11>;
@@ -46,13 +61,15 @@ class DuelHeuristic {
   explicit DuelHeuristic(Multipliers weights) : weights_(weights) {}
 
   EvaluationBreakdown EvaluateState(const DuelState& state,
-                                    Player player) const;
+                                    Player player) const override;
   bool HasImmediateWinPotential(const DuelState& state,
-                                Player player) const;
+                                Player player) const override;
 
  private:
   std::optional<Multipliers> weights_;
 };
+
+const DuelHeuristic& DefaultDuelHeuristic();
 
 }
 

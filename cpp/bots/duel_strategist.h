@@ -1,0 +1,29 @@
+#ifndef SEVEN_WONDERS_DUEL_CPP_BOTS_DUEL_STRATEGIST_H_
+#define SEVEN_WONDERS_DUEL_CPP_BOTS_DUEL_STRATEGIST_H_
+
+#include <string_view>
+
+#include "cpp/bots/duel_heuristic.h"
+
+namespace open_spiel::seven_wonders_duel {
+
+// Methodology evaluator for the full Duel + Pantheon + Agora ruleset. It
+// encodes docs/specs/ai-training/2026-12-17-strategist-bot-design.md:
+// victory-route pressure, Senate power, reveal (card-opening) parity,
+// extra-turn reserve, resource continuity and tier-list item priors.
+//
+// Every term is measured in victory-point equivalents from the given
+// player's point of view; the weights are hand-set from that methodology.
+class StrategistEvaluator final : public DuelEvaluator {
+ public:
+  static constexpr std::string_view kVersion = "strategist-eval:v5";
+
+  EvaluationBreakdown EvaluateState(const DuelState& state,
+                                    Player player) const override;
+  bool HasImmediateWinPotential(const DuelState& state,
+                                Player player) const override;
+};
+
+}  // namespace open_spiel::seven_wonders_duel
+
+#endif
