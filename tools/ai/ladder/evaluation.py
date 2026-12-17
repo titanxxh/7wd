@@ -1,5 +1,6 @@
 """Paired evaluation on the fixed ladder Development domain only."""
 
+import gzip
 import json
 import os
 import subprocess
@@ -77,7 +78,7 @@ def summarize(games, root_count):
     return stats
 
 
-def _bot_hash(name):
+def bot_hash(name):
     return name.policy_hash if isinstance(name, TunedGreedy) else BOT_HASHES.get(name)
 
 
@@ -91,7 +92,7 @@ def _policy_args(side, name):
     return [f"--{side}-logits", str(Path(name).resolve()), f"--{side}-id", str(policy_id)]
 
 
-def evaluate(runner, candidate, opponent, jobs, *, roots=ROOTS):
+def evaluate(runner, candidate, opponent, jobs, *, roots=ROOTS, games_path=None):
     if jobs < 1 or not 0 < roots <= ROOTS or candidate == opponent:
         raise ValueError("invalid ladder matchup")
     command = [
@@ -118,7 +119,7 @@ def evaluate(runner, candidate, opponent, jobs, *, roots=ROOTS):
         ):
             raise ValueError("runner returned the wrong Development batch")
         for side, policy in (("candidate", candidate), ("opponent", opponent)):
-            expected = _bot_hash(policy)
+            expected = bot_hash(policy)
             if expected is not None and report[f"{side}_policy_hash"] != expected:
                 raise ValueError(f"unexpected {policy} policy hash")
         return report["games"]
@@ -134,11 +135,20 @@ def evaluate(runner, candidate, opponent, jobs, *, roots=ROOTS):
         opponent=str(opponent),
         jobs=jobs,
         wall_seconds=time.perf_counter() - start,
-        candidate_bot_hash=_bot_hash(candidate),
-        opponent_bot_hash=_bot_hash(opponent),
+        candidate_bot_hash=bot_hash(candidate),
+        opponent_bot_hash=bot_hash(opponent),
     )
     reference = BASELINES.get((candidate, opponent))
     if reference is not None:
         low, high = result["ci95"]
         result.update(reference=reference, covers_reference=low <= reference <= high)
+    if games_path is not None:
+        # Retain the exact paired deals for diagnosis without rerunning the bots.
+        games_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = games_path.with_suffix(".tmp")
+        with gzip.open(temporary, "wt", compresslevel=1) as stream:
+            for game in games:
+                stream.write(json.dumps(game, separators=(",", ":"), allow_nan=False) + "\n")
+        temporary.replace(games_path)
+        result["games_path"] = str(games_path)
     return result

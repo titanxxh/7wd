@@ -5,7 +5,8 @@
 默认将 `/tmp/seven-wonders-duel-dgx` 挂到 `/workspace/build`，
 将 `artifacts/restart-s0` 挂到 `/out`。可分别设置
 `DUEL_DGX_BUILD_DIR` 与 `DUEL_DGX_OUTPUT_DIR` 指向其他绝对路径。
-S1 写入单独的 `artifacts/restart-s1`，在容器中对应 `/s1`。
+S1 和 S2 分别写入 `artifacts/restart-s1` 与 `artifacts/restart-s2`，
+在容器中对应 `/s1` 与 `/s2`。
 本地 Node 可用时会挂入容器以运行奇迹差分测试。容器以只读方式使用工作树，
 测试写入 `artifacts/restart-s0/test-artifacts/`。
 
@@ -210,3 +211,56 @@ nvidia-smi --query-gpu=timestamp,utilization.gpu,utilization.memory,power.draw,c
 每批 640 局规则对手分成 316 局原 Greedy、314 局调权版本和 10 局 OneStep。
 评测增加独立的 TunedGreedy 行。每个对手都覆盖两席，恢复存档时必须沿用
 同一组权重。不带该参数时保留 S1 原始配比。
+
+## S2 从 S1 里程碑续训
+
+保留原记分表和 `/s1/ppo-fixed`。入口会核对 S1 导出模型的 SHA256、
+固定对手的策略标识、Development 根与配对结果。它从 S1 的 `latest.pt`
+读取学习器和 Adam，并核对模型、最后的历史快照与导出权重一致。
+
+```bash
+dgx=tools/ai/run_ladder_dgx.sh
+export DUEL_DGX_CPUSET=0-3,5-13,15-19
+"$dgx" python -m unittest -v tools.ai.tests.test_ladder_s2
+"$dgx" python -u -m tools.ai.ladder.train --stage S2 --jobs 18
+```
+
+本机有 20 核。上述 `DUEL_DGX_CPUSET` 让训练、评测和复核容器共用指定的
+18 个核心。需留出 6 核时可设为 `0-3,5-8,10-12,15-17` 并使用 `--jobs 14`。
+其他机器可按实际 CPU 编号指定集合，未设置时使用 Docker 自身的 CPU 分配。
+
+S2 在 `/s2/ppo-s2` 单独记录新增的更新、轨迹和快照，原 S1 目录保留不变。
+中断后用同一命令恢复。局数、学习方决策数、优化器步数和更新编号累计，
+第 193 次更新从种子 2026122191520 开始，历史池包含从 0 到 192 的
+13 份 S1 快照。学习率沿用 S1 的线性衰减，到更新 384（累计 983,040 局）
+为止。从更新 385 起将原曲线的值减半，仍设 `3e-5` 下限。
+S2 自动启用上述 TunedGreedy 配比。训练仍从标准开局走到终局。
+
+每 64 次更新在相同的 764 对 Development 根上分别评测 Random、Greedy、
+OneStep、TunedGreedy 和固定 S1 里程碑。首次评测时，S1 同时是上一个版本。
+之后另测最近一次评测的模型，记为 `Previous`。每组 1,528 局，结果追加到
+`/out/scoreboard.jsonl` 中的 `stage=S2` 行。曲线为 `/s2/ppo-s2/scores.svg`。
+每组原始配对对局另存到 `/s2/ppo-s2/evaluations/<更新编号>-<对手>.jsonl.gz`，
+路径见记分表的 `games_path`。本次运行从更新 384 开始保存。
+按 `root_seed` 和 `candidate_seat` 对齐不同版本即可复盘胜负变化。
+重新计算已有行的得分与区间可以直接读取这些文件。
+
+```bash
+"$dgx" python -c 'import gzip, json
+from tools.ai.ladder.evaluation import ROOTS, summarize
+with gzip.open("/s2/ppo-s2/evaluations/00384-OneStep.jsonl.gz", "rt") as games:
+    print(summarize(list(map(json.loads, games)), ROOTS))'
+```
+
+通过要求为 OneStep 配对 95% 区间下界严格大于 0.5，两个座位各至少 0.5，
+Random 得分率至少 0.95，Greedy 至少达到 S1 的 856 / 1,528。比较使用原始
+得分。达到数值条件后暂停，检查终局类型与获胜路线。累计 1,000 万局时
+额外评测一次，OneStep 低于 0.45 时触发止损，否则按得分曲线复核。
+所有评测仅使用 Development。
+
+按累计更新编号审计，以下两条命令分别核对 S2 的首个完整评测区间与首局。
+
+```bash
+"$dgx" python -m tools.ai.ladder.audit --stage S2 193 256
+"$dgx" python -m tools.ai.ladder.replay --directory /s2/ppo-s2 2026122191520 --actions
+```

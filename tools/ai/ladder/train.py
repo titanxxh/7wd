@@ -1,4 +1,4 @@
-"""S1 PPO. Each completed update can be resumed before its next match or evaluation."""
+"""Resumable PPO for the Greedy and OneStep stages of the ladder."""
 
 import argparse
 import json
@@ -9,12 +9,12 @@ from pathlib import Path
 
 import torch
 
-from . import DEFAULT_RUN
+from . import DEFAULT_RUN, S2_RUN
 from .__main__ import emit
 from .opponents import TunedGreedy, tuned_opponent
 from .optimization import optimize, summarize, verify_sample
 from .perspective import Learner
-from .progress import assess
+from .progress import S2_REVIEW_GAMES, Milestone, assess, s1_milestone
 from .rollouts import Features, Pool
 
 
@@ -31,14 +31,26 @@ class Schedule:
     learning_rate: float = 3e-4
     horizon: int = 2_000_000
     tuned: TunedGreedy | None = None
+    s1: Milestone | None = None
+
+    @classmethod
+    def for_s2(cls, board):
+        return cls(horizon=S2_REVIEW_GAMES, tuned=tuned_opponent("s1"),
+                   s1=s1_milestone(DEFAULT_RUN, board))
 
     def pilot(self):
         return replace(self, first_game=self.first_game - 10_000_000,
                        horizon=2 * self.games_per_update, snapshot_every=1)
 
     def rate(self, games):
-        # Keep a nonzero step for a rising curve at the two-million-game review.
-        return self.learning_rate * max(0.1, 1.0 - 0.9 * games / self.horizon)
+        # Extending the review horizon must not restart S1's learning-rate decay.
+        decay = Schedule.horizon if self.s1 else self.horizon
+        factor = 1.0 - 0.9 * games / decay
+        # The S2 run reduced the step after update 384. Preserve both the
+        # original prefix and the 3e-5 floor when reproducing the run.
+        if self.s1 and games >= 983_040:
+            factor *= 0.5
+        return self.learning_rate * max(0.1, factor)
 
     def next_batch(self, games):
         size = min(self.games_per_update, self.horizon - games)
@@ -97,32 +109,62 @@ def checkpoint(directory, schedule, model, optimizer, row):
 def restore(directory, schedule, model, optimizer):
     latest = directory / "latest.pt"
     log = directory / "updates.jsonl"
-    if latest.exists():
-        state = torch.load(latest, map_location="cpu", weights_only=True)
-        if state["schedule"] != asdict(schedule):
+    base = schedule.s1
+    offset = base.update if base else 0
+    source = Path(base.actor).parent if base else None
+    if source and directory.resolve() == source.resolve():
+        raise ValueError("S2 output would overwrite S1")
+    resume = latest.exists()
+    if not resume and log.exists():
+        raise ValueError("missing checkpoint for an existing training log")
+    if resume or base:
+        path = latest if resume else source / "latest.pt"
+        state = torch.load(path, map_location="cpu", weights_only=True)
+        expected = schedule if resume else Schedule()
+        # The original S1 checkpoints predate the optional parent milestone.
+        if {"s1": None, **state["schedule"]} != asdict(expected):
             raise ValueError("resume schedule differs from the saved run")
+        row = state["row"]
+        if "learning_rate" in row and row["learning_rate"] != expected.rate(
+            row["train_games"] - row["games"]
+        ):
+            raise ValueError("saved learning rate differs from the schedule")
+        if not resume and (
+            row["update"] != base.update or row["train_games"] != base.train_games
+            or row["train_decisions"] != base.train_decisions
+            or base.train_games != base.update * schedule.games_per_update
+        ):
+            raise ValueError("S1 training state does not match the milestone")
         model.load_state_dict(state["model"])
         optimizer.load_state_dict(state["optimizer"])
-        row = state["row"]
     else:
-        if log.exists():
-            raise ValueError("missing checkpoint for an existing training log")
         row = {"update": 0, "train_games": 0, "train_decisions": 0}
         checkpoint(directory, schedule, model, optimizer, row)
     # If interrupted after replacement of latest.pt, recover its unlogged row.
     records = [] if not log.exists() else [json.loads(s) for s in log.read_text().splitlines()]
-    if [r["update"] for r in records] != list(range(1, len(records) + 1)):
+    end = offset + len(records)
+    if [r["update"] for r in records] != list(range(offset + 1, end + 1)):
         raise ValueError("inconsistent update sequence")
-    if len(records) == row["update"] - 1:
+    if end == row["update"] - 1:
         emit(log, row)
-    elif len(records) != row["update"] or (
+    elif end != row["update"] or (
         records and any(records[-1].get(k) != v for k, v in row.items())
     ):
         raise ValueError("training log differs from checkpoint")
-    snapshots = {
-        i: torch.load(directory / f"history-{i:05}.pt", map_location="cpu", weights_only=True)
-        for i in range(0, row["update"] + 1, schedule.snapshot_every)
-    }
+    snapshots = {}
+    for i in range(0, row["update"] + 1, schedule.snapshot_every):
+        folder = source if base and i <= offset else directory
+        snapshots[i] = torch.load(folder / f"history-{i:05}.pt", map_location="cpu", weights_only=True)
+    if base:
+        exported = torch.jit.load(base.actor, map_location="cpu").state_dict()
+        check = [snapshots[offset]]
+        if row["update"] == offset:
+            check.append(state["model"])
+        for weights in check:
+            if weights.keys() != exported.keys() or not all(
+                torch.equal(weights[k], v) for k, v in exported.items()
+            ):
+                raise ValueError("S1 weights differ from the verified actor")
     return row, snapshots
 
 
@@ -139,13 +181,15 @@ def train(directory, board, runner, jobs, schedule, *, device="cuda", pilot=Fals
     row, snapshots = restore(directory, schedule, model, optimizer)
 
     def evaluate_due():
+        if schedule.s1 and row["update"] == schedule.s1.update:
+            return False  # Already evaluated under S1. Never score it against itself.
         if pilot or (row["update"] % schedule.evaluate_every and row["train_games"] < schedule.horizon):
             return False
         checks = assess(
             model, directory, board, runner, jobs, row["update"], row["train_games"], previous,
-            tuned=schedule.tuned,
+            tuned=schedule.tuned, s1=schedule.s1,
         )
-        # Pause for terminal-distribution review and the two post-S1 checks.
+        # A numerical pass still needs a review of the terminal distribution.
         return all(checks.values())
 
     if evaluate_due() or row["train_games"] == schedule.horizon:
@@ -206,7 +250,8 @@ def train(directory, board, runner, jobs, schedule, *, device="cuda", pilot=Fals
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--directory", type=Path, default=DEFAULT_RUN)
+    parser.add_argument("--directory", type=Path)
+    parser.add_argument("--stage", choices=("S1", "S2"), default="S1")
     parser.add_argument("--runner", type=Path, default=Path(os.environ.get(
         "DUEL_AI_RUNNER", "/workspace/build/duel_evaluation_runner"
     )))
@@ -221,8 +266,14 @@ def main():
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("jobs must be positive")
-    schedule = Schedule(tuned=args.tuned)
-    directory = args.directory
+    if args.stage == "S2":
+        if args.pilot or args.previous or args.tuned:
+            parser.error("S2 continues the verified S1 run with its milestone and tuned opponent")
+        schedule = Schedule.for_s2(args.board)
+        directory = args.directory or S2_RUN
+    else:
+        schedule = Schedule(tuned=args.tuned)
+        directory = args.directory or DEFAULT_RUN
     if args.pilot:
         schedule = schedule.pilot()
         directory = directory / "pilot"

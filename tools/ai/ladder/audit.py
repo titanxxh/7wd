@@ -1,11 +1,12 @@
-"""Independently replay completed S1 updates and count how each opponent won or lost."""
+"""Independently replay completed updates and count how each opponent won or lost."""
 
 import argparse
 import json
+import os
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from . import DEFAULT_RUN
+from . import DEFAULT_RUN, S2_RUN
 from .opponents import TunedGreedy, rule_groups, tuned_opponent
 from .replay import replay
 from .train import Schedule
@@ -14,13 +15,19 @@ from .train import Schedule
 def audit(directory, first, last, schedule):
     with (directory / "updates.jsonl").open() as log:
         rows = [json.loads(line) for line in log]
-    if not 1 <= first <= last <= len(rows):
+    base = schedule.s1
+    offset = base.update if base else 0
+    if not offset < first <= last <= offset + len(rows):
         raise ValueError("audit needs a completed update range")
     counts = Counter()
     results = defaultdict(lambda: defaultdict(Counter))
     for update in range(first, last + 1):
-        row = rows[update - 1]
-        prior = rows[update - 2] if update > 1 else {"train_games": 0, "train_decisions": 0}
+        index = update - offset - 1
+        row = rows[index]
+        prior = rows[index - 1] if index else {
+            "train_games": base.train_games if base else 0,
+            "train_decisions": base.train_decisions if base else 0,
+        }
         done = prior["train_games"]
         size, one = schedule.next_batch(done)
         if (row["update"] != update or row["first_seed"] != schedule.first_game + done
@@ -80,8 +87,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("first", type=int)
     parser.add_argument("last", type=int)
-    parser.add_argument("--directory", type=Path, default=DEFAULT_RUN)
+    parser.add_argument("--directory", type=Path)
+    parser.add_argument("--stage", choices=("S1", "S2"), default="S1")
+    parser.add_argument("--board", type=Path, default=Path(
+        os.environ.get("DUEL_LADDER_OUTPUT", "/out")) / "scoreboard.jsonl")
     parser.add_argument("--tuned", type=tuned_opponent, metavar="s1|PATH")
     args = parser.parse_args()
-    config = Schedule(tuned=args.tuned)
-    print(json.dumps(audit(args.directory, args.first, args.last, config), sort_keys=True))
+    if args.stage == "S2":
+        if args.tuned:
+            parser.error("S2 already includes the S1 tuned opponent")
+        config = Schedule.for_s2(args.board)
+        directory = args.directory or S2_RUN
+    else:
+        config = Schedule(tuned=args.tuned)
+        directory = args.directory or DEFAULT_RUN
+    print(json.dumps(audit(directory, args.first, args.last, config), sort_keys=True))

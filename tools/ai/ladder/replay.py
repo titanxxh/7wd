@@ -1,4 +1,4 @@
-"""Locate a saved S1 match by seed and verify its full action and chance history."""
+"""Locate a saved match by seed and verify its full action and chance history."""
 
 import argparse
 import json
