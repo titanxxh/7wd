@@ -2393,9 +2393,9 @@ DuelHeuristic::Multipliers ParseMultipliers(std::string_view token) {
   return weights;
 }
 
-std::pair<Action, std::string> GreedyDecision(
-    const State& state, const DuelHeuristic& heuristic,
-    std::uint64_t weights_id, std::string_view policy_hash) {
+GreedySelection SelectGreedyDecision(const State& state,
+                                    const DuelHeuristic& heuristic,
+                                    std::uint64_t weights_id) {
   const auto* duel_state = dynamic_cast<const DuelState*>(&state);
   if (!duel_state || state.IsTerminal() || state.IsChanceNode()) {
     throw std::invalid_argument(
@@ -2408,8 +2408,11 @@ std::pair<Action, std::string> GreedyDecision(
   SearchContext context;
   context.heuristic = heuristic;
   context.weights_id = weights_id;
-  GreedySelection best =
-      ChooseGreedy(*duel_state, kMaxGameLength, context);
+  return ChooseGreedy(*duel_state, kMaxGameLength, context);
+}
+
+std::pair<Action, std::string> DescribeGreedyDecision(
+    const GreedySelection& best, std::string_view policy_hash) {
   const Json detail{
       {"action", best.action},
       {"belief_hash", BeliefHash(best.worlds)},
@@ -2421,39 +2424,15 @@ std::pair<Action, std::string> GreedyDecision(
   return {best.action, detail.dump()};
 }
 
-}  // namespace
+struct OneStepSelection {
+  std::vector<Action> legal;
+  std::vector<WeightedWorld> worlds;
+  std::uint64_t knowledge_hash;
+  std::vector<OneStepEvaluation> evaluations;
+  std::size_t best_index;
+};
 
-Action GreedyBot::Step(const State& state) {
-  return StepVerbose(state).first;
-}
-
-std::pair<Action, std::string> GreedyBot::StepVerbose(const State& state) {
-  return GreedyDecision(state, DuelHeuristic{}, 0, GreedyPolicyHash());
-}
-
-TunedGreedyBot::TunedGreedyBot(std::string_view token)
-    : heuristic_(ParseMultipliers(token)),
-      policy_id_(protocol::StableBytesHash(
-          std::string(GreedyPolicyHash()) + "\n" + std::string(token))) {
-  std::ostringstream stream;
-  stream << std::hex << std::setfill('0') << std::setw(16) << policy_id_;
-  policy_hash_ = stream.str();
-}
-
-Action TunedGreedyBot::Step(const State& state) {
-  return StepVerbose(state).first;
-}
-
-std::pair<Action, std::string> TunedGreedyBot::StepVerbose(const State& state) {
-  return GreedyDecision(state, heuristic_, policy_id_, policy_hash_);
-}
-
-Action OneStepBot::Step(const State& state) {
-  return StepVerbose(state).first;
-}
-
-std::pair<Action, std::string> OneStepBot::StepVerbose(
-    const State& state) {
+OneStepSelection SelectOneStepDecision(const State& state) {
   const auto* duel_state = dynamic_cast<const DuelState*>(&state);
   if (!duel_state || state.IsTerminal() || state.IsChanceNode()) {
     throw std::invalid_argument(
@@ -2466,7 +2445,7 @@ std::pair<Action, std::string> OneStepBot::StepVerbose(
   }
   std::sort(legal.begin(), legal.end());
   SearchContext context;
-  const std::vector<WeightedWorld> worlds =
+  std::vector<WeightedWorld> worlds =
       context.sampler.Sample(
           *duel_state, player,
           duel_state->Age() == 0 ? 1 : kBeliefWorldLimit);
@@ -2482,8 +2461,50 @@ std::pair<Action, std::string> OneStepBot::StepVerbose(
       best_index = index;
     }
   }
+  return {std::move(legal), std::move(worlds), knowledge_hash,
+          std::move(evaluations), best_index};
+}
+
+}  // namespace
+
+Action GreedyBot::Step(const State& state) {
+  return SelectGreedyDecision(state, DuelHeuristic{}, 0).action;
+}
+
+std::pair<Action, std::string> GreedyBot::StepVerbose(const State& state) {
+  return DescribeGreedyDecision(
+      SelectGreedyDecision(state, DuelHeuristic{}, 0), GreedyPolicyHash());
+}
+
+TunedGreedyBot::TunedGreedyBot(std::string_view token)
+    : heuristic_(ParseMultipliers(token)),
+      policy_id_(protocol::StableBytesHash(
+          std::string(GreedyPolicyHash()) + "\n" + std::string(token))) {
+  std::ostringstream stream;
+  stream << std::hex << std::setfill('0') << std::setw(16) << policy_id_;
+  policy_hash_ = stream.str();
+}
+
+Action TunedGreedyBot::Step(const State& state) {
+  return SelectGreedyDecision(state, heuristic_, policy_id_).action;
+}
+
+std::pair<Action, std::string> TunedGreedyBot::StepVerbose(const State& state) {
+  return DescribeGreedyDecision(
+      SelectGreedyDecision(state, heuristic_, policy_id_), policy_hash_);
+}
+
+Action OneStepBot::Step(const State& state) {
+  const OneStepSelection selection = SelectOneStepDecision(state);
+  return selection.legal[selection.best_index];
+}
+
+std::pair<Action, std::string> OneStepBot::StepVerbose(
+    const State& state) {
+  const auto [legal, worlds, knowledge_hash, evaluations, best_index] =
+      SelectOneStepDecision(state);
   const Action best_action = legal[best_index];
-  OneStepEvaluation best = std::move(evaluations[best_index]);
+  const OneStepEvaluation& best = evaluations[best_index];
   Json detail{
       {"action", best_action},
       {"belief_hash", BeliefHash(worlds)},
@@ -2504,34 +2525,8 @@ std::pair<Action, std::string> OneStepBot::StepVerbose(
 
 std::pair<Action, std::string> OneStepBot::StepAllActionsVerbose(
     const State& state) {
-  const auto* duel_state = dynamic_cast<const DuelState*>(&state);
-  if (!duel_state || state.IsTerminal() || state.IsChanceNode()) {
-    throw std::invalid_argument(
-        "OneStepBot requires a duel player decision node");
-  }
-  const Player player = state.CurrentPlayer();
-  std::vector<Action> legal = state.LegalActions();
-  if (legal.empty()) {
-    throw std::runtime_error("OneStepBot has no legal action");
-  }
-  std::sort(legal.begin(), legal.end());
-  SearchContext context;
-  const std::vector<WeightedWorld> worlds =
-      context.sampler.Sample(
-          *duel_state, player,
-          duel_state->Age() == 0 ? 1 : kBeliefWorldLimit);
-  const std::uint64_t knowledge_hash =
-      KnowledgeHash(*duel_state, player);
-  std::vector<OneStepEvaluation> evaluations =
-      EvaluateOneStepActions(player, legal, worlds, knowledge_hash);
-  std::size_t best_index = 0;
-  for (std::size_t index = 1; index < legal.size(); ++index) {
-    if (Better(evaluations[index].evaluation, legal[index],
-               evaluations[best_index].evaluation,
-               legal[best_index])) {
-      best_index = index;
-    }
-  }
+  const auto [legal, worlds, knowledge_hash, evaluations, best_index] =
+      SelectOneStepDecision(state);
   const Action best_action = legal[best_index];
   const OneStepEvaluation& best = evaluations[best_index];
   Json preferences = Json::array();

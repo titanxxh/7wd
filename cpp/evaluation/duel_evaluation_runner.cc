@@ -614,35 +614,34 @@ class Policy {
       const auto inference_started = std::chrono::steady_clock::now();
       torch::NoGradGuard no_grad;
       auto output = module_->forward({information_tensor, legal_mask}).toTuple();
-      torch::Tensor all_probabilities =
+      const torch::Tensor policy_output =
           output->elements()[0].toTensor().to(torch::kCPU).to(torch::kFloat64);
       torch::Tensor values =
           output->elements()[1].toTensor().to(torch::kCPU).to(torch::kFloat64);
       const auto inference_finished = std::chrono::steady_clock::now();
-      if (all_probabilities.sizes() !=
+      if (policy_output.sizes() !=
               torch::IntArrayRef({1, game::kNumDistinctActions}) ||
           values.sizes() != torch::IntArrayRef({1})) {
         throw std::runtime_error("TorchScript policy output shape mismatch");
       }
-      if (!torch::isfinite(all_probabilities).all().item<bool>() ||
+      if (!torch::isfinite(policy_output).all().item<bool>() ||
           !torch::isfinite(values).all().item<bool>()) {
         throw std::runtime_error("TorchScript policy output is not finite");
       }
       std::vector<bool> legal(game::kNumDistinctActions, false);
       for (open_spiel::Action action : legal_actions) legal[action] = true;
       if (kind_ == Kind::kScriptedLogits) {
-        std::vector<double> logits;
-        logits.reserve(game::kNumDistinctActions);
-        for (int action = 0; action < game::kNumDistinctActions; ++action) {
-          logits.push_back(all_probabilities[0][action].item<double>());
-        }
+        const torch::Tensor contiguous_output = policy_output.contiguous();
+        const double* action_values = contiguous_output.data_ptr<double>();
+        const std::vector<double> logits(
+            action_values, action_values + game::kNumDistinctActions);
         probabilities =
             protocol::MaskedLogitsToProbabilities(logits, legal);
       } else {
         probabilities.reserve(legal_actions.size());
         for (int action = 0; action < game::kNumDistinctActions; ++action) {
           const double probability =
-              all_probabilities[0][action].item<double>();
+              policy_output[0][action].item<double>();
           if (!legal[action] && probability != 0.0) {
             throw std::runtime_error(
                 "TorchScript policy has illegal probability");

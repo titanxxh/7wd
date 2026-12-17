@@ -25,6 +25,14 @@ dgx=tools/ai/run_ladder_dgx.sh
 `pyspiel.load_bot("duel_greedy", game, seat)` 和
 `pyspiel.load_bot("duel_one_step", game, seat)` 创建内置对手。
 
+改动 C++ 陪练或评测程序后，先用 `"$dgx" build` 重建。训练中的进程已经
+加载了 pyspiel。要切换版本，可设置另一个 `DUEL_DGX_BUILD_DIR` 完成构建
+与检查，等当前更新写入 `updates.jsonl` 后停止原进程，再用新构建目录和
+相同的训练命令恢复。两个进程不能同时写同一训练目录。
+训练调用普通 `Step`，省去生成决策详情的开销。需要解释选招时仍可用
+`StepVerbose`。评测程序按连续内存读取整行 logits，保留原来的双精度
+归一化、合法动作掩码和采样顺序。两处优化都随构建生效。
+
 宿主机上的浏览器和本地 PHP 服务也可以调用镜像里的 runner。脚本收到
 `--mode` 时会把参数交给 runner，保留 worker 的标准输入。浏览器冒烟测试
 需要本机的 Chromium，路径可通过 `CHROMIUM` 指定。

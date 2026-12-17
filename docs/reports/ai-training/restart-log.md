@@ -60,6 +60,7 @@
 | 2026-12-17 | `14f6073` + 工作区 | S2 更新 384，累计 983,040 局、81,960,835 个学习方决策 | Random 99.87%，Greedy 34.49%，OneStep 31.22%，TunedGreedy 17.02%，对 S1 为 35.47%，对更新 320 为 38.35% | 对 OneStep、S1 和上一版更弱。下一组只减小学习率 |
 | 2026-12-17 | `14f6073` + 工作区 | S2 更新 448，累计 1,146,880 局、95,573,989 个学习方决策 | Random 99.93%，Greedy 53.63%，OneStep 43.42%，TunedGreedy 37.27%，对 S1 为 58.02%，对更新 384 为 72.09% | 学习率减半。对上一版和 S1 更强，对 OneStep 更弱，Greedy 未达下限 |
 | 2026-12-17 | `14f6073` + 工作区 | S2 更新 512，累计 1,310,720 局、109,210,348 个学习方决策 | Random 100.00%，Greedy 54.45%，OneStep 46.20%，TunedGreedy 40.94%，对 S1 为 61.49%，对更新 448 为 56.05% | 对上版更强。OneStep、Greedy 未过，继续训练 |
+| 2026-12-17 | `14f6073` + 工作区 | S2 更新 516 后切换陪练与评测程序 | 2,448 局评测 115.24 → 86.48 秒，四次训练更新 169.99 → 170.24 秒，10,240 局轨迹和模型一致 | 评测提速，训练用时基本持平 |
 
 ## S0 记分表
 
@@ -1261,3 +1262,77 @@ Adam 状态。在这同一批数据上只将学习率减半，合计用时 62.02
 没有同一墙钟保持原学习率的平行训练组，无法把全部收益都归于步长。
 `"$dgx" nice -n 14 python /s2/verify.py --through 448` 检查 256 次新增更新、
 35,144 局评测的汇总，重算本轮 9,168 局原始记录，含容器启动用时 4.06 秒。
+
+### 更新 516 后切换训练和评测程序
+
+把另一个工作树的四个文件应用到当前工作区。Greedy、TunedGreedy 和 OneStep
+在普通 `Step` 中使用原来的选招函数，省去构造 JSON。评测中的 `StepVerbose`
+仍生成详细记录。评测程序一次读取 4,512 个连续的 FP64 logits，
+非连续张量先转换布局，之后按原方法掩码、归一化和采样。
+
+新构建位于 `/tmp/seven-wonders-duel-dgx-s2-efficiency`，旧构建当时在
+`/tmp/seven-wonders-duel-dgx`。对照辅助文件在本机 `artifacts/restart-s2/efficiency/`。
+构建期间原训练仍在运行。编译新目标 103.41 秒，注册测试 5/5，
+C++ 定向测试 4/4（50.38 秒），梯队 Python 测试 46/46（53.35 秒）。
+
+```bash
+dgx=tools/ai/run_ladder_dgx.sh
+export DUEL_DGX_CPUSET=0-3,5-13,15-19
+old=/tmp/seven-wonders-duel-dgx
+new=/tmp/seven-wonders-duel-dgx-s2-efficiency
+export DUEL_DGX_BUILD_DIR="$new"
+"$dgx" nice -n 18 cmake --build /workspace/build --target pyspiel duel_evaluation_runner duel_bot_test duel_evaluation_protocol_test --parallel 2
+"$dgx" nice -n 18 python cpp/tests/python/test_registration.py
+"$dgx" nice -n 18 ctest --test-dir /workspace/build --output-on-failure -R '^duel_(bot|evaluation_protocol|evaluation_runner_contract|frozen_policy_bundle_contract)_test$' -j1
+"$dgx" nice -n 18 python -m unittest discover -s tools/ai/tests -p 'test_ladder*.py' -v
+```
+
+新加坡时间 19:05:26 在第 516 次更新落盘后中断原进程。四次对照均单独启动
+18 进程，按下列顺序执行。各次启动前 `vmstat 1 4` 的三个实时样本空闲率
+在 90%–96% 之间。另两个项目的密集型任务均未运行。每次结束后都核对
+记分表和正式更新日志的内容哈希未变。对照目录不能复用，重建默认目录后
+原程序留在 `efficiency/old-bin/`。
+
+```bash
+DUEL_DGX_BUILD_DIR="$old" "$dgx" python -u /s2/efficiency/matched_eval.py old-eval
+DUEL_DGX_BUILD_DIR="$new" "$dgx" python -u /s2/efficiency/matched_eval.py new-eval
+DUEL_DGX_BUILD_DIR="$new" "$dgx" python -u /s2/efficiency/matched_train.py 516 new-training
+DUEL_DGX_BUILD_DIR="$old" "$dgx" python -u /s2/efficiency/matched_train.py 516 old-training
+python3 artifacts/restart-s2/efficiency/compare.py
+```
+
+评测使用第 512 次更新导出的模型，从 Development 首个发牌起按双席抽取。
+下表累计各次 `evaluate` 的墙钟时间。对照的 2,448 局分别与先前正式记录
+逐局比较，所有动作及非计时字段都相同。各组样本量不同，不能把总时间
+降幅用于推算完整六组评测或训练的提速。
+
+| 对手 | 对照局数 | 旧版秒 | 新版秒 | 用时降幅 |
+| --- | ---: | ---: | ---: | ---: |
+| Random | 792 | 14.284 | 7.980 | 44.14% |
+| Greedy | 396 | 21.789 | 17.503 | 19.67% |
+| OneStep | 72 | 18.202 | 17.753 | 2.47% |
+| TunedGreedy | 396 | 28.930 | 27.330 | 5.53% |
+| S1 更新 192 | 792 | 32.038 | 15.916 | 50.32% |
+| 总计 | 2,448 | 115.243 | 86.482 | 24.96% |
+
+训练从第 512 次完整存档恢复。两次对照都带相同的进程内计时，
+用原种子和历史快照重跑 513–516。10,240 局轨迹与正式训练逐字节相同。
+849,866 个学习方决策对应的 PPO 汇总、对手和座位统计相同。
+第 516 次更新的 41 个模型张量、38 组 Adam 状态及训练日程完全一致。
+
+| 计时口径 | 旧版秒 | 新版秒 |
+| --- | ---: | ---: |
+| 训练入口到第 516 次更新写完，含恢复和进程退出 | 169.994 | 170.237 |
+| 每次更新均值 | 41.872 | 41.925 |
+| 去掉首轮后的更新均值 | 43.601 | 43.585 |
+
+四轮对照未显示训练本身稳定提速。连续运行的旧进程在相同四轮平均用时
+47.85 秒，直接对比刚重启的新版会高估收益。新旧进程的首轮都约 37 秒，
+第四轮都在 46 秒以上。新版 18 个规则对局进程执行任务时累计 CPU 时间
+2,347.47 秒，其中规则选招占 93.85%，学习方 CPU 决策占 5.97%。
+四次更新最后完成的任务都是 TunedGreedy 的八局批次。
+
+19:15:14 用新目录和原命令 `"$dgx" python -u -m tools.ai.ladder.train --stage S2 --jobs 18`
+继续正式训练。确认运行时挂载了新构建、使用 NVIDIA GB10 和指定 18 核。
+第 517 次更新的首局种子为 2026123020960，累计 1,323,520 局和
+110,273,539 个学习方决策。正式评测仍每 64 次更新、每对手 764 对发牌。

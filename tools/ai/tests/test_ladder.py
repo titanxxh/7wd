@@ -239,6 +239,50 @@ class EvaluationTest(unittest.TestCase):
             self.assertEqual(row["games"], 2)
             self.assertEqual(sum(row["terminals"].values()), 2)
 
+    @unittest.skipUnless(os.environ.get("DUEL_AI_RUNNER"), "requires built runner")
+    def test_runner_preserves_paired_games_with_strided_logits(self):
+        class StridedActor(torch.nn.Module):
+            def __init__(self, actor):
+                super().__init__()
+                self.actor = actor
+
+            def forward(self, information, legal):
+                logits, values = self.actor(information, legal)
+                logits = logits.to(torch.float64)
+                interleaved = torch.stack((logits, torch.zeros_like(logits)), dim=2)
+                return interleaved.flatten(1)[:, ::2], values
+
+        with tempfile.TemporaryDirectory() as tmp:
+            actor = initialize("cpu")
+            strided_actor = torch.jit.script(StridedActor(actor))
+            information = torch.zeros((1, INFORMATION))
+            legal = torch.ones((1, ACTIONS), dtype=torch.bool)
+            self.assertFalse(strided_actor(information, legal)[0].is_contiguous())
+            contiguous = Path(tmp) / "actor.ts"
+            strided = Path(tmp) / "strided-actor.ts"
+            torch.jit.script(actor).save(str(contiguous))
+            strided_actor.save(str(strided))
+
+            def games(path):
+                command = [
+                    os.environ["DUEL_AI_RUNNER"],
+                    "--evaluation-set", "ladder-development",
+                    "--root-start", str(FIRST_ROOT),
+                    "--root-count", "1",
+                    "--candidate-logits", str(path),
+                    "--candidate-id", "2026121601",
+                    "--opponent", "uniform",
+                ]
+                report = json.loads(subprocess.check_output(command))
+                return [
+                    {key: value for key, value in game.items() if not key.endswith("_ns")}
+                    for game in report["games"]
+                ]
+
+            expected = games(contiguous)
+            self.assertEqual([game["candidate_seat"] for game in expected], [0, 1])
+            self.assertEqual(games(strided), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

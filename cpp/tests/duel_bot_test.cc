@@ -2753,9 +2753,21 @@ int main(int argc, char **argv) {
   unit_detail["policy_hash"] = fixed_detail["policy_hash"];
   Check(unit_detail == fixed_detail);
   const auto scaled_verbose = scaled_bot.StepVerbose(*turn);
+  Check(scaled_bot.Step(*turn) == scaled_verbose.first);
   Check(greedy.StepVerbose(*turn) == greedy_verbose);
   Check(scaled_bot.StepVerbose(*turn) == scaled_verbose);
   Check(turn->Serialize() == saved_state);
+
+  const auto second_seat =
+      TurnBuilder(game, 1, 1)
+          .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(1, 5, 1))
+          .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(1, 5, 3))
+          .Build();
+  Check(second_seat->CurrentPlayer() == 1);
+  Check(greedy.Step(*second_seat) == greedy.StepVerbose(*second_seat).first);
+  Check(scaled_bot.Step(*second_seat) ==
+        scaled_bot.StepVerbose(*second_seat).first);
+  Check(one_step.Step(*second_seat) == one_step.StepVerbose(*second_seat).first);
 
   auto one_step_builder = TurnBuilder(game, 0, 1);
   one_step_builder
