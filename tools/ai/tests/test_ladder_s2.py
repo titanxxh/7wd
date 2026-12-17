@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from xml.etree import ElementTree
 
+import pyspiel
 import torch
 
 from tools.ai.ladder.evaluation import (
@@ -19,10 +20,40 @@ from tools.ai.ladder.progress import (
     Milestone, assess, paired_gates, progress_rows, s1_milestone, s2_review, save_actor,
 )
 from tools.ai.ladder import DEFAULT_RUN, S2_RUN
+from tools.ai.ladder.selfplay import Lane
 from tools.ai.ladder.train import Schedule, checkpoint, initialize, main, restore
 
 
 class S2Test(unittest.TestCase):
+    def test_serial_worker_reuses_searches_across_seats_and_greedy_weights(self):
+        game = pyspiel.load_game("seven_wonders_duel")
+        bots = [
+            (pyspiel.load_bot("duel_greedy", game, seat),
+             pyspiel.load_bot("duel_tuned_greedy", game, seat,
+                              {"token": tuned_opponent("s1").token}))
+            for seat in (0, 1)
+        ]
+
+        def choose(serial, reverse):
+            lane = Lane(game, 2026123010730)
+            decisions = []
+            with patch.dict(os.environ, DUEL_BOT_SERIAL=serial):
+                while lane.advance():
+                    seat = lane.state.current_player()
+                    pair = bots[seat]
+                    if reverse:
+                        pair = pair[::-1]
+                    moves = tuple(bot.step(lane.state) for bot in pair)
+                    greedy, tuned = moves[::-1] if reverse else moves
+                    decisions.append((seat, greedy, tuned))
+                    lane.state.apply_action(greedy if seat == 0 else tuned)
+            return decisions
+
+        expected = choose("0", False)
+        self.assertEqual({seat for seat, a, b in expected if a != b}, {0, 1})
+        self.assertEqual(choose("1", False), expected)
+        self.assertEqual(choose("1", True), expected)
+
     def test_s2_uses_a_separate_directory_and_supports_a_reduced_worker_count(self):
         base = Milestone("s1.ts", 192, 491520, 41139100, 856 / 1528)
         with patch("tools.ai.ladder.train.s1_milestone", return_value=base), patch(

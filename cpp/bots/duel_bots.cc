@@ -45,15 +45,27 @@ using Json = nlohmann::json;
 using SearchKey = std::tuple<std::uint64_t, std::uint64_t, std::uint64_t,
                              std::uint64_t>;
 
+bool SerialBotActions() {
+  const char* serial = std::getenv("DUEL_BOT_SERIAL");
+  return serial && std::string_view(serial) == "1";
+}
+
 template <typename Value>
 class SharedSearchCache {
  public:
   SharedSearchCache() {
-    values_.reserve(kCapacity);
+    if (!SerialBotActions()) values_.reserve(kCapacity);
   }
 
   template <typename Compute>
   Value Get(const SearchKey& key, Compute&& compute) {
+    if (SerialBotActions()) {
+      auto& entry = SerialSlot(key);
+      if (entry && entry->first == key) return entry->second;
+      const Value value = compute();
+      entry.emplace(key, value);
+      return value;
+    }
     std::shared_ptr<std::promise<Value>> promise;
     std::shared_future<Value> future;
     {
@@ -88,6 +100,16 @@ class SharedSearchCache {
                                  knowledge ^ protocol::SplitMix64(depth)));
     }
   };
+
+  // Batch workers run the search on one thread. Most reuse is within
+  // one decision. Keep recent results without allocating a future per
+  // position or filling the process with entries from earlier games.
+  using Slot = std::optional<std::pair<SearchKey, Value>>;
+  static Slot& SerialSlot(const SearchKey& key) {
+    static constexpr std::size_t kSlots = 8192;
+    static thread_local std::vector<Slot> slots(kSlots);
+    return slots[KeyHash{}(key) % kSlots];
+  }
 
   static constexpr std::size_t kCapacity = 1048576;
   std::mutex mutex_;
@@ -163,8 +185,7 @@ template <typename Function>
 void RunParallelTasks(std::size_t task_count, Function function) {
   if (task_count == 0) return;
   // Batch evaluation already distributes independent games across processes.
-  const char* serial = std::getenv("DUEL_BOT_SERIAL");
-  if (serial && std::string_view(serial) == "1") {
+  if (SerialBotActions()) {
     for (std::size_t index = 0; index < task_count; ++index) function(index);
     return;
   }
