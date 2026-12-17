@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "open_spiel/spiel_bots.h"
+#include "cpp/bots/duel_heuristic.h"
 
 namespace open_spiel::seven_wonders_duel {
 
@@ -59,6 +60,21 @@ class GreedyBot final : public open_spiel::Bot {
   Action Step(const State& state) override;
   std::pair<Action, std::string> StepVerbose(
       const State& state) override;
+};
+
+inline constexpr std::string_view kTunedGreedyPrefix = "greedy-tuned:v1:";
+
+class TunedGreedyBot final : public open_spiel::Bot {
+ public:
+  explicit TunedGreedyBot(std::string_view token);
+  std::uint64_t PolicyId() const { return policy_id_; }
+  Action Step(const State& state) override;
+  std::pair<Action, std::string> StepVerbose(const State& state) override;
+
+ private:
+  DuelHeuristic heuristic_;
+  std::uint64_t policy_id_;
+  std::string policy_hash_;
 };
 
 class OneStepBot final : public open_spiel::Bot {

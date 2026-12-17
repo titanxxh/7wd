@@ -1,10 +1,11 @@
-# S0 无搜索自博弈
+# 无搜索自博弈与陪练阶梯
 
 在 ARM64 DGX Spark 的仓库根目录运行。脚本使用本地工作区和
 `seven-wonders-duel-dgx:25.11-v1`，无需宿主 Python 虚拟环境。
 默认将 `/tmp/seven-wonders-duel-dgx` 挂到 `/workspace/build`，
 将 `artifacts/restart-s0` 挂到 `/out`。可分别设置
 `DUEL_DGX_BUILD_DIR` 与 `DUEL_DGX_OUTPUT_DIR` 指向其他绝对路径。
+S1 写入单独的 `artifacts/restart-s1`，在容器中对应 `/s1`。
 本地 Node 可用时会挂入容器以运行奇迹差分测试。容器以只读方式使用工作树，
 测试写入 `artifacts/restart-s0/test-artifacts/`。
 
@@ -78,3 +79,134 @@ DUEL_AI_RUNNER="$PWD/$dgx" npm run local
 多进程评测和人类校准在子进程内设置 `DUEL_BOT_SERIAL=1`，让每个进程
 独自评估一局中的候选动作，避免每个进程再创建整机数量的线程。内置策略的
 计算顺序按动作索引固定。单进程评测和本地 UI 默认保留原有的并行方式。
+
+## S1 训练与恢复
+
+先执行上面的构建，确认 [S0 验收记录](../../../docs/reports/ai-training/restart-log.md)。
+正式训练与吞吐试跑使用独立种子和存档。两者都从标准开局走到终局。
+
+```bash
+dgx=tools/ai/run_ladder_dgx.sh
+"$dgx" python -m unittest discover -s tools/ai/tests -p 'test_ladder*.py' -v
+"$dgx" python -u -m tools.ai.ladder.train --pilot
+"$dgx" python -u -m tools.ai.ladder.train --jobs 18
+"$dgx" python -m tools.ai.ladder.replay 2026121700000 --actions
+"$dgx" python -m tools.ai.ladder.audit 1 64
+```
+
+试跑在 `/s1/ppo-fixed/pilot` 更新两次，不写评测记分表。正式运行默认使用
+`/s1/ppo-fixed`。旧目录 `/s1/ppo` 保留法令奖励结算修复前的错误轨迹，
+仅用于复现。重复执行同一命令会从最近一次完整更新恢复模型、Adam、
+历史池和下一个对局种子。评测中断时会检查初始权重并补齐未完成的对阵。
+使用 `--directory /s1/<唯一运行名>` 可将新实验隔离，记分表通过目录末段区分运行。
+重放命令从完成日志找到种子，重建所有 chance 结果，逐步检查合法集和终局标签。
+`audit 1 64` 逐局重放第 1 至 64 次更新，核对每局对手、快照、种子、座位、
+决策数与训练日志。输出按胜、平、负分别统计终局类型，方便检查获胜路线
+是否单一。训练中对手池的统计与固定评测分开使用。
+
+默认每次更新 2,560 局，收集约 20 万个学习方决策。GPU 处理 1,280 局当前模型
+自博弈和 640 局历史对手。每 16 次更新存一份历史快照，从初始模型起保留，
+每批最多 128 局等概率抽一份快照。18 个 CPU 进程并行跑 630 局 Greedy
+（每批 8 局）和 10 局 OneStep（每批一局），整轮采样时使用同一版参数。
+自博弈保留双座决策，其余对阵按种子
+奇偶轮换学习方座位。只用学习方决策做 PPO。每次至少抽一局复核每个对手和
+学习方座位的组合，更新前重新计算抽样决策的动作对数概率及价值。
+
+策略只读取行动方的 1,236 维前缀和合法集。模型内部按行动方交换硬币及
+影响力、调整冲突方向、缩放数值，并把可见材料放到固定位置。未知材料
+依公开顺序填入空位，保留未知标记。TorchScript 接口继续接收 18,134 维。
+PPO 沿各座位的决策序列计算 GAE，γ = 1，λ = 0.95。每批数据训练 4 轮，
+每个小批量最多 4,096 条，clip 为 0.2，熵系数为 0.03，梯度范数上限 0.5。
+Adam 学习率按已完成局数从 0.0003 线性衰减到 0.00003。
+
+DGX 上使用 CUDA FP32、确定性算子和融合 Adam。自博弈与历史对手采样时，
+GPU 缓存已经转换的学习方输入。更新前按种子和行动顺序合并 CPU 样本。
+训练时从完整的 4,512 个 logits 中取出各局合法列，再做 softmax，补齐列概率
+为零。导出的模型仍使用完整动作掩码。复现训练时应固定批大小、精度和种子。
+改变矩阵运算的批大小可能改变末位舍入，进而影响后续更新。
+
+启动时输出 CUDA 设备、可用内存、总内存和 CPU 进程数。每轮日志的
+`cuda_peak_bytes` 是活跃张量的分配峰值，`cuda_reserved_peak_bytes`
+是 PyTorch 分配器含缓存的保留峰值。后者从 S1 内存复核起记录。
+在 CUDA 上整理大批特征时，两块连续存储的容量按 8,192 行取整。
+这样，游戏长度略有变化时可复用原缓存，模型仍只读取实际的决策行。
+GB10 使用统一内存，
+大批量读取回放后系统文件缓存也会影响 CUDA 可分配的内存。可在训练前用
+`"$dgx" python -c 'import torch; print(torch.cuda.mem_get_info(), torch.ones(1, device="cuda"))'`
+检查分配。
+
+测量整轮吞吐时，先确保机器空闲，在另一终端采样 GPU 利用率。在新的目录中
+运行 `--pilot --directory /s1/<运行名>`，避免从已完成的两轮试跑恢复。
+以 `updates.jsonl` 中的 `recorded_at` 和各阶段耗时区分 GPU 批推理、
+等待规则对手和 PPO 更新。对照时同时核对总耗时和同一版策略的轨迹。
+
+```bash
+nvidia-smi --query-gpu=timestamp,utilization.gpu,utilization.memory,power.draw,clocks.current.sm,temperature.gpu \
+  --format=csv,noheader,nounits -lms 250
+```
+
+在更新 0、每 64 次更新和 200 万局检查点暂停训练。每个对手 764 对，
+交换座位，统一追加到 `/out/scoreboard.jsonl`。S1 没有上一阶段的已训练模型，
+后续可用 `--previous` 指定。一旦对固定对手的得分率超过 0.85，保留该对手
+用于回归检查，另加对上一次评测模型的配对对局。曲线中 `Previous` 随每个
+检查点滚动，原始记录保存实际文件名。若 Greedy 的配对得分率下界大于 0.5、双方座位
+均至少 0.5 且对 Random 至少 0.95，程序会停下，留给终局分布核验、强策略
+规则差分及启发式调权。200 万局时也会停下检查曲线。训练中对手得分只供
+诊断，晋级要看固定根上的独立评测。
+
+| 文件 | 内容 |
+| --- | --- |
+| `updates.jsonl` | 采样局数、双方决策数、终局分布、耗时、PPO 统计 |
+| `episodes/<更新序号>.jsonl` | 每局的完整动作序列、终局回报、对手及座位 |
+| `latest.pt`、`history-*.pt` | 可恢复的最近一次更新和冻结历史池 |
+| `actor-*.ts`、`scores.svg` | 评测用模型和配对得分率曲线，含 95% 区间 |
+
+### S1 强策略规则差分
+
+通过配对门槛并检查终局分布后，令 `actor` 指向通过的容器内
+`/s1/ppo-fixed/actor-*.ts`。使用 S0 相同的种子和座位，单独保存强策略的轨迹和失败。
+
+```bash
+"$dgx" python tools/ai/run_rule_diff.py --checkpoint "$actor" \
+  --seed-start 10000 --seed-end 10255 --seat both --jobs 14 \
+  --artifact-dir /s1/final-failures --corpus-dir /s1/final-replays \
+  > artifacts/restart-s1/final.json
+```
+
+两席均按策略概率抽样，交换座位时交换各自的随机数流。PHP 记录发牌和后续
+随机事件，C++ 同步推进，模型只获得当前行动者的信息张量和合法动作。
+录制时先比较两端状态，再检查合法集，便于定位第一处差异。
+生成一局后，重新初始化两端，按原差分门禁逐步核对座位视图、合法动作、
+状态、随机事件游标和终局。未带 `--checkpoint` 时仍使用原有随机策略。
+
+### S1 通过后的规则对手调权
+
+在训练停止、强策略差分通过之后单独运行。沿用上一步的 `actor`。
+
+```bash
+"$dgx" python -u -m tools.ai.ladder.tune --jobs 18 --actor "$actor"
+```
+
+进程内隐藏 CUDA，使用 18 个独立的 CPU 进程，单局关闭 bot 内部并行。
+使用 [Hansen 的 CMA-ES 教程附录 A](https://arxiv.org/pdf/1604.00772#page=29)
+中的正权重更新，在 11 个非终局模块的对数倍率上做全协方差搜索。起点是
+原 Greedy 的单位倍率，初始步长 1.25。实际对局使用 0.001 到 8 倍的整数
+千分值。保留原有战术优先级、终局常量及两个固定 bot 的标识。
+
+每代 12 组权重，对相同的 64 个新种子换座。对手从单位倍率和历代本代第一名
+中轮流洗牌抽取。20 代共 30,720 局，起始种子 2027121700000。再用
+2027122700000 起的 256 对新种子比较各代第一名、最后的均值和单位倍率。
+从调出的版本中选择得分最高者。每次对阵的两个座位独立从同一初始种子开局。
+调权和筛选都不读取 Development、Validation 或 Test 的根。
+
+各代对手、权重和逐座结果保存在 `/s1/tuning/generation-*.json`。复跑会核对并
+复用已完成的整代。筛选记录为 `selection.json`，选中的版本为 `champion.json`。
+最后在固定 Development 上分别评测新对手对 Random、Greedy、OneStep 以及
+里程碑模型对新对手，追加到同一份记分表。判断强弱只看独立评测。
+
+训练、独立评测和审计都可用 `--tuned s1` 加入第 18 代选出的 TunedGreedy
+（`ea6b0696d9072230`），不需要本机调权文件。也可以用
+`--tuned /s1/tuning/champion.json` 指定另存的版本。启用时，
+每批 640 局规则对手分成 316 局原 Greedy、314 局调权版本和 10 局 OneStep。
+评测增加独立的 TunedGreedy 行。每个对手都覆盖两席，恢复存档时必须沿用
+同一组权重。不带该参数时保留 S1 原始配比。

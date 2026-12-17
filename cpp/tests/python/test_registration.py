@@ -5,6 +5,24 @@ import pyspiel
 
 
 class RegistrationTest(unittest.TestCase):
+    def test_tuned_greedy_requires_a_canonical_policy_token(self):
+        game = pyspiel.load_game("seven_wonders_duel")
+        name = "duel_tuned_greedy"
+        prefix = "greedy-tuned:v1:"
+        token = prefix + ",".join(["1000"] * 11)
+        self.assertIn(name, pyspiel.bots_that_can_play_game(game))
+        self.assertIsNotNone(pyspiel.load_bot(name, game, 1, {"token": token}))
+        for params in ({}, {"token": 1}, {"token": token, "other": 1}):
+            with self.assertRaises(ValueError):
+                pyspiel.load_bot(name, game, 0, params)
+        for invalid in ("", token + ",1", token[:-4], token.replace(prefix, "greedy:v1:"),
+                        *(token.replace("1000", v, 1) for v in ("0", "+1", "01", "-1", "8001", "nan"))):
+            with self.subTest(token=invalid), self.assertRaises(ValueError):
+                pyspiel.load_bot(name, game, 0, {"token": invalid})
+        for fixed in ("duel_greedy", "duel_one_step"):
+            with self.assertRaises(ValueError):
+                pyspiel.load_bot(fixed, game, 0, {"token": token})
+
     def test_game_registration_contract(self):
         game = pyspiel.load_game("seven_wonders_duel")
         game_type = game.get_type()

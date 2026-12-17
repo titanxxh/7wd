@@ -1,0 +1,87 @@
+"""Independently replay completed S1 updates and count how each opponent won or lost."""
+
+import argparse
+import json
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from . import DEFAULT_RUN
+from .opponents import TunedGreedy, rule_groups, tuned_opponent
+from .replay import replay
+from .train import Schedule
+
+
+def audit(directory, first, last, schedule):
+    with (directory / "updates.jsonl").open() as log:
+        rows = [json.loads(line) for line in log]
+    if not 1 <= first <= last <= len(rows):
+        raise ValueError("audit needs a completed update range")
+    counts = Counter()
+    results = defaultdict(lambda: defaultdict(Counter))
+    for update in range(first, last + 1):
+        row = rows[update - 1]
+        prior = rows[update - 2] if update > 1 else {"train_games": 0, "train_decisions": 0}
+        done = prior["train_games"]
+        size, one = schedule.next_batch(done)
+        if (row["update"] != update or row["first_seed"] != schedule.first_game + done
+                or row["games"] != size or row["train_games"] != done + size):
+            raise ValueError(f"incorrect seed or update range at {update}")
+        if row.get("tuned_bot_hash") != (schedule.tuned.policy_hash if schedule.tuned else None):
+            raise ValueError(f"incorrect tuned policy at {update}")
+        roster = []
+        for name, n in rule_groups(size, one, schedule.tuned):
+            roster.extend(["tuned_greedy" if isinstance(name, TunedGreedy) else name] * n)
+        roster.extend(["self"] * (size // 2) + ["history"] * (size // 4))
+        groups = defaultdict(Counter)
+        snapshots = set()
+        with (directory / "episodes" / f"{update:05}.jsonl").open() as games:
+            for i, (opponent, line) in enumerate(zip(roster, games, strict=True)):
+                game = replay(json.loads(line))
+                if game["seed"] != row["first_seed"] + i or game["opponent"] != opponent:
+                    raise ValueError(f"incorrect seed or opponent at {update}/{i}")
+                if opponent == "history":
+                    version = game["snapshot"]
+                    if not 0 <= version < update or version % schedule.snapshot_every:
+                        raise ValueError(f"invalid historical version at {update}/{i}")
+                    snapshots.add(version)
+                group = groups[opponent]
+                group["games"] += 1
+                group[game["terminal"]] += 1
+                for seat, n in enumerate(game["decisions"]):
+                    if game["learner"] in (None, seat):
+                        group[seat] += n
+                if game["learner"] is not None:
+                    reward = int(game["rewards"][game["learner"]])
+                    group["return"] += reward
+                    result = ("loss", "draw", "win")[reward + 1]
+                    results[opponent][result][game["terminal"]] += 1
+                counts["games"] += 1
+                counts["actions"] += sum(game["decisions"])
+                counts["chance"] += game["chance"]
+        if sorted(snapshots) != row["history"] or set(groups) != set(row["pool"]):
+            raise ValueError(f"incorrect opponent pool at {update}")
+        decisions = 0
+        for name, group in groups.items():
+            stats = row["pool"][name]
+            score = None if name == "self" else (1 + group["return"] / group["games"]) / 2
+            if (stats["games"] != group["games"] or stats["decisions"] != [group[0], group[1]]
+                    or stats["score"] != score or sum(stats["terminals"].values()) != group["games"]
+                    or any(group[k] != n for k, n in stats["terminals"].items())):
+                raise ValueError(f"incorrect {name} result at {update}")
+            decisions += group[0] + group[1]
+        if (row["ppo"]["decisions"] != decisions
+                or row["train_decisions"] != prior["train_decisions"] + decisions):
+            raise ValueError(f"incorrect learning decision count at {update}")
+        counts["learner"] += decisions
+    return {"first": first, "last": last, "counts": counts, "by_result": results}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("first", type=int)
+    parser.add_argument("last", type=int)
+    parser.add_argument("--directory", type=Path, default=DEFAULT_RUN)
+    parser.add_argument("--tuned", type=tuned_opponent, metavar="s1|PATH")
+    args = parser.parse_args()
+    config = Schedule(tuned=args.tuned)
+    print(json.dumps(audit(args.directory, args.first, args.last, config), sort_keys=True))

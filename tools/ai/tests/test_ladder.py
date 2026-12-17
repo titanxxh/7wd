@@ -186,6 +186,11 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(result["mean_difference"], -5)
         self.assertEqual(result["seat_scores"], [1, 0.5])
         self.assertEqual(result["terminal_rates"]["draw"], 0.5)
+        self.assertEqual(result["terminal_wdl"]["military"], [1, 0, 0])
+        self.assertEqual(result["terminal_wdl"]["draw"], [0, 1, 0])
+        self.assertEqual(result["terminal_wdl"]["civilian"], [0, 0, 0])
+        loss = dict(games[0], candidate_score=0, returns=[-1, 1])
+        self.assertEqual(summarize([loss, games[1]], 1)["terminal_wdl"]["military"], [0, 0, 1])
         for invalid in (
             games[:1],
             games[::-1],

@@ -35,12 +35,16 @@ class SeededPolicy:
         self.policy_seat = policy_seat
         self.rng = [random.Random(seed), random.Random(seed + 1_000_003)]
 
+    def stream(self, actor):
+        if actor not in (0, 1):
+            raise ValueError("seeded policy requires a player action")
+        return self.rng[(actor - self.policy_seat) % 2]
+
     def choose(self, actor, actions):
         ordered = sorted(actions)
-        if actor not in (0, 1) or not ordered:
+        if not ordered:
             raise ValueError("seeded policy requires a player action")
-        logical_seat = (actor - self.policy_seat) % 2
-        return ordered[self.rng[logical_seat].randrange(len(ordered))]
+        return ordered[self.stream(actor).randrange(len(ordered))]
 
 
 def _pointer_token(value):
@@ -83,14 +87,24 @@ def _compare(component, php_value, cpp_value, step, phase, actor, chance_cursor)
         raise RuleDiffFailure(component, pointer, left, right, step, phase, actor, chance_cursor)
 
 
-def record_trace(root, seed, policy_seat, max_actions=512):
+def record_trace(root, seed, policy_seat, max_actions=512, *, checkpoint=None):
     php = PhpAdapter(root).start_recording(seed)
     policy = SeededPolicy(seed + 100000, policy_seat)
     history = []
     try:
+        if checkpoint is not None:
+            from tools.ai.ladder.diff_policy import choose, load_actor
+
+            model = load_actor(checkpoint)
+            cpp = CppAdapter().start(php.chance_tape)
         for _ in range(max_actions + 1):
             state = php.canonical_state()
             legal = php.legal_actions()
+            if checkpoint is not None:
+                where = (len(history), state["phase"], state["actor"], php.chance_cursor)
+                _compare("chance_cursor", php.chance_cursor, cpp.chance_cursor, *where)
+                _compare("state", state, cpp.canonical_state(), *where)
+                _compare("legal_actions", sorted(legal), sorted(cpp.legal_actions()), *where)
             if state["terminal"]["reason"] != "ongoing":
                 if legal:
                     raise RuntimeError("PHP terminal state exposes legal actions")
@@ -106,10 +120,22 @@ def record_trace(root, seed, policy_seat, max_actions=512):
                 )
             if len(history) == max_actions:
                 break
-            action = policy.choose(state["actor"], legal)
-            php.apply_action(action)
+            if checkpoint is None:
+                action = policy.choose(state["actor"], legal)
+                php.apply_action(action)
+            else:
+                _compare("actor", state["actor"], cpp.state.current_player(), *where)
+                action = choose(model, cpp.state, policy.stream(state["actor"]))
+                try:
+                    cpp.apply_action(action, php.apply_action(action))
+                except Exception as error:
+                    raise RuleDiffFailure("transition", "/exception", None, str(error), *where) from error
             history.append(action)
         raise RuntimeError(f"PHP game exceeded {max_actions} actions")
+    except RuleDiffFailure as failure:
+        # A mismatch can prevent the actor from generating the rest of the trace.
+        failure.recording = {"history": history, "chance_tape": list(php.chance_tape)}
+        raise
     finally:
         php.close()
 
@@ -196,6 +222,7 @@ def write_failure_artifact(
     chance_cursor,
     history,
     scope_registry_hash,
+    checkpoint=None,
 ):
     directory.mkdir(parents=True, exist_ok=True)
     command_parts = []
@@ -204,6 +231,8 @@ def write_failure_artifact(
     command_parts.extend(
         [sys.executable, "tools/ai/run_rule_diff.py", "--seed", str(seed), "--seat", str(policy_seat)]
     )
+    if checkpoint is not None:
+        command_parts.extend(["--checkpoint", str(checkpoint)])
     command = shlex.join(command_parts)
     payload = {
         "schema_version": 1,
@@ -259,11 +288,14 @@ def write_success_corpus(
     return output
 
 
-def run_case(root, seed, policy_seat, artifact_dir, corpus_dir=None):
-    trace = record_trace(root, seed, policy_seat)
+def run_case(root, seed, policy_seat, artifact_dir, corpus_dir=None, checkpoint=None):
+    trace = None
     try:
+        trace = record_trace(root, seed, policy_seat, checkpoint=checkpoint)
         result = replay_trace(root, seed, trace)
     except RuleDiffFailure as failure:
+        if trace is None:
+            trace = failure.recording
         path = write_failure_artifact(
             artifact_dir,
             seed=seed,
@@ -273,6 +305,7 @@ def run_case(root, seed, policy_seat, artifact_dir, corpus_dir=None):
             chance_cursor=failure.chance_cursor,
             history=trace["history"],
             scope_registry_hash=CHANCE_SCOPE_REGISTRY_HASH,
+            checkpoint=checkpoint,
         )
         raise RuntimeError(f"rule difference: {path}") from failure
     cpp_history = result.pop("cpp_history")
@@ -288,7 +321,7 @@ def run_case(root, seed, policy_seat, artifact_dir, corpus_dir=None):
 
 
 def _run_case(arguments):
-    root, seed, policy_seat, artifact_dir, corpus_dir = arguments
+    root, seed, policy_seat, artifact_dir, corpus_dir, checkpoint = arguments
     try:
         return run_case(
             Path(root),
@@ -296,6 +329,7 @@ def _run_case(arguments):
             policy_seat,
             Path(artifact_dir),
             None if corpus_dir is None else Path(corpus_dir),
+            checkpoint,
         )
     except Exception as error:
         raise RuntimeError(f"seed={seed} seat={policy_seat}: {error}") from error
@@ -310,6 +344,7 @@ def parse_args():
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--artifact-dir", type=Path, default=ROOT / "artifacts/rule-diff")
     parser.add_argument("--corpus-dir", type=Path)
+    parser.add_argument("--checkpoint", type=Path, help="sample this TorchScript actor in both seats")
     return parser.parse_args()
 
 
@@ -328,6 +363,7 @@ def main():
             seat,
             str(args.artifact_dir),
             None if args.corpus_dir is None else str(args.corpus_dir),
+            args.checkpoint,
         )
         for seed in seeds
         for seat in seats
@@ -342,7 +378,10 @@ def main():
             for future in as_completed(futures):
                 results.append(future.result())
     results.sort(key=lambda result: (result["seed"], result["policy_seat"]))
-    print(json.dumps({"games": len(results), "results": results}, sort_keys=True))
+    report = {"games": len(results), "results": results}
+    if args.checkpoint is not None:
+        report["checkpoint"] = str(args.checkpoint)
+    print(json.dumps(report, sort_keys=True))
 
 
 if __name__ == "__main__":

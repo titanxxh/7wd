@@ -40,6 +40,11 @@ namespace {
 namespace protocol = ::duel::evaluation;
 using Json = nlohmann::json;
 
+// Separate the search mode from the leaf weights. Even a forced continuation
+// or an immediate-win probe can depend on the heuristic of the calling bot.
+using SearchKey = std::tuple<std::uint64_t, std::uint64_t, std::uint64_t,
+                             std::uint64_t>;
+
 template <typename Value>
 class SharedSearchCache {
  public:
@@ -48,9 +53,7 @@ class SharedSearchCache {
   }
 
   template <typename Compute>
-  Value Get(const std::tuple<std::uint64_t, std::uint64_t,
-                             std::uint64_t>& key,
-            Compute&& compute) {
+  Value Get(const SearchKey& key, Compute&& compute) {
     std::shared_ptr<std::promise<Value>> promise;
     std::shared_future<Value> future;
     {
@@ -78,22 +81,17 @@ class SharedSearchCache {
 
  private:
   struct KeyHash {
-    std::size_t operator()(
-        const std::tuple<std::uint64_t, std::uint64_t,
-                         std::uint64_t>& key) const {
-      const auto [policy, knowledge, depth] = key;
+    std::size_t operator()(const SearchKey& key) const {
+      const auto [policy, weights, knowledge, depth] = key;
       return protocol::SplitMix64(
-          policy ^ protocol::SplitMix64(
-                       knowledge ^ protocol::SplitMix64(depth)));
+          policy ^ weights ^ protocol::SplitMix64(
+                                 knowledge ^ protocol::SplitMix64(depth)));
     }
   };
 
   static constexpr std::size_t kCapacity = 1048576;
   std::mutex mutex_;
-  std::unordered_map<
-      std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>,
-      std::shared_future<Value>, KeyHash>
-      values_;
+  std::unordered_map<SearchKey, std::shared_future<Value>, KeyHash> values_;
 };
 
 SharedSearchCache<Action>& GreedyActionCache() {
@@ -125,16 +123,13 @@ std::uint64_t GreedyContinuationPolicyId() {
 struct SearchContext {
   DuelBeliefSampler sampler;
   DuelHeuristic heuristic;
+  std::uint64_t weights_id = 0;
   bool parallel_action_evaluation = true;
   std::size_t belief_world_limit = kBeliefWorldLimit;
   bool evaluate_opponent_threats = true;
   std::uint64_t threat_suppression_depth = 0;
-  std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>,
-           Action>
-      greedy_actions;
-  std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>,
-           bool>
-      immediate_wins;
+  std::map<SearchKey, Action> greedy_actions;
+  std::map<SearchKey, bool> immediate_wins;
 };
 
 class ScopedThreatSuppression {
@@ -380,8 +375,8 @@ bool HasGuaranteedImmediateWin(const DuelState& state,
     return false;
   }
   const std::uint64_t knowledge_hash = KnowledgeHash(state, player);
-  const auto key = std::make_tuple(
-      GreedyPolicyId(), knowledge_hash, remaining_depth);
+  const SearchKey key{GreedyPolicyId(), context.weights_id, knowledge_hash,
+                      remaining_depth};
   const auto cached = context.immediate_wins.find(key);
   if (cached != context.immediate_wins.end()) return cached->second;
 
@@ -588,6 +583,8 @@ GreedySelection ChooseGreedyFromWorlds(
       context.threat_suppression_depth == 0 && legal.size() > 1) {
     RunParallelTasks(legal.size(), [&](std::size_t index) {
       SearchContext local_context;
+      local_context.heuristic = context.heuristic;
+      local_context.weights_id = context.weights_id;
       local_context.parallel_action_evaluation = false;
       local_context.belief_world_limit = context.belief_world_limit;
       local_context.evaluate_opponent_threats =
@@ -843,9 +840,8 @@ Action SelectContinuationAction(
   }
   std::sort(legal.begin(), legal.end());
   const std::uint64_t knowledge_hash = KnowledgeHash(state, player);
-  const auto key = std::make_tuple(
-      GreedyContinuationPolicyId(), knowledge_hash,
-      remaining_depth);
+  const SearchKey key{GreedyContinuationPolicyId(), context.weights_id,
+                      knowledge_hash, remaining_depth};
   const auto cached = context.greedy_actions.find(key);
   if (cached != context.greedy_actions.end()) {
     return cached->second;
@@ -918,9 +914,8 @@ Action SelectGreedyAction(const DuelState& state,
               context.evaluate_opponent_threats
           ? GreedyPolicyId()
           : GreedyRolloutPolicyId();
-  const auto key = std::make_tuple(
-      policy_id, KnowledgeHash(state, state.CurrentPlayer()),
-      remaining_depth);
+  const SearchKey key{policy_id, context.weights_id,
+                      KnowledgeHash(state, state.CurrentPlayer()), remaining_depth};
   const auto cached = context.greedy_actions.find(key);
   if (cached != context.greedy_actions.end()) {
     return cached->second;
@@ -2371,12 +2366,36 @@ std::string_view OneStepPolicyHash() {
   return hash;
 }
 
-Action GreedyBot::Step(const State& state) {
-  return StepVerbose(state).first;
+namespace {
+
+DuelHeuristic::Multipliers ParseMultipliers(std::string_view token) {
+  if (!token.starts_with(kTunedGreedyPrefix)) {
+    throw std::invalid_argument("expected a tuned Greedy policy token");
+  }
+  token.remove_prefix(kTunedGreedyPrefix.size());
+  DuelHeuristic::Multipliers weights;
+  for (std::size_t i = 0; i < weights.size(); ++i) {
+    const auto comma = token.find(',');
+    const auto field = token.substr(0, comma);
+    // Canonical positive integers in thousandths keep IDs independent of
+    // locale and floating-point formatting.
+    int units = 0;
+    const auto [end, error] =
+        std::from_chars(field.data(), field.data() + field.size(), units);
+    if (error != std::errc() || end != field.data() + field.size() ||
+        units < 1 || units > 8000 || field.front() == '0' ||
+        (comma == std::string_view::npos) != (i + 1 == weights.size())) {
+      throw std::invalid_argument("invalid tuned Greedy multipliers");
+    }
+    weights[i] = units / 1000.0;
+    if (comma != std::string_view::npos) token.remove_prefix(comma + 1);
+  }
+  return weights;
 }
 
-std::pair<Action, std::string> GreedyBot::StepVerbose(
-    const State& state) {
+std::pair<Action, std::string> GreedyDecision(
+    const State& state, const DuelHeuristic& heuristic,
+    std::uint64_t weights_id, std::string_view policy_hash) {
   const auto* duel_state = dynamic_cast<const DuelState*>(&state);
   if (!duel_state || state.IsTerminal() || state.IsChanceNode()) {
     throw std::invalid_argument(
@@ -2387,6 +2406,8 @@ std::pair<Action, std::string> GreedyBot::StepVerbose(
     throw std::runtime_error("GreedyBot has no legal action");
   }
   SearchContext context;
+  context.heuristic = heuristic;
+  context.weights_id = weights_id;
   GreedySelection best =
       ChooseGreedy(*duel_state, kMaxGameLength, context);
   const Json detail{
@@ -2394,10 +2415,37 @@ std::pair<Action, std::string> GreedyBot::StepVerbose(
       {"belief_hash", BeliefHash(best.worlds)},
       {"breakdown", BreakdownJson(best.evaluation.breakdown)},
       {"knowledge_hash", best.knowledge_hash},
-      {"policy_hash", GreedyPolicyHash()},
+      {"policy_hash", policy_hash},
       {"tactical_rank", TacticalRankName(best.evaluation.rank)},
   };
   return {best.action, detail.dump()};
+}
+
+}  // namespace
+
+Action GreedyBot::Step(const State& state) {
+  return StepVerbose(state).first;
+}
+
+std::pair<Action, std::string> GreedyBot::StepVerbose(const State& state) {
+  return GreedyDecision(state, DuelHeuristic{}, 0, GreedyPolicyHash());
+}
+
+TunedGreedyBot::TunedGreedyBot(std::string_view token)
+    : heuristic_(ParseMultipliers(token)),
+      policy_id_(protocol::StableBytesHash(
+          std::string(GreedyPolicyHash()) + "\n" + std::string(token))) {
+  std::ostringstream stream;
+  stream << std::hex << std::setfill('0') << std::setw(16) << policy_id_;
+  policy_hash_ = stream.str();
+}
+
+Action TunedGreedyBot::Step(const State& state) {
+  return StepVerbose(state).first;
+}
+
+std::pair<Action, std::string> TunedGreedyBot::StepVerbose(const State& state) {
+  return GreedyDecision(state, heuristic_, policy_id_, policy_hash_);
 }
 
 Action OneStepBot::Step(const State& state) {

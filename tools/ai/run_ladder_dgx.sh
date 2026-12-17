@@ -5,7 +5,7 @@ cd "$(git rev-parse --show-toplevel)"
 image=seven-wonders-duel-dgx:25.11-v1
 build=${DUEL_DGX_BUILD_DIR:-/tmp/seven-wonders-duel-dgx}
 output=${DUEL_DGX_OUTPUT_DIR:-"$PWD/artifacts/restart-s0"}
-mkdir -p "$build" "$output/test-artifacts"
+mkdir -p "$build" "$output/test-artifacts" "$PWD/artifacts/restart-s1"
 mounts=()
 if [[ -d artifacts/bga-canonical/live-corpus-v2 ]]; then
   mounts+=(-v "$PWD/artifacts/bga-canonical/live-corpus-v2:/corpus:ro")
@@ -35,4 +35,5 @@ exec docker run --rm --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=67
   -e DUEL_AI_RUNNER=/workspace/build/duel_evaluation_runner \
   -e OMP_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 -e CUBLAS_WORKSPACE_CONFIG=:4096:8 \
   -v "$PWD:/workspace/7wd:ro" -v "$build:/workspace/build" -v "$output:/out" \
+  -v "$PWD/artifacts/restart-s1:/s1" \
   -v "$output/test-artifacts:/workspace/7wd/artifacts" "${mounts[@]}" "$image" "$@"

@@ -10,16 +10,12 @@ from pathlib import Path
 
 import numpy as np
 
+from .opponents import BOTS, BOT_HASHES, TunedGreedy
+
 
 FIRST_ROOT = 202612160000
 ROOTS = 764
 DOMAIN = "ladder-development"
-BOTS = {"Random": "uniform", "Greedy": "greedy:v1", "OneStep": "one_step:v1"}
-BOT_HASHES = {
-    "Random": "554e49464f524d01",
-    "Greedy": "a35b785804e78525",
-    "OneStep": "770259415840d80e",
-}
 BASELINES = {("Greedy", "Random"): 0.9902, ("OneStep", "Greedy"): 0.5703}
 TERMINALS = ("civilian", "military", "science", "political", "draw")
 
@@ -53,6 +49,7 @@ def summarize(games, root_count):
 
     scores = np.array([g["candidate_score"] for g in games]).reshape(-1, 2)
     reasons = Counter(g["terminal_reason"] for g in games)
+    outcomes = Counter((g["terminal_reason"], g["candidate_score"]) for g in games)
     lower, upper = paired_interval(scores)
     stats = {
         "domain": DOMAIN,
@@ -65,6 +62,7 @@ def summarize(games, root_count):
         "seat_scores": scores.mean(axis=0).tolist(),
         "comparison": "stronger" if lower > 0.5 else "weaker" if upper < 0.5 else "inconclusive",
         "terminals": {name: reasons[name] for name in TERMINALS},
+        "terminal_wdl": {name: [outcomes[name, s] for s in (1, 0.5, 0)] for name in TERMINALS},
         "terminal_rates": {name: reasons[name] / len(games) for name in TERMINALS},
         "mean_difference": sum(g["candidate_score_difference"] for g in games) / len(games),
         "mean_game_ms": sum(g["game_ns"] for g in games) / len(games) / 1e6,
@@ -79,7 +77,13 @@ def summarize(games, root_count):
     return stats
 
 
+def _bot_hash(name):
+    return name.policy_hash if isinstance(name, TunedGreedy) else BOT_HASHES.get(name)
+
+
 def _policy_args(side, name):
+    if isinstance(name, TunedGreedy):
+        return [f"--{side}", name.token]
     if name in BOTS:
         return [f"--{side}", BOTS[name]]
     # Reserve stable sampling streams for current and previous TorchScript policies.
@@ -114,7 +118,8 @@ def evaluate(runner, candidate, opponent, jobs, *, roots=ROOTS):
         ):
             raise ValueError("runner returned the wrong Development batch")
         for side, policy in (("candidate", candidate), ("opponent", opponent)):
-            if policy in BOTS and report[f"{side}_policy_hash"] != BOT_HASHES[policy]:
+            expected = _bot_hash(policy)
+            if expected is not None and report[f"{side}_policy_hash"] != expected:
                 raise ValueError(f"unexpected {policy} policy hash")
         return report["games"]
 
@@ -129,8 +134,8 @@ def evaluate(runner, candidate, opponent, jobs, *, roots=ROOTS):
         opponent=str(opponent),
         jobs=jobs,
         wall_seconds=time.perf_counter() - start,
-        candidate_bot_hash=BOT_HASHES.get(candidate),
-        opponent_bot_hash=BOT_HASHES.get(opponent),
+        candidate_bot_hash=_bot_hash(candidate),
+        opponent_bot_hash=_bot_hash(opponent),
     )
     reference = BASELINES.get((candidate, opponent))
     if reference is not None:

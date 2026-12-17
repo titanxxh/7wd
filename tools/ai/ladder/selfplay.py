@@ -136,7 +136,7 @@ def play(seeds, model=None):
     return [lane.episode() for lane in lanes]
 
 
-def verify(episode):
+def verify(episode, learner=None):
     """Independently replay the full chance and player history with pyspiel."""
     game = pyspiel.load_game("seven_wonders_duel")
     state = game.new_initial_state()
@@ -146,7 +146,9 @@ def verify(episode):
     for action in episode.history:
         if state.is_terminal() or action not in state.legal_actions():
             raise ValueError("illegal replay action")
-        if not state.is_chance_node():
+        if not state.is_chance_node() and (
+            learner is None or state.current_player() == learner
+        ):
             if index >= len(episode.decisions):
                 raise ValueError(f"missing decision {index}")
             step = episode.decisions[index]

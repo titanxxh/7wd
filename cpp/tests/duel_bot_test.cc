@@ -258,7 +258,7 @@ constexpr std::array<DecisionLocator, generated::kActionFamilyCount>
         {100000, 0},  {100000, 45}, {100000, 9},  {100000, 9},
         {100000, 21}, {100002, 111}, {100002, 25}, {100000, 22},
         {100000, 43}, {100000, 12}, {100000, 47}, {100000, 77},
-        {100000, 59}, {100001, 82}, {100001, 48}, {100001, 43},
+        {100000, 59}, {100001, 108}, {100001, 51}, {100001, 43},
         {100000, 68}, {100000, 69}, {100000, 83}, {100000, 41},
         {100000, 42}, {100000, 65}, {100000, 65}, {100000, 6},
         {100000, 7},  {100000, 9},  {100000, 11}, {100000, 2},
@@ -2531,6 +2531,15 @@ int main(int argc, char **argv) {
       heuristic.EvaluateState(*economy, 1);
   Check(economy0.economy > 0);
   CheckOpposite(economy0, economy1);
+  duel::DuelHeuristic::Multipliers weights;
+  weights.fill(1);
+  weights[1] = 2.5;
+  const duel::DuelHeuristic tuned_heuristic(weights);
+  const auto scaled = tuned_heuristic.EvaluateState(*economy, 0);
+  Check(scaled.economy == economy0.economy * 2.5);
+  Check(scaled.victory_points == economy0.victory_points);
+  CheckOpposite(scaled, tuned_heuristic.EvaluateState(*economy, 1));
+  Check(tuned_heuristic.EvaluateState(*win, 0).terminal == win0.terminal);
   const std::unique_ptr<duel::DuelState> no_fixed_price =
       testing::DuelFixtureBuilder(game).Build();
   const std::unique_ptr<duel::DuelState> fixed_price =
@@ -2725,7 +2734,28 @@ int main(int argc, char **argv) {
   Check(greedy_verbose.first == greedy_action);
   Check(greedy.StepVerbose(*turn) == greedy_verbose);
   Check(duel::GreedyPolicyId() != 0);
-  Check(!duel::GreedyPolicyHash().empty());
+  Check(duel::GreedyPolicyHash() == "a35b785804e78525");
+  Check(duel::OneStepPolicyHash() == "770259415840d80e");
+  duel::TunedGreedyBot unit(
+      "greedy-tuned:v1:1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,1000");
+  duel::TunedGreedyBot scaled_bot(
+      "greedy-tuned:v1:12,2500,800,400,1000,1000,1000,1000,500,1000,8000");
+  Check(unit.PolicyId() != duel::GreedyPolicyId());
+  Check(unit.PolicyId() != scaled_bot.PolicyId());
+  CheckThrows([&] { static_cast<void>(unit.Step(*chance)); });
+  CheckThrows([&] { static_cast<void>(scaled_bot.Step(*draw)); });
+  const auto saved_state = turn->Serialize();
+  const auto unit_verbose = unit.StepVerbose(*turn);
+  Check(unit_verbose.first == greedy_action);
+  auto unit_detail = nlohmann::json::parse(unit_verbose.second);
+  const auto fixed_detail = nlohmann::json::parse(greedy_verbose.second);
+  Check(unit_detail["policy_hash"] != fixed_detail["policy_hash"]);
+  unit_detail["policy_hash"] = fixed_detail["policy_hash"];
+  Check(unit_detail == fixed_detail);
+  const auto scaled_verbose = scaled_bot.StepVerbose(*turn);
+  Check(greedy.StepVerbose(*turn) == greedy_verbose);
+  Check(scaled_bot.StepVerbose(*turn) == scaled_verbose);
+  Check(turn->Serialize() == saved_state);
 
   auto one_step_builder = TurnBuilder(game, 0, 1);
   one_step_builder
@@ -3337,6 +3367,8 @@ int main(int argc, char **argv) {
           testing::ReplayFixtureWorld(game, pair.provenance[1]);
       Check(greedy.StepVerbose(*hidden_left) ==
             greedy.StepVerbose(*hidden_right));
+      Check(scaled_bot.StepVerbose(*hidden_left) ==
+            scaled_bot.StepVerbose(*hidden_right));
       Check(one_step.StepVerbose(*hidden_left) ==
             one_step.StepVerbose(*hidden_right));
       Check(one_step.StepAllActionsVerbose(*hidden_left) ==
@@ -3420,6 +3452,7 @@ int main(int argc, char **argv) {
     policy_sweep.emplace(locator.root, locator.decision);
   }
 
+  bool tuned_choice_changed = false;
   for (const auto& [root, decision] : policy_sweep) {
     const std::unique_ptr<duel::DuelState> state =
         ReplayDecision(*game, {root, decision});
@@ -3428,6 +3461,11 @@ int main(int argc, char **argv) {
     const std::vector<open_spiel::Action> legal =
         state->LegalActions();
     const open_spiel::Action greedy_action = greedy.Step(*state);
+    const auto tuned_action = scaled_bot.Step(*state);
+    Check(std::binary_search(legal.begin(), legal.end(), tuned_action));
+    tuned_choice_changed |= tuned_action != greedy_action;
+    Check(unit.Step(*state) == greedy_action);
+    Check(greedy.Step(*state) == greedy_action);
     const open_spiel::Action one_step_action =
         one_step.Step(*state);
     Check(std::binary_search(legal.begin(), legal.end(),
@@ -3435,4 +3473,5 @@ int main(int argc, char **argv) {
     Check(std::binary_search(legal.begin(), legal.end(),
                              one_step_action));
   }
+  Check(tuned_choice_changed);
 }

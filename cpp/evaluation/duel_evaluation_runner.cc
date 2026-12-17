@@ -140,6 +140,14 @@ class Policy {
                   std::nullopt, std::nullopt, std::nullopt);
   }
 
+  static Policy TunedGreedy(const std::string& token) {
+    auto bot = std::make_unique<game::TunedGreedyBot>(token);
+    Policy policy(bot->PolicyId(), token, Kind::kTunedGreedy,
+                  std::nullopt, std::nullopt, std::nullopt);
+    policy.bot_ = std::move(bot);
+    return policy;
+  }
+
   static Policy OneStep() {
     return Policy(game::OneStepPolicyId(), "one_step:v1", Kind::kOneStep,
                   std::nullopt, std::nullopt, std::nullopt);
@@ -432,6 +440,7 @@ class Policy {
     case Kind::kUniform:
       return protocol::PolicyKind::kBuiltinStochastic;
     case Kind::kGreedy:
+    case Kind::kTunedGreedy:
     case Kind::kOneStep:
     case Kind::kIsmcts:
       return protocol::PolicyKind::kBuiltinDeterministic;
@@ -670,6 +679,7 @@ class Policy {
   enum class Kind {
     kUniform,
     kGreedy,
+    kTunedGreedy,
     kOneStep,
     kIsmcts,
     kScripted,
@@ -1120,6 +1130,11 @@ Policy LoadPolicy(const std::map<std::string, std::string>& arguments,
     if (value == "greedy:v1") {
       check_builtin_id(game::GreedyPolicyId());
       return Policy::Greedy();
+    }
+    if (value.starts_with(game::kTunedGreedyPrefix)) {
+      Policy policy = Policy::TunedGreedy(value);
+      check_builtin_id(policy.id());
+      return policy;
     }
     if (value == "one_step:v1") {
       check_builtin_id(game::OneStepPolicyId());

@@ -660,6 +660,20 @@ EvaluationBreakdown DuelHeuristic::EvaluateState(
     throw std::invalid_argument("duel heuristic player must be zero or one");
   }
   EvaluationBreakdown value = PlayerZeroValue(state.data_);
+  if (weights_) {
+    const auto& w = *weights_;
+    value.immediate_threat *= w[0];
+    value.economy *= w[1];
+    value.military *= w[2];
+    value.science *= w[3];
+    value.politics *= w[4];
+    value.pantheon *= w[5];
+    value.conspiracy *= w[6];
+    value.wonders *= w[7];
+    value.tempo *= w[8];
+    value.card_access *= w[9];
+    value.victory_points *= w[10];
+  }
   return player == 0 ? value : Negate(value);
 }
 

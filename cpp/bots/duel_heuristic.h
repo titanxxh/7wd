@@ -1,6 +1,9 @@
 #ifndef SEVEN_WONDERS_DUEL_CPP_BOTS_DUEL_HEURISTIC_H_
 #define SEVEN_WONDERS_DUEL_CPP_BOTS_DUEL_HEURISTIC_H_
 
+#include <array>
+#include <optional>
+
 #include "cpp/game/seven_wonders_duel.h"
 
 namespace open_spiel::seven_wonders_duel {
@@ -37,10 +40,18 @@ struct ActionEvaluation {
 
 class DuelHeuristic {
  public:
+  // The nonterminal fields of EvaluationBreakdown, in declaration order.
+  using Multipliers = std::array<double, 11>;
+  DuelHeuristic() = default;
+  explicit DuelHeuristic(Multipliers weights) : weights_(weights) {}
+
   EvaluationBreakdown EvaluateState(const DuelState& state,
                                     Player player) const;
   bool HasImmediateWinPotential(const DuelState& state,
                                 Player player) const;
+
+ private:
+  std::optional<Multipliers> weights_;
 };
 
 }
