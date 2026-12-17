@@ -297,6 +297,52 @@ class WonderDecree14ContractDiffTest(unittest.TestCase):
         self.assertEqual(after["terminal"]["reason"], "military")
         self.assertEqual(after["terminal"]["winner"], controller)
 
+    def test_last_card_military_wonders_pay_before_the_age_changes(self):
+        # Action registry v1 prefixes from the two S1 failures. Recreate chance
+        # from the PHP seed so the regression needs no trained model or corpus.
+        cases = (
+            (10130, 1, "construct_wonder(buildingId=6,wonderId=12)", (
+                7, 11, 8, 13, 3819, 3, 6, 19, 37, 529, 93, 3819, 35, 127, 1888,
+                99, 2325, 3819, 91, 3818, 1937, 192, 1875, 116, 121, 20, 448,
+                1672, 21, 102, 2325, 3818, 1927, 120, 123, 206, 119, 34, 39,
+                1956, 342, 122, 115,
+            )),
+            (10072, 2, "construct_wonder(buildingId=81,wonderId=2)", (
+                11, 1, 5, 8, 10, 2, 25, 22, 95, 3820, 1876, 28, 1927, 18, 31,
+                330, 1872, 34, 40, 129, 120, 441, 3817, 21, 123, 114, 20, 190,
+                24, 1911, 39, 102, 2325, 3818, 27, 1949, 110, 121, 184, 96,
+                3821, 3821, 16, 49, 1399, 2275, 2286, 888, 145, 41, 153, 45,
+                48, 194, 2019, 1862, 2325, 3817, 91, 3817, 3818, 58, 56, 100,
+                2325, 3817, 137, 143, 50, 1962, 2109, 134, 55, 771, 1677, 880,
+                1671, 63, 42, 2030, 2087, 142, 59,
+            )),
+        )
+        for seed, age, action, prefix in cases:
+            with self.subTest(seed=seed):
+                php = PhpAdapter(ROOT).start_recording(seed)
+                self.addCleanup(php.close)
+                cpp = CppAdapter().start(php.chance_tape)
+                for index in prefix:
+                    name = cpp.state.action_to_string(cpp.state.current_player(), index)
+                    cpp.apply_action(name, php.apply_action(name))
+                self.assert_synced(php, cpp, f"before {action}")
+                before = php.canonical_state()
+                controller = self.decree_controller(before)
+                self.assertEqual(before["tracks"]["age"], age)
+                self.assertIsNotNone(controller)
+                cpp.apply_action(action, php.apply_action(action))
+                after = php.canonical_state()
+                self.assertEqual(after["tracks"]["age"], age + 1)
+                self.assertEqual(after["phase"], "select_start_player")
+                payment = next(n["args"]["payment"] for n in php.response["notifications"]
+                               if n["type"] == "constructWonder")
+                self.assertEqual(payment["decreeCoinReward"], age)
+                self.assertEqual(payment["decreeCoinRewardPlayerId"] - 1, controller)
+                self.assert_synced(php, cpp, f"after {action}")
+                self.assertEqual(php.reject_action(action), "illegal_action")
+                self.assertEqual(cpp.reject_action(action), "illegal_action")
+                self.assert_synced(php, cpp, "after rejected duplicate construction")
+
 
 if __name__ == "__main__":
     unittest.main()

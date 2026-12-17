@@ -360,6 +360,50 @@ void ColossusMovesBothDirectionsAndCanWinImmediately() {
   CheckRoundTrip(game, *terminal);
 }
 
+void ColossusPaysDecreeFourteenBeforeAgeChangeOrScoring() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  for (int age : {1, 2, 3}) {
+    for (open_spiel::Player actor : {0, 1}) {
+      const auto card = static_cast<std::int16_t>(age == 1 ? 1 : age == 2 ? 42 : 52);
+      auto builder = TurnBuilder(game, actor, age);
+      PlaceWonder(builder, 2, actor, false);
+      builder.SetCoins(actor, 8)
+          .SetCoins(1 - actor, 12)
+          .SetSenate(1 - actor, {1, 0, 0, 0, 0, 0}, 11)
+          .SetPlacement({duel::MaterialKind::kDecree, 14},
+                        {duel::Zone::kBoard, 11, -1, duel::kKnownToBoth,
+                         Flags({duel::MaterialFlag::kFaceUp})})
+          .SetPlacement({duel::MaterialKind::kBuilding, card},
+                        Draft(age, 1, age == 3 ? 6 : 5));
+      if (age < 3) {
+        builder.SetPlacement(
+            {duel::MaterialKind::kBuilding, 47},
+            {duel::Zone::kDraftPool, DraftPosition(age + 1, 1, age == 1 ? 5 : 6),
+             -1, duel::kKnownToNone, 0});
+      }
+      auto state = builder.BuildWithChanceLedger();
+      CheckRejectedAtomically(
+          *state, Action(generated::ActionKind::kConstructWonder, {card, 3}));
+      state->ApplyAction(
+          Action(generated::ActionKind::kConstructWonder, {card, 2}));
+      const auto& data = testing::DuelFixtureBuilder::Data(*state);
+      Check(data.players[actor].coins == 0);
+      Check(data.players[1 - actor].coins == 12 + age);
+      if (age < 3) {
+        Check(data.tracks.age == age + 1);
+        Check(data.current.kind == duel::NodeKind::kSelectStartPlayer);
+      } else {
+        // The reward turns a 5-5 tie into a 5-6 win for the controller.
+        Check(rules::CivilianScore(data, actor) == 5);
+        Check(rules::CivilianScore(data, 1 - actor) == 6);
+        Check(data.terminal ==
+              duel::TerminalResult{duel::TerminalReason::kCivilian, 1 - actor});
+      }
+      CheckRoundTrip(game, *state);
+    }
+  }
+}
+
 void GreatLighthouseProvidesOneRawResourceOnlyAfterConstruction() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   testing::DuelFixtureBuilder built(game);
@@ -882,6 +926,7 @@ void HangingGardensGrantsCoinsPointsAndOneExtraTurn() {
 int main() {
   PyramidsPaymentFoundationAndVictoryPointsAreExact();
   ColossusMovesBothDirectionsAndCanWinImmediately();
+  ColossusPaysDecreeFourteenBeforeAgeChangeOrScoring();
   GreatLighthouseProvidesOneRawResourceOnlyAfterConstruction();
   TempleOfArtemisPaysThenGrantsCoinsAndOneExtraTurn();
   MausoleumSkipsEmptyDiscardAndBuildsOnePublicCandidateForFree();

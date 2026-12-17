@@ -888,7 +888,7 @@ void FinishPendingTurn(DuelStateData& data) {
 }
 
 void ContinueWonderDraft(DuelStateData& data);
-void ResolveMilitaryStep(DuelStateData& data, Player actor,
+bool ResolveMilitaryStep(DuelStateData& data, Player actor,
                          NodeSource source);
 const generated::CanonicalAction& PendingPaymentConstructionAction(
     const DuelStateData& data);
@@ -913,8 +913,8 @@ void ContinuePending(DuelStateData& data) {
       continue;
     }
     if (next.kind == NodeKind::kResolveMilitaryStep) {
-      ResolveMilitaryStep(data, next.actor, next.source);
-      return;
+      if (ResolveMilitaryStep(data, next.actor, next.source)) return;
+      continue;
     }
     if (next.kind == NodeKind::kRevealDraftAfterConspiracyDiscard) {
       data.pending.push_back(next);
@@ -1105,7 +1105,8 @@ bool ApplyMilitary(DuelStateData& data, Player player, int amount,
   return true;
 }
 
-void ResolveMilitaryStep(DuelStateData& data, Player actor,
+// Return true only if the movement needs a player choice or ended the game.
+bool ResolveMilitaryStep(DuelStateData& data, Player actor,
                          NodeSource source) {
   SPIEL_CHECK_TRUE(IsPlayer(actor));
   const int direction = actor == data.tracks.game_start_player ? 1 : -1;
@@ -1118,12 +1119,11 @@ void ResolveMilitaryStep(DuelStateData& data, Player actor,
       if (frame.kind == NodeKind::kEndMilitaryBatch) {
         SPIEL_CHECK_EQ(frame.actor, actor);
         SPIEL_CHECK_EQ(frame.source, source);
-        ContinuePending(data);
-        return;
+        return false;
       }
     }
     SpielFatalError("Missing military batch end");
-    return;
+    return false;
   }
   data.tracks.conflict_position = static_cast<std::int8_t>(next);
   if (IsOwnedBy(data, Material(MaterialKind::kProgress, 14), actor)) {
@@ -1134,11 +1134,10 @@ void ResolveMilitaryStep(DuelStateData& data, Player actor,
   if (token && data.tracks.military_tokens[*token] ==
                    MilitaryTokenState::kAvailable) {
     data.tracks.military_tokens[*token] = MilitaryTokenState::kApplied;
-    if (BeginMilitaryTokenEffect(data, actor, *token)) return;
-    if (ApplyImmediateTerminal(data)) return;
+    if (BeginMilitaryTokenEffect(data, actor, *token)) return true;
+    if (ApplyImmediateTerminal(data)) return true;
   }
-  if (ApplyMilitaryTerminal(data)) return;
-  ContinuePending(data);
+  return ApplyMilitaryTerminal(data);
 }
 
 bool ApplyItemScalars(DuelStateData& data, Player player,
@@ -1147,6 +1146,35 @@ bool ApplyItemScalars(DuelStateData& data, Player player,
   data.players[player].coins = CoinBalance(
       static_cast<std::int64_t>(data.players[player].coins) + item.coins);
   return ApplyMilitary(data, player, item.military, source);
+}
+
+std::optional<std::int16_t> BuildingRewardDecree(generated::BuildingType type);
+
+bool ApplyConstructionMilitary(DuelStateData& data, Player player, int amount,
+                               NodeSource source,
+                               std::optional<std::int16_t> decree) {
+  const auto controller =
+      decree ? rules::DecreeController(data, *decree) : std::nullopt;
+  if (!controller) return ApplyMilitary(data, player, amount, source);
+
+  // PHP resolves the initial movement (including Poliorcetics), pays the
+  // decree, then processes Senate choices, age changes and final scoring.
+  bool interrupted = false;
+  if (amount > 0) {
+    PushMilitaryBatch(data, player, amount, source);
+    while (data.pending.back().kind == NodeKind::kResolveMilitaryStep) {
+      data.pending.pop_back();
+      if (ResolveMilitaryStep(data, player, source)) {
+        interrupted = true;
+        break;
+      }
+    }
+  }
+  auto& coins = data.players[*controller].coins;
+  coins = CoinBalance(static_cast<std::int64_t>(coins) + data.tracks.age);
+  if (amount == 0) return false;
+  if (!interrupted) ContinuePending(data);
+  return true;
 }
 
 bool ApplyBuildingScalars(DuelStateData& data, Player player,
@@ -1160,7 +1188,8 @@ bool ApplyBuildingScalars(DuelStateData& data, Player player,
   data.players[player].coins = CoinBalance(
       static_cast<std::int64_t>(data.players[player].coins) +
       building.item.coins);
-  return ApplyMilitary(data, player, military, source);
+  return ApplyConstructionMilitary(data, player, military, source,
+                                   BuildingRewardDecree(building.type));
 }
 
 bool ApplyWonderScalars(DuelStateData& data, Player player,
@@ -1172,7 +1201,8 @@ bool ApplyWonderScalars(DuelStateData& data, Player player,
   data.players[1 - player].coins = CoinBalance(std::max<std::int64_t>(
       0, static_cast<std::int64_t>(data.players[1 - player].coins) -
              wonder.opponent_coin_loss));
-  return ApplyMilitary(data, player, wonder.item.military, source);
+  return ApplyConstructionMilitary(data, player, wonder.item.military, source,
+                                   14);
 }
 
 MaterialIndex SolePublicWonder(const DuelStateData& data) {
@@ -1983,15 +2013,6 @@ std::optional<std::int16_t> BuildingRewardDecree(
   return std::nullopt;
 }
 
-void AwardDecreeCoins(DuelStateData& data, std::int16_t decree,
-                      int coins) {
-  const std::optional<Player> controller =
-      rules::DecreeController(data, decree);
-  if (!controller) return;
-  data.players[*controller].coins = CoinBalance(
-      static_cast<std::int64_t>(data.players[*controller].coins) + coins);
-}
-
 std::optional<MaterialIndex> DecreeAt(const DuelStateData& data, int chamber,
                                       int slot) {
   SPIEL_CHECK_GE(chamber, 1);
@@ -2139,10 +2160,6 @@ bool ResolveConstructedBuilding(DuelStateData& data, Player actor,
   }
   data.players[actor].coins = CoinBalance(
       static_cast<std::int64_t>(data.players[actor].coins) + dynamic_coins);
-  if (const std::optional<std::int16_t> decree =
-          BuildingRewardDecree(building.type)) {
-    AwardDecreeCoins(data, *decree, data.tracks.age);
-  }
   if (building.subtype == generated::BuildingSubtype::kPolitician) {
     const int blue =
         rules::BuiltBuildingCount(data, actor,
@@ -2388,7 +2405,6 @@ void ResolveConstructedWonder(
   }
   const bool scalars_interrupted =
       ApplyWonderScalars(data, actor, wonder, source);
-  AwardDecreeCoins(data, 14, data.tracks.age);
   if (scalars_interrupted) {
     const auto choice = std::find_if(
         data.pending.begin(), data.pending.end(), [&](const NodeFrame& node) {

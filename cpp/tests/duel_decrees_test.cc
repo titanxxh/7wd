@@ -304,6 +304,34 @@ void DecreeFourteenRewardsFreeAndTerminalWonderConstruction() {
   }
 }
 
+void ConstructionRewardsFollowPoliorceticsBeforeSenateChoices() {
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  for (int decree : {4, 14}) {
+    for (int conflict : {0, 2}) {
+      auto builder = TurnBuilder(game, 2, 31);
+      builder.SetTracks(Tracks(2, conflict))
+          .SetCoins(1, 1)
+          .SetPlacement({duel::MaterialKind::kProgress, 14},
+                        {duel::Zone::kPlayerArea, 14, 0, duel::kKnownToBoth,
+                         Flags({duel::MaterialFlag::kFaceUp})});
+      PlaceControlledDecree(builder, decree, 1);
+      PlaceWonder(builder, 2);
+      auto state = builder.BuildWithChanceLedger();
+      state->ApplyAction(
+          decree == 4 ? Action(generated::ActionKind::kConstructBuilding, {31})
+                      : Action(generated::ActionKind::kConstructWonder, {31, 2}));
+      const auto &data = testing::DuelFixtureBuilder::Data(*state);
+      // The opponent can lose only one coin before collecting two.
+      Check(data.players[1].coins == 2);
+      if (conflict == 2) {
+        Check(data.current.kind == duel::NodeKind::kPlaceInfluenceForced);
+        state->ApplyAction(Action(generated::ActionKind::kPlaceInfluence, {2}));
+        Check(testing::DuelFixtureBuilder::Data(*state).players[1].coins == 1);
+      }
+    }
+  }
+}
+
 void DecreeFourteenResolvesBeforeInfluenceWithoutRetroactiveReward() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   for (bool face_up : {true, false}) {
@@ -367,6 +395,7 @@ int main() {
   DecreeThirteenOnlyRewardsTheNormalDiscardAction();
   DecreeFourteenRewardsEveryAgeAndEitherController();
   DecreeFourteenRewardsFreeAndTerminalWonderConstruction();
+  ConstructionRewardsFollowPoliorceticsBeforeSenateChoices();
   DecreeFourteenResolvesBeforeInfluenceWithoutRetroactiveReward();
   return 0;
 }
