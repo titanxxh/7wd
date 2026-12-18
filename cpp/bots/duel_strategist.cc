@@ -1168,10 +1168,15 @@ class OpeningFight {
  public:
   static constexpr int kNobody = -1;
 
+  // Searched positions before the rest counts as no escape; the order is
+  // fixed, so the result stays deterministic.
+  static constexpr int kNodeBudget = 1 << 14;
+
   OpeningFight(const DuelStateData& data, const Facts& facts,
-               SafeCardGame& game)
+               SafeCardGame& game, int budget = kNodeBudget)
       : data_(data),
         game_(game),
+        budget_(budget),
         actor_(facts.actor),
         window_(data.may_trigger_prepared_conspiracy),
         decree_coins_(data.tracks.age) {
@@ -1312,6 +1317,10 @@ class OpeningFight {
   // Who opens next with the actor to move, or kNobody.
   int Opener() { return Search(start_, actor_, window_, true); }
 
+  // Whether the search ran out of nodes, its result then partly guessed.
+  // Within the budget the search is the same at any larger one.
+  bool Exhausted() const { return nodes_ > budget_; }
+
  private:
   static constexpr std::size_t kMaxDivinities = 6;
   static constexpr std::size_t kMaxTokens = 3;
@@ -1326,9 +1335,6 @@ class OpeningFight {
   // so four tell exactly whether one is left.
   static constexpr int kMaxDiscards = 4;
   static constexpr int kPriceless = 1000;
-  // Searched positions before the rest counts as no escape; the order is
-  // fixed, so the result stays deterministic.
-  static constexpr int kNodeBudget = 1 << 14;
 
   struct Price {
     int coins = kPriceless;
@@ -1627,7 +1633,7 @@ class OpeningFight {
     }
     const SafeCardGame::Line line = game_.Solve(state.present, state.face_up);
     // An even line leaves the mover without a safe card first.
-    if (++nodes_ > kNodeBudget) return line.length % 2 == 0 ? mover : other;
+    if (++nodes_ > budget_) return line.length % 2 == 0 ? mover : other;
     // Best for the mover: the other opens, then nobody, then itself.
     const auto rank = [other](int opener) {
       return opener == other ? 2 : opener == kNobody ? 1 : 0;
@@ -1843,6 +1849,7 @@ class OpeningFight {
 
   const DuelStateData& data_;
   SafeCardGame& game_;
+  int budget_;
   Player actor_;
   bool window_;
   int decree_coins_;
@@ -1891,10 +1898,11 @@ double RevealStakes(const Facts& facts) {
 // Age II start). A turn takes one card and a replay takes one and keeps the
 // turn. A prepared Turn of Events discards one or two cards before a main
 // action; an owned one is prepared by taking a card on a turn without
-// replay, and can be triggered from the holder's next turn on.
+// replay, and can be triggered from the holder's next turn on. The race
+// covers a full structure: Agora's Age I holds 25 cards.
 constexpr int kTurnOfEvents = 1;
 constexpr int kUnpreparedEvents = 2;
-constexpr int kRaceCards = 24;
+constexpr int kRaceCards = 25;
 constexpr int kRaceFlips = 4;
 
 int PrepareEvents(int events) {
@@ -2106,21 +2114,105 @@ std::optional<Player> LastCardTaker(const DuelStateData& data,
   return std::nullopt;
 }
 
+// Fights by what they read: the public state, which any player's knowledge
+// holds, and each player's Turn of Events and Property Fraud, the only
+// private information they use (the face-down cards' identities never
+// count). Belief worlds differ in what is hidden, so they share fights. A
+// result comes from a fresh search, so it is the same cached or not.
+struct FightKey {
+  std::uint64_t knowledge = 0;
+  int extra = 0;
+  bool operator==(const FightKey&) const = default;
+};
+
+struct FightKeyHash {
+  std::size_t operator()(const FightKey& key) const {
+    return std::hash<std::uint64_t>{}(key.knowledge * 0x9E3779B97F4A7C15ULL ^
+                                      static_cast<std::uint64_t>(key.extra));
+  }
+};
+
+FightKey MakeFightKey(const DuelState& state, const DuelStateData& data,
+                      const Facts& facts, Player reader) {
+  int extra = reader;
+  const auto put = [&extra](bool flag) {
+    extra = (extra << 1) | (flag ? 1 : 0);
+  };
+  for (Player player = 0; player < 2; ++player) {
+    put(facts.turn_of_events[player]);
+    put(facts.unprepared_turn_of_events[player]);
+    put(facts.property_fraud[player]);
+    put(facts.unprepared_property_fraud[player]);
+  }
+  put(facts.actor == 1);
+  put(data.may_trigger_prepared_conspiracy);
+  return {KnowledgeHash(state, reader), extra};
+}
+
+// Searched positions under which a fight is cheaper to search than to look
+// up.
+constexpr int kQuickFightBudget = 1 << 10;
+constexpr std::size_t kFightCacheLimit = 1 << 16;
+
+// Openers by fight, kept for the thread's later searches.
+using FightCache = std::unordered_map<FightKey, int, FightKeyHash>;
+thread_local FightCache fight_cache;
+// Tests send every fight through the cache.
+thread_local bool skip_quick_fight = false;
+
+void FileFight(const FightKey& key, int opener) {
+  if (fight_cache.size() >= kFightCacheLimit) fight_cache.clear();
+  fight_cache.emplace(key, opener);
+}
+
+// Who opens the structure next (OpeningFight::kNobody when nobody has to),
+// or nothing outside a player's turn with a face-down card left. `state`,
+// when given, files the result for later evaluations.
+std::optional<int> Opener(const DuelStateData& data, const Facts& facts,
+                          const DuelState* state, Player viewer) {
+  if (!facts.player_turn || facts.available_face_up.empty() ||
+      facts.hidden_cards == 0) {
+    return std::nullopt;
+  }
+  if (!skip_quick_fight) {
+    // A search done within the small budget is the full one, step by step.
+    SafeCardGame game(data, facts);
+    OpeningFight fight(data, facts, game, kQuickFightBudget);
+    const int opener = fight.Opener();
+    if (!fight.Exhausted()) return opener;
+  }
+  // Either player's knowledge holds the public state: worlds of one search
+  // share its player's, so a result is filed under both.
+  std::array<std::optional<FightKey>, 2> keys;
+  if (state != nullptr) {
+    for (const Player reader : {viewer, 1 - viewer}) {
+      keys[reader] = MakeFightKey(*state, data, facts, reader);
+      if (const auto found = fight_cache.find(*keys[reader]);
+          found != fight_cache.end()) {
+        const int opener = found->second;
+        if (reader != viewer) FileFight(*keys[viewer], opener);
+        return opener;
+      }
+    }
+  }
+  SafeCardGame game(data, facts);
+  OpeningFight fight(data, facts, game);
+  const int opener = fight.Opener();
+  if (state != nullptr) {
+    for (const std::optional<FightKey>& key : keys) FileFight(*key, opener);
+  }
+  return opener;
+}
+
 // Returns +1 if `player` is not the one forced to open the structure next,
 // -1 if they are, 0 if nobody is (no face-down card is left, or all of them
 // get revealed with the turn kept). Whoever runs out of safe cards first must
 // open, unless the opening fight hands the obligation back.
 double OpeningBurden(const DuelStateData& data, const Facts& facts,
-                     Player player) {
-  if (!facts.player_turn || facts.available_face_up.empty() ||
-      facts.hidden_cards == 0) {
-    return 0;
-  }
-  SafeCardGame game(data, facts);
-  OpeningFight fight(data, facts, game);
-  const int opener = fight.Opener();
-  if (opener == OpeningFight::kNobody) return 0;
-  return opener == player ? -1.0 : 1.0;
+                     const DuelState* state, Player player) {
+  const std::optional<int> opener = Opener(data, facts, state, player);
+  if (!opener || *opener == OpeningFight::kNobody) return 0;
+  return *opener == player ? -1.0 : 1.0;
 }
 
 // ---------------------------------------------------------------------------
@@ -2367,7 +2459,8 @@ double CardAccessValue(const DuelStateData& data, const Facts& facts,
 // Assembly.
 // ---------------------------------------------------------------------------
 
-EvaluationBreakdown Evaluate(const DuelStateData& data, Player player) {
+EvaluationBreakdown Evaluate(const DuelStateData& data, Player player,
+                             const DuelState* state) {
   EvaluationBreakdown value;
   const Player other = 1 - player;
   if (data.terminal.reason != TerminalReason::kNone &&
@@ -2434,7 +2527,7 @@ EvaluationBreakdown Evaluate(const DuelStateData& data, Player player) {
   value.tempo = holding * (FlipHoldingValue(flips[player].reach) -
                            FlipHoldingValue(flips[other].reach)) +
                 AgeValue({1.5, 2.0, 3.0}, age) *
-                    OpeningBurden(data, facts, player);
+                    OpeningBurden(data, facts, state, player);
   if (facts.player_turn) {
     value.tempo += facts.actor == player ? 1.0 : -1.0;
   }
@@ -2451,12 +2544,16 @@ EvaluationBreakdown StrategistEvaluator::EvaluateState(
   if (player != 0 && player != 1) {
     throw std::invalid_argument("strategist player must be zero or one");
   }
-  return Evaluate(Data(state), player);
+  return Evaluate(Data(state), player, &state);
 }
 
 bool StrategistEvaluator::HasImmediateWinPotential(const DuelState& state,
                                                    Player player) const {
   return DefaultDuelHeuristic().HasImmediateWinPotential(state, player);
 }
+
+std::size_t StrategistFightCacheSizeForTesting() { return fight_cache.size(); }
+
+void StrategistSkipQuickFightForTesting(bool skip) { skip_quick_fight = skip; }
 
 }  // namespace open_spiel::seven_wonders_duel

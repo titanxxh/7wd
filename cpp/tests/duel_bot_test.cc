@@ -2550,6 +2550,28 @@ void CheckStrategistEvaluator(
   Check(last_cards(3, {}, {}) == 3.0);
   Check(last_cards(3, {4}, {8}) == -3.0);
   Check(last_cards(3, {4, 10}, {8}) == 3.0);
+  // The full Agora Age I structure: 25 cards, the mover taking the odd ones
+  // and so the last; 24 leave the last to the opponent.
+  const auto agora_age_one = [&](int cards) {
+    auto builder = TurnBuilder(game, 0, 1);
+    constexpr std::array<std::array<int, 7>, 5> kColumns{{
+        {5, 7, 9}, {4, 6, 8, 10}, {3, 5, 7, 9, 11},
+        {2, 4, 6, 8, 10, 12}, {1, 3, 5, 7, 9, 11, 13}}};
+    int placed = 0;
+    for (int row = 1; row <= 5 && placed < cards; ++row) {
+      for (int slot = 0; slot < row + 2 && placed < cards; ++slot) {
+        ++placed;
+        builder.SetPlacement(
+            {duel::MaterialKind::kBuilding,
+             static_cast<std::int16_t>(placed)},
+            Draft(1, row, kColumns[row - 1][slot]));
+      }
+    }
+    Check(placed == cards);
+    return race_military(builder);
+  };
+  Check(agora_age_one(25) == 3.0);
+  Check(agora_age_one(24) == -3.0);
   // Removing conspiracies change the count before a later main action (the
   // fixture's mover can no longer trigger on this turn). Four cards: the
   // opponent takes the last, unless the mover's Turn of Events (11) discards
@@ -3223,6 +3245,47 @@ void CheckStrategistEvaluator(
     Check(opening_tempo(*triggering(builder)) == 7.0);
     Check(opening_tempo(*builder.Build()) == 5.0);
   }
+  // The opponent cannot tell that prepared Turn of Events from a Coup (6)
+  // or a Blackmail (2). Through the cache, the Coup and Blackmail worlds
+  // share one fight (under the opponent's key, which the mover's Blackmail
+  // reading then files under its own), and the Turn of Events world, which
+  // opens differently, does not take theirs.
+  {
+    const auto world = [&](int id) {
+      auto builder = two_safe();
+      prepare(builder, id, 0);
+      return triggering(builder);
+    };
+    const std::unique_ptr<duel::DuelState> events = world(11);
+    const std::unique_ptr<duel::DuelState> coup = world(6);
+    const std::unique_ptr<duel::DuelState> blackmail = world(2);
+    Check(duel::KnowledgeHash(*events, 1) == duel::KnowledgeHash(*coup, 1));
+    Check(duel::KnowledgeHash(*coup, 1) ==
+          duel::KnowledgeHash(*blackmail, 1));
+    Check(duel::KnowledgeHash(*coup, 0) !=
+          duel::KnowledgeHash(*blackmail, 0));
+    const auto tempo = [&](const duel::DuelState& state,
+                           open_spiel::Player viewer) {
+      return evaluator.EvaluateState(state, viewer).tempo;
+    };
+    const double events_tempo = tempo(*events, 1);
+    const double coup_tempo = tempo(*coup, 1);
+    const double blackmail_tempo = tempo(*blackmail, 1);
+    const double blackmail_mover = tempo(*blackmail, 0);
+    Check(events_tempo != coup_tempo);
+    std::thread worker([&] {
+      duel::StrategistSkipQuickFightForTesting(true);
+      Check(tempo(*coup, 1) == coup_tempo);
+      Check(duel::StrategistFightCacheSizeForTesting() == 2);
+      Check(tempo(*blackmail, 1) == blackmail_tempo);
+      Check(duel::StrategistFightCacheSizeForTesting() == 2);
+      Check(tempo(*blackmail, 0) == blackmail_mover);
+      Check(duel::StrategistFightCacheSizeForTesting() == 3);
+      Check(tempo(*events, 1) == events_tempo);
+      Check(duel::StrategistFightCacheSizeForTesting() == 5);
+    });
+    worker.join();
+  }
   // Each discard reveals what it uncovers at once: without a safe card the
   // mover discards (5,5), takes the revealed (4,4) and leaves the opponent
   // to open.
@@ -3739,7 +3802,7 @@ void CheckStrategistBot(const duel::DuelState& turn,
                         const duel::DuelState& terminal) {
   duel::StrategistBot strategist;
   Check(duel::kStrategistToken == "strategist:v1");
-  Check(duel::StrategistPolicyHash() == "e9431cdb2b4dbcca");
+  Check(duel::StrategistPolicyHash() == "82d144ee5cc3fbdc");
   Check(duel::StrategistPolicyId() != duel::GreedyPolicyId());
   Check(duel::StrategistPolicyId() != duel::OneStepPolicyId());
   CheckThrows([&] { static_cast<void>(strategist.Step(chance)); });
@@ -3778,6 +3841,84 @@ std::vector<nlohmann::json> PredictedResponses(const std::string& verbose) {
   }
   Check(!responses.empty());
   return responses;
+}
+
+// Every opening fight sent through the thread's cache gives what a fresh
+// search gives, over the belief worlds of each decision of eight seeded
+// games: worlds of one player's knowledge share fights.
+void CheckStrategistFightCache(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  std::vector<std::unique_ptr<duel::DuelState>> states;
+  for (std::uint64_t root = 7101; root <= 7108; ++root) {
+    std::uint64_t chance_seed = root;
+    std::uint64_t action_seed = root + 1000000;
+    std::unique_ptr<open_spiel::State> state = game->NewInitialState();
+    while (!state->IsTerminal()) {
+      open_spiel::Action action;
+      if (state->IsChanceNode()) {
+        const open_spiel::ActionsAndProbs outcomes =
+            state->ChanceOutcomes();
+        action = outcomes[Next(chance_seed) % outcomes.size()].first;
+      } else {
+        states.emplace_back(
+            dynamic_cast<duel::DuelState*>(state->Clone().release()));
+        const std::vector<open_spiel::Action> legal =
+            state->LegalActions();
+        action = legal[Next(action_seed) % legal.size()];
+      }
+      state->ApplyAction(action);
+    }
+  }
+  Check(states.size() > 200);
+  // The search samples worlds for the player to move and reads them from
+  // both sides.
+  struct World {
+    std::unique_ptr<duel::DuelState> state;
+    open_spiel::Player viewer;
+  };
+  std::vector<World> worlds;
+  const duel::DuelBeliefSampler sampler;
+  for (const auto& state : states) {
+    for (duel::WeightedWorld& world :
+         sampler.Sample(*state, state->CurrentPlayer(), 4)) {
+      for (open_spiel::Player viewer = 0; viewer < 2; ++viewer) {
+        worlds.push_back(
+            {std::unique_ptr<duel::DuelState>(dynamic_cast<duel::DuelState*>(
+                 world.state->Clone().release())),
+             viewer});
+      }
+    }
+  }
+  Check(worlds.size() > 4 * states.size());
+  const duel::StrategistEvaluator evaluator;
+  const auto values = [&](const World& world) {
+    const duel::EvaluationBreakdown value =
+        evaluator.EvaluateState(*world.state, world.viewer);
+    return std::array<double, 2>{value.tempo, value.Total()};
+  };
+  std::vector<std::array<double, 2>> fresh(worlds.size());
+  for (std::size_t index = 0; index < worlds.size(); ++index) {
+    std::thread worker([&] {
+      Check(duel::StrategistFightCacheSizeForTesting() == 0);
+      fresh[index] = values(worlds[index]);
+    });
+    worker.join();
+  }
+  std::vector<std::array<double, 2>> warm(worlds.size());
+  std::size_t filed = 0;
+  std::thread worker([&] {
+    duel::StrategistSkipQuickFightForTesting(true);
+    for (std::size_t index = worlds.size(); index-- > 0;) {
+      static_cast<void>(values(worlds[index]));
+    }
+    for (std::size_t index = 0; index < worlds.size(); ++index) {
+      warm[index] = values(worlds[index]);
+    }
+    filed = duel::StrategistFightCacheSizeForTesting();
+  });
+  worker.join();
+  Check(filed > 0);
+  Check(warm == fresh);
 }
 
 // Strategist and OneStep share the process-level search caches, which keep
@@ -4317,6 +4458,7 @@ int main(int argc, char **argv) {
   CheckStrategistEvaluator(game);
   CheckStrategistBot(*one_step_turn, *chance, *win);
   CheckStrategistCacheIsolation(game);
+  CheckStrategistFightCache(game);
 
   const std::unique_ptr<duel::DuelState> guaranteed_threat =
       HiddenExtraTurnScienceThreat(game, false);
