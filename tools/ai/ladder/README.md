@@ -1,4 +1,4 @@
-# 无搜索自博弈与陪练阶梯
+# 自博弈与陪练阶梯
 
 在 ARM64 DGX Spark 的仓库根目录运行。脚本使用本地工作区和
 `seven-wonders-duel-dgx:25.11-v1`，无需宿主 Python 虚拟环境。
@@ -321,3 +321,52 @@ model, adam, row, history = trial.restore(schedule, "cuda")
 tools/ai/run_ladder_dgx.sh python -B -m unittest -v tools.ai.tests.test_ladder_terminal_heads
 tools/ai/run_ladder_dgx.sh python -B -m unittest discover -v -s tools/ai/tests -p 'test_ladder*.py'
 ```
+
+## S3a 冻结 704 的搜索评测
+
+沿用[搜索规格](../../../docs/specs/ai-training/2026-12-16-restart-fast-selfplay-ladder.md#s3搜索反哺)。
+`tools.ai.ladder.s3a` 读取原 704，在内存中核对导出、断点、历史权重和里程碑。
+各阶段只写独立的 `/out`，已存在的阶段目录会阻止覆盖。复现时应使用新的输出目录。
+不要传给训练入口或写回原记分表。
+
+```bash
+dgx=tools/ai/run_ladder_dgx.sh
+export DUEL_DGX_CPUSET=0-3,5-13,15-19
+export DUEL_DGX_OUTPUT_DIR="$PWD/artifacts/restart-s3"
+sha256sum --quiet -c artifacts/restart-s1/milestone.sha256 artifacts/restart-s2/milestone.sha256 \
+  artifacts/restart-s2/resume-602-b3d8930/frozen-704.sha256
+"$dgx" build
+"$dgx" ctest --test-dir /workspace/build --no-tests=error -R '^duel_ladder_search_test$' --output-on-failure
+"$dgx" python -B -m unittest -v tools.ai.tests.test_ladder_s3a
+"$dgx" ctest --test-dir /workspace/build --no-tests=error --parallel 4 --output-on-failure
+"$dgx" python -B -m unittest discover -v -s tools/ai/tests -p 'test_ladder*.py'
+"$dgx" python -B -u -m tools.ai.ladder.s3a verify
+```
+
+`verify` 重放 64 局，逐根对照旧信念采样器，复跑比对轨迹，再关搜索与 704 导出对照。
+确认检查通过、CPU 和 GPU 空闲后，再单独执行一次吞吐验收。
+
+```bash
+"$dgx" python -B -u -m tools.ai.ladder.s3a throughput
+```
+
+双边搜索按 192、384、512 的顺序选批宽，锁定后热身 128 局，连续计时三轮各 512 局。
+查看 `pilot/throughput/result.json`。只有 `passed` 为真才能依次执行以下命令。
+其他重任务与测量重叠时，这份计时不能用于验收。
+
+```bash
+"$dgx" python -B -u -m tools.ai.ladder.s3a evaluate
+"$dgx" python -B -u -m tools.ai.ladder.s3a diagnose
+```
+
+- `evaluations/search-bare/` 比较同一份 704 权重的两种走法，共 764 个 Development 开局换座。
+  两组 `*-strategist/` 只用前 64 个开局，报告同开局、同席差值，不参与晋级。
+- 每组的 `games.jsonl` 按局保存真实机会与行动、根统计和模拟。局内 `rows` 按决策顺序排列，
+  `trials` 按模拟序号排列，每项依次为世界下标、路径动作、选择深度、停止原因
+  （0 终局、1 一步胜、2 新节点、3 深度上限）、估值席位、回报及可选抽检叶 logits。
+  `target`、`N` 和实际 `action` 含义各异。强制和一步胜根均无模拟。
+- `timing.jsonl` 与 `run.json` 分别记录逐局计时和整组吞吐。`queue_ns` 是各行从就绪到
+  本批开始打包的等待总和，除以 `queued_rows` 得到均值。与工作线程耗时重叠。
+  `audit.json` 记录独立重放、抽检和轨迹摘要。每组评测另存 `paired.json`。
+- `diagnosis/` 保留旧题来源哈希、每次实走、逐题统计和主比较的收尾机会。
+  每题的 32 次重复共享开局，两面共用策略随机字。诊断结束即停，S3b 另行评审。

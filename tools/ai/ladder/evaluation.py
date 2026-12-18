@@ -28,7 +28,7 @@ def paired_interval(pairs):
     return np.quantile(samples.mean(axis=1), [0.025, 0.975]).tolist()
 
 
-def summarize(games, root_count):
+def paired_scores(games, root_count):
     if not 0 < root_count <= ROOTS or len(games) != 2 * root_count:
         raise ValueError("incomplete evaluation")
     for index, game in enumerate(games):
@@ -52,7 +52,7 @@ def summarize(games, root_count):
     reasons = Counter(g["terminal_reason"] for g in games)
     outcomes = Counter((g["terminal_reason"], g["candidate_score"]) for g in games)
     lower, upper = paired_interval(scores)
-    stats = {
+    return {
         "domain": DOMAIN,
         "first_root": FIRST_ROOT,
         "roots": root_count,
@@ -66,8 +66,12 @@ def summarize(games, root_count):
         "terminal_wdl": {name: [outcomes[name, s] for s in (1, 0.5, 0)] for name in TERMINALS},
         "terminal_rates": {name: reasons[name] / len(games) for name in TERMINALS},
         "mean_difference": sum(g["candidate_score_difference"] for g in games) / len(games),
-        "mean_game_ms": sum(g["game_ns"] for g in games) / len(games) / 1e6,
     }
+
+
+def summarize(games, root_count):
+    stats = paired_scores(games, root_count)
+    stats["mean_game_ms"] = sum(g["game_ns"] for g in games) / len(games) / 1e6
     for side, field in (("candidate", "decision_ns"), ("opponent", "opponent_decision_ns")):
         ms = np.array([dt for g in games for dt in g[field]]) / 1e6
         stats[side + "_decision_ms"] = {

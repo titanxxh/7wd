@@ -39,6 +39,8 @@ target_sources(
   pyspiel
   PRIVATE
     cpp/ai/duel_ladder.cc
+    cpp/ai/ladder_search.cc
+    cpp/ai/ladder_search_batch.cc
     cpp/bots/duel_bot_registration.cc
     cpp/bots/duel_bots.cc
     cpp/bots/duel_heuristic.cc
@@ -116,6 +118,17 @@ add_duel_test(duel_belief_test cpp/tests/duel_belief_test.cc)
 target_sources(
   duel_belief_test
   PRIVATE
+    cpp/testing/duel_subgame.cc
+    cpp/testing/duel_subgame_fixtures.cc
+)
+add_duel_test(duel_ladder_search_test cpp/tests/ladder_search_test.cc)
+target_sources(
+  duel_ladder_search_test
+  PRIVATE
+    cpp/ai/ladder_search.cc
+    cpp/bots/duel_bots.cc
+    cpp/bots/duel_heuristic.cc
+    cpp/bots/duel_strategist.cc
     cpp/testing/duel_subgame.cc
     cpp/testing/duel_subgame_fixtures.cc
 )
