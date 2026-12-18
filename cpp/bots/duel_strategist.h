@@ -16,7 +16,7 @@ namespace open_spiel::seven_wonders_duel {
 // player's point of view; the weights are hand-set from that methodology.
 class StrategistEvaluator final : public DuelEvaluator {
  public:
-  static constexpr std::string_view kVersion = "strategist-eval:v5";
+  static constexpr std::string_view kVersion = "strategist-eval:v6";
 
   EvaluationBreakdown EvaluateState(const DuelState& state,
                                     Player player) const override;

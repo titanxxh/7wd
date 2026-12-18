@@ -2657,6 +2657,42 @@ void CheckStrategistEvaluator(
         Action(generated::ActionKind::kSkipDiscardAvailableCard, {}));
     Check(military(*state) == -3.0);
   }
+  // At a trigger-window node (fixtures only: the engine opens the window at
+  // the turn node) the window is still open: two cards, and Turn of Events
+  // discards one.
+  {
+    auto builder = race_builder(2, {}, {});
+    prepare(builder, 11, 0);
+    builder.SetCurrent({duel::NodeKind::kTriggerPreparedConspiracy, 0})
+        .SetPending({{duel::NodeKind::kPlayerTurn, 0}});
+    Check(race_military(builder) == 3.0);
+  }
+  // A construction waiting for its payment plan has taken its card: of
+  // three, the mover still takes the last. Decree 5 lets the mover ignore
+  // the coins or the clay of the yellow card 39; the opponent's clay
+  // (building 3) makes both plans cost 3, and its Economy makes the mover
+  // choose. Age I cards have one cost symbol, so the fixture borrows an
+  // Age II card.
+  {
+    auto builder = TurnBuilder(game, 0, 1);
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 39}, Draft(1, 5, 1))
+        .SetPlacement({duel::MaterialKind::kBuilding, 5}, Draft(1, 5, 3))
+        .SetPlacement({duel::MaterialKind::kBuilding, 7}, Draft(1, 5, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 3}, Owned(3, 1, true))
+        .SetSenate(0, {1, 0, 0, 0, 0, 0}, 11)
+        .SetSenate(1, {0, 0, 0, 0, 0, 0}, 12)
+        .SetPlacement(
+            {duel::MaterialKind::kDecree, 5},
+            {duel::Zone::kBoard, 11, -1, duel::kKnownToBoth,
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)})
+        .SetPlacement({duel::MaterialKind::kProgress, 3}, Owned(3, 1));
+    std::unique_ptr<duel::DuelState> state = builder.Build();
+    Check(military(*state) == 3.0);
+    state->ApplyAction(
+        Action(generated::ActionKind::kConstructBuilding, {39}));
+    Check(state->CurrentNodeKind() == duel::NodeKind::kChoosePaymentPlan);
+    Check(military(*state) == 3.0);
+  }
   // Curia Julia (13) triggers an unprepared conspiracy at once: built with
   // one of three cards, it leaves two for the extra turn, and an unprepared
   // Turn of Events discards one of them right away.
@@ -2770,6 +2806,28 @@ void CheckStrategistEvaluator(
                   evaluator.EvaluateState(*state, 1));
     Check(evaluator.EvaluateState(*state, 0).tempo == 2.5);
   }
+  // Taking a revealed card can free a face-up card below it, which is one
+  // more safe card. (4,6) is the only safe card now; (5,9) would uncover the
+  // hidden (4,8). Once (4,6) is gone the opponent takes (3,5), whose hidden
+  // (2,6) stays under (3,7), and the mover must open: an opening burden of
+  // 1.5 against the mover bonus 1.
+  {
+    auto builder = TurnBuilder(game, 0, 1);
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(1, 5, 9))
+        .SetPlacement({duel::MaterialKind::kBuilding, 3},
+                      {duel::Zone::kDraftPool, 1408, -1, duel::kKnownToNone,
+                       0})
+        .SetPlacement({duel::MaterialKind::kBuilding, 5}, Draft(1, 4, 6))
+        .SetPlacement({duel::MaterialKind::kBuilding, 7}, Draft(1, 3, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 9}, Draft(1, 3, 7))
+        .SetPlacement({duel::MaterialKind::kBuilding, 11},
+                      {duel::Zone::kDraftPool, 1206, -1, duel::kKnownToNone,
+                       0});
+    const std::unique_ptr<duel::DuelState> state = builder.Build();
+    CheckOpposite(evaluator.EvaluateState(*state, 0),
+                  evaluator.EvaluateState(*state, 1));
+    Check(evaluator.EvaluateState(*state, 0).tempo == -0.5);
+  }
 
   // Reveal-order flips. Wonders 4, 8, 10 and 11 play again; wonder 1 does not.
   const auto place_wonders = [](testing::DuelFixtureBuilder& builder,
@@ -2781,10 +2839,23 @@ void CheckStrategistEvaluator(
       builder.SetPlacement(
           {duel::MaterialKind::kWonder, static_cast<std::int16_t>(id)},
           Owned(position++, player, constructed));
+      if (constructed) {
+        // A constructed wonder sits on a foundation card (60 + its id).
+        builder.SetPlacement(
+            {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(60 + id)},
+            {duel::Zone::kWonderFoundation, static_cast<std::int16_t>(id),
+             static_cast<std::int8_t>(player), duel::kKnownToBoth,
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+      }
     }
   };
-  // In the opening fixture the opponent is hooked. Equal ready flips cancel;
-  // a second play-again lets the opponent hand the opening back.
+  // A play-again wonder built with an unsafe card reveals before its extra
+  // turn, so its builder takes the revealed card. In the opening fixture one
+  // play-again takes the opening from a player without one. With one each,
+  // the mover's safe card makes the opponent spend wonder 8 on (5,9) and
+  // (4,10), the mover then spends wonder 4 on (5,7) and (4,6), nothing is
+  // left face-down and nobody opens (mover bonus 1). A second play-again
+  // only counts as held (3 per flip value in Age I).
   const auto flip_opening = [&](std::initializer_list<int> own,
                                 std::initializer_list<int> theirs) {
     auto builder = opening_builder;
@@ -2792,14 +2863,16 @@ void CheckStrategistEvaluator(
     place_wonders(builder, 1, theirs);
     return builder.Build();
   };
-  Check(evaluator.EvaluateState(*flip_opening({4}, {8}), 0).tempo == 2.5);
+  Check(evaluator.EvaluateState(*flip_opening({}, {8}), 0).tempo == -3.5);
+  Check(evaluator.EvaluateState(*flip_opening({4}, {8}), 0).tempo == 1.0);
   const duel::EvaluationBreakdown outflipped =
       evaluator.EvaluateState(*flip_opening({4}, {8, 10}), 0);
   CheckOpposite(outflipped,
                 evaluator.EvaluateState(*flip_opening({4}, {8, 10}), 1));
-  Check(outflipped.tempo < 0);
-  Check(evaluator.EvaluateState(*flip_opening({4, 10}, {8}), 0).tempo >
-        2.5);
+  Check(std::abs(outflipped.tempo + 0.8) < 1e-9);
+  Check(std::abs(
+            evaluator.EvaluateState(*flip_opening({4, 10}, {8}), 0).tempo -
+            2.8) < 1e-9);
 
   // Holding flips: the last one is worth the most and each further one
   // less (the structure holds one safe card, so no opening is at stake).
@@ -2903,7 +2976,7 @@ void CheckStrategistEvaluator(
     auto builder = TurnBuilder(game, 0, 2);
     builder.SetCoins(1, 0)
         .SetPlacement({duel::MaterialKind::kBuilding, 30},
-                      {duel::Zone::kDiscard, 1, -1, duel::kKnownToBoth,
+                      {duel::Zone::kDiscard, 30, -1, duel::kKnownToBoth,
                        static_cast<duel::MaterialFlags>(
                            duel::MaterialFlag::kFaceUp)})
         .SetPlacement(
@@ -2939,8 +3012,8 @@ void CheckStrategistEvaluator(
   Check(crowded(12) == crowded(1));
 
   // A prepared Turn of Events discards cards before the main action, so it
-  // is a flip. Property Fraud builds a row-1 card, which covers nothing, so
-  // it never hands the opening back.
+  // is a flip. Property Fraud builds a face-up row-1 card, so it counts only
+  // while there is one.
   const auto prepared_conspiracy = [&](int id, bool prepared) {
     auto builder = TurnBuilder(game, 0, 2);
     if (prepared) {
@@ -2957,6 +3030,22 @@ void CheckStrategistEvaluator(
   };
   Check(prepared_conspiracy(11, true) > prepared_conspiracy(11, false));
   Check(prepared_conspiracy(7, true) == prepared_conspiracy(7, false));
+  {
+    const auto last_row_fraud = [&](bool prepared) {
+      auto builder = TurnBuilder(game, 0, 2);
+      builder.SetPlacement({duel::MaterialKind::kBuilding, 2}, Draft(2, 1, 7));
+      if (prepared) {
+        prepare(builder, 7, 0);
+      } else {
+        builder.SetPlacement({duel::MaterialKind::kConspiracy, 7},
+                             {duel::Zone::kPlayerArea, 1, 0,
+                              duel::KnownToPlayer(0), 0});
+      }
+      return evaluator.EvaluateState(*with_card(builder, 2), 0).tempo;
+    };
+    Check(last_row_fraud(true) > last_row_fraud(false));
+    Check(last_row_fraud(false) > prepared_conspiracy(7, false));
+  }
 
   // Offering tokens can be combined on one activation: tokens of 2 and 3
   // bring a printed 8 down to the 3 coins the player has.
@@ -3110,17 +3199,43 @@ void CheckStrategistEvaluator(
     prepare(builder, 11, 1);
     Check(opening_tempo(*builder.Build()) > 3.0);
   }
-  // A Turn of Events the mover can trigger now hands the opening back; once
-  // the trigger window has passed it waits for a later turn.
+  // Age II with two safe cards and nothing to reveal yet: (5,7) and (5,9)
+  // cover the face-up (4,8), which alone covers the hidden (3,7). The mover
+  // takes one and the opponent the other, so the mover is hooked.
+  const auto two_safe = [&] {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 7))
+        .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(2, 5, 9))
+        .SetPlacement({duel::MaterialKind::kBuilding, 5}, Draft(2, 4, 8))
+        .SetPlacement({duel::MaterialKind::kBuilding, 7},
+                      {duel::Zone::kDraftPool, 2307, -1, duel::kKnownToNone,
+                       0});
+    return builder;
+  };
+  // A Turn of Events the mover can trigger now discards a safe card and
+  // hands the opening back (mover bonus 1, burden 2, one flip held 4). Once
+  // the trigger window has passed the mover waits with a safe card; on its
+  // next turn the discard of (4,8) reveals the last face-down card (3,7)
+  // before its main action, so nobody has to open (burden 0).
+  {
+    auto builder = two_safe();
+    prepare(builder, 11, 0);
+    Check(opening_tempo(*triggering(builder)) == 7.0);
+    Check(opening_tempo(*builder.Build()) == 5.0);
+  }
+  // Each discard reveals what it uncovers at once: without a safe card the
+  // mover discards (5,5), takes the revealed (4,4) and leaves the opponent
+  // to open.
   {
     auto builder = opening_two();
     prepare(builder, 11, 0);
     Check(opening_tempo(*triggering(builder)) == 7.0);
-    Check(opening_tempo(*builder.Build()) == 3.0);
   }
   // With six wonders built, the hooked mover takes the last slot with a
-  // play-again wonder and the opponent's wonder is gone; a divinity both
-  // can pay for evens it out again.
+  // play-again wonder, which removes the opponent's wonder 8. Its card
+  // reveals a face-down one before the extra turn, the mover takes that new
+  // safe card, and the opponent must open; with a divinity it can pay for,
+  // the opponent passes instead and the mover opens.
   const auto last_slot = [&](bool divinity) {
     auto builder = opening_two();
     place_wonders(builder, 0, {1, 2, 3}, true);
@@ -3133,25 +3248,42 @@ void CheckStrategistEvaluator(
   };
   Check(last_slot(false) == 3.0);
   Check(last_slot(true) == -1.0);
-  // Isis denial: with only play-again wonders left, Isis builds one from
-  // the discard pile and keeps the turn. The mover pays 3 for it, keeps the
-  // opponent from passing with it, and then triggers Turn of Events on the
-  // extra turn.
-  {
+  // Without a safe card, a wonder that does not play again would open and
+  // hand over, so the hooked mover cannot build its wonder 1 as the seventh
+  // to remove the opponent's play-again wonder 8.
+  const auto no_safe_card = [&](bool wonder) {
+    auto builder = opening_two();
+    builder.SetCoins(0, 11).SetCoins(1, 8);
+    place_wonders(builder, 0, {2, 6, 3}, true);
+    place_wonders(builder, 1, {9, 12, 14}, true);
+    if (wonder) {
+      builder.SetPlacement({duel::MaterialKind::kWonder, 1}, Owned(4, 0));
+    }
+    builder.SetPlacement({duel::MaterialKind::kWonder, 8}, Owned(8, 1));
+    return opening_tempo(*builder.Build());
+  };
+  Check(no_safe_card(true) == no_safe_card(false));
+  Check(no_safe_card(true) < 0);
+  // Isis builds wonder 4 from the discard pile for the mover's 3 coins and
+  // keeps the turn; only wonder 4's 12 coins pay for wonder 8, whose card
+  // (5,5) reveals (4,4) before the extra turn, and the mover takes it,
+  // leaving the opponent to open. The Sphinx (10) at the same price brings
+  // no coins, and the mover opens.
+  const auto isis_coins = [&](int wonder) {
     auto builder = opening_two();
     builder.SetCoins(0, 3).SetCoins(1, 8)
         .SetPlacement({duel::MaterialKind::kBuilding, 30},
-                      {duel::Zone::kDiscard, 1, -1, duel::kKnownToBoth,
+                      {duel::Zone::kDiscard, 30, -1, duel::kKnownToBoth,
                        static_cast<duel::MaterialFlags>(
                            duel::MaterialFlag::kFaceUp)});
     in_pantheon(builder, 11, 6);
-    place_wonders(builder, 0, {4, 8});
+    place_wonders(builder, 0, {wonder, 8});
     place_wonders(builder, 1, {1});
-    prepare(builder, 11, 0);
-    Check(opening_tempo(*builder.Build()) > 3.0);
-  }
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(isis_coins(4) - isis_coins(10) - 4.0) < 1e-9);
   const duel::MaterialPlacement discarded{
-      duel::Zone::kDiscard, 1, -1, duel::kKnownToBoth,
+      duel::Zone::kDiscard, 30, -1, duel::kKnownToBoth,
       static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)};
   // Means pay their coins inside the fight. The hooked mover has 3 coins:
   // divinity 6 at space 6 pays it 12 and Astarte (4) 7 Astarte coins, so
@@ -3169,18 +3301,12 @@ void CheckStrategistEvaluator(
   Check(paid(6) == 3.0);
   Check(paid(4) == 3.0);
   Check(paid(3) == -1.0);
-  // The player not hooked moves too. Here (5,9) covers nothing, so the
-  // mover takes it and the opponent is hooked; the opponent would pass with
-  // Isis, building its wonder 1 from the discard pile. With 3 coins the
-  // mover takes Isis first, building its play-again wonder 4 and keeping
-  // the turn; with 2 it cannot. The holding values do not change.
-  const auto isis_first = [&](int coins) {
+  // Age II with a safe card: (5,9) covers nothing, so the mover takes it
+  // and the opponent is hooked; (5,5) uncovers the hidden (4,4).
+  const auto one_safe = [&] {
     auto builder = TurnBuilder(game, 0, 2);
-    builder.SetCoins(0, coins)
-        .SetCoins(1, 8)
-        .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5))
-        .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(2, 5, 9))
-        .SetPlacement({duel::MaterialKind::kBuilding, 30}, discarded);
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(2, 5, 9));
     std::int16_t hidden = 5;
     for (int column : {4, 6}) {
       builder.SetPlacement(
@@ -3189,6 +3315,17 @@ void CheckStrategistEvaluator(
            -1, duel::kKnownToNone, 0});
       hidden += 2;
     }
+    return builder;
+  };
+  // The player not hooked moves too. The opponent would pass with Isis,
+  // building its wonder 1 from the discard pile. With 3 coins the mover
+  // takes Isis first, building its play-again wonder 4 and keeping the
+  // turn; with 2 it cannot. The holding values do not change.
+  const auto isis_first = [&](int coins) {
+    auto builder = one_safe();
+    builder.SetCoins(0, coins)
+        .SetCoins(1, 8)
+        .SetPlacement({duel::MaterialKind::kBuilding, 30}, discarded);
     in_pantheon(builder, 11, 6);
     place_wonders(builder, 0, {4});
     place_wonders(builder, 1, {1});
@@ -3196,17 +3333,90 @@ void CheckStrategistEvaluator(
   };
   Check(std::abs(isis_first(3) - isis_first(2) - 4.0) < 1e-9);
   Check(isis_first(3) > 0);
-  // Turn of Events adds its discard to the empty discard pile, so Isis must
-  // then build the opponent's play-again wonder 8 and keeps its turn
-  // instead of passing.
-  {
+  // Zeus (9) discards a structure card: discarding the safe card spends a
+  // safe turn and keeps Zeus from the hooked opponent. A plain pass at the
+  // same price cannot do that.
+  const auto zeus_first = [&](int divinity) {
+    auto builder = one_safe();
+    builder.SetCoins(0, 3).SetCoins(1, 8);
+    in_pantheon(builder, divinity, 6);
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(zeus_first(9) - zeus_first(1) - 4.0) < 1e-9);
+  Check(zeus_first(9) > 0);
+  // The discard pile moves inside the fight. Hades (8) builds the only
+  // discarded card, so the opponent's Isis passes instead of having to
+  // build its play-again wonder 8; Zeus fills the empty pile, so Isis must
+  // build it. Enki (1) at the same price leaves the pile alone.
+  const auto pile = [&](int divinity, bool discard) {
     auto builder = opening_two();
-    builder.SetCoins(0, 0).SetCoins(1, 3);
+    builder.SetCoins(0, 3).SetCoins(1, 3);
+    if (discard) {
+      builder.SetPlacement({duel::MaterialKind::kBuilding, 30}, discarded);
+    }
+    in_pantheon(builder, divinity, 6);
     in_pantheon(builder, 11, 1);
     place_wonders(builder, 1, {8});
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(pile(1, true) - pile(8, true) - 4.0) < 1e-9);
+  Check(std::abs(pile(9, false) - pile(1, false) - 4.0) < 1e-9);
+  // Trade for a wonder goes to an opponent owning Economy (3): the mover's
+  // 8 coins of trade for wonder 4 pay for the opponent's wonder 8. Without
+  // Economy the mover builds wonder 4 with a safe card and the opponent
+  // opens; with it the mover waits and reveals the last face-down card with
+  // wonder 4 itself, so nobody opens.
+  const auto economy = [&](bool owned) {
+    auto builder = two_safe();
+    builder.SetCoins(0, 8).SetCoins(1, 0);
+    place_wonders(builder, 0, {4});
+    place_wonders(builder, 1, {8});
+    if (owned) {
+      builder.SetPlacement({duel::MaterialKind::kProgress, 3}, Owned(1, 1));
+    }
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(economy(false) - economy(true) - 2.0) < 1e-9);
+  // Prices follow the resource-choice wonders built in the fight. Without a
+  // safe card the mover builds Piraeus (7, 8 coins) with (5,5) and takes the
+  // revealed (4,4); after the opponent's Gate (16) the Sphinx (10) costs 6
+  // instead of 8, so with 14 coins the mover reveals the last face-down
+  // cards with it and nobody opens, and with 13 the mover opens.
+  const auto choice = [&](int coins) {
+    auto builder = opening_two();
+    builder.SetCoins(0, coins).SetCoins(1, 6);
+    place_wonders(builder, 0, {7, 10});
+    in_pantheon(builder, 16, 1);
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(choice(14) - choice(13) - 2.0) < 1e-9);
+  // Under Poliorcetics (14) Mars's two shields cost the opponent 2 of its 4
+  // coins, too few for its answer with Enki at 3.
+  const auto poliorcetics = [&](bool owned) {
+    auto builder = opening_two();
+    builder.SetCoins(0, 3).SetCoins(1, 4);
+    in_pantheon(builder, 13, 6);
+    in_pantheon(builder, 1, 1);
+    if (owned) {
+      builder.SetPlacement({duel::MaterialKind::kProgress, 14}, Owned(1, 0));
+    }
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(poliorcetics(true) - poliorcetics(false) - 4.0) < 1e-9);
+  // Turn of Events adds its discard to the empty discard pile, so Isis must
+  // then build the opponent's play-again wonder 8 and keeps its turn
+  // instead of passing, and the opponent opens. Enki at the same price
+  // passes, so the mover keeps Turn of Events for its last turn, where the
+  // discard of (4,8) reveals the last face-down card for it: nobody opens.
+  const auto discard_then = [&](int divinity) {
+    auto builder = two_safe();
+    builder.SetCoins(0, 0).SetCoins(1, 3);
+    in_pantheon(builder, divinity, 1);
+    place_wonders(builder, 1, {8});
     prepare(builder, 11, 0);
-    Check(opening_tempo(*triggering(builder)) > 1.0);
-  }
+    return opening_tempo(*triggering(builder));
+  };
+  Check(std::abs(discard_then(11) - discard_then(1) - 2.0) < 1e-9);
   // Ra (12) takes the opponent's play-again wonder 8, the opponent's only
   // answer; a plain pass leaves it.
   const auto ra = [&](int divinity) {
@@ -3234,6 +3444,282 @@ void CheckStrategistEvaluator(
   // A plain pass would leave 1.4 from the holding values alone.
   Check(anubis(10) > 3.0);
   Check(anubis(1) < 0);
+  // Once the mover takes the last safe card, the hooked opponent cannot
+  // build a wonder that does not play again without opening, so its
+  // Colossus (2 coins with its clay and glass) never drains the mover under
+  // Poliorcetics: the opponent's Enki is answered by the mover's Ishtar.
+  const auto no_card_left = [&](bool poliorcetics) {
+    auto builder = one_safe();
+    builder.SetCoins(0, 3).SetCoins(1, 5)
+        .SetPlacement({duel::MaterialKind::kBuilding, 26}, Owned(1, 1, true))
+        .SetPlacement({duel::MaterialKind::kBuilding, 27}, Owned(2, 1, true));
+    place_wonders(builder, 1, {2});
+    in_pantheon(builder, 1, 1);
+    in_pantheon(builder, 2, 6);
+    if (poliorcetics) {
+      builder.SetPlacement({duel::MaterialKind::kProgress, 14}, Owned(1, 1));
+    }
+    return opening_tempo(*builder.Build());
+  };
+  Check(no_card_left(true) == no_card_left(false));
+  Check(no_card_left(true) > 0);
+  // A wonder's own shields drain under Poliorcetics too: the mover's
+  // Colossus, built with the safe card, leaves the opponent 2 coins, too few
+  // for Enki.
+  const auto colossus = [&](bool poliorcetics) {
+    auto builder = one_safe();
+    builder.SetCoins(0, 8).SetCoins(1, 4);
+    place_wonders(builder, 0, {2});
+    in_pantheon(builder, 1, 1);
+    if (poliorcetics) {
+      builder.SetPlacement({duel::MaterialKind::kProgress, 14}, Owned(1, 0));
+    }
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(colossus(true) - colossus(false) - 4.0) < 1e-9);
+  // Baal (5) takes the opponent's wood 2 (building 24), so the mover's
+  // wonder 8 drops from 12 coins to 4: after the opponent's Enki the mover
+  // builds it with (5,5), takes the revealed (4,4) and the opponent opens.
+  // Ishtar (2) at the same price moves nothing.
+  const auto baal = [&](int divinity) {
+    auto builder = opening_two();
+    builder.SetCoins(0, 7).SetCoins(1, 3).SetPlacement(
+        {duel::MaterialKind::kBuilding, 24}, Owned(1, 1, true));
+    place_wonders(builder, 0, {8});
+    in_pantheon(builder, divinity, 6);
+    in_pantheon(builder, 1, 1);
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(baal(5) - baal(2) - 4.0) < 1e-9);
+  // Baal can take any of them: with the opponent's stone, wood, clay, wood 2
+  // and glass, only the glass (building 27, its fifth brown or grey card)
+  // brings the Sphinx (10) from 12 coins down to the 8 left after Baal. The
+  // opponent answers with the Gate (16), which the mover cannot pay for.
+  const auto baal_glass = [&](int divinity) {
+    auto builder = opening_two();
+    builder.SetCoins(0, 11).SetCoins(1, 6);
+    int position = 1;
+    for (int id : {2, 4, 6, 24, 27}) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(id)},
+          Owned(position++, 1, true));
+    }
+    place_wonders(builder, 0, {10});
+    in_pantheon(builder, divinity, 6);
+    in_pantheon(builder, 16, 1);
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(baal_glass(5) - baal_glass(2) - 4.0) < 1e-9);
+  // Under decree 16 a conspirator keeps the turn, and each one taken costs
+  // one coin more, as senators do. The mover's first conspirator is free and
+  // reveals (4,4), which covers the hidden (3,3); only with a coin for the
+  // second does the mover reveal (4,6) and (4,8), the latter over the
+  // hidden (3,9), take the safe (4,6) and leave the opponent to open.
+  const auto conspirators = [&](int coins, bool free_senators = false) {
+    auto builder = TurnBuilder(game, 0, 2);
+    if (free_senators) {
+      builder.SetPlacement({duel::MaterialKind::kProgress, 11}, Owned(1, 0));
+    }
+    builder.SetCoins(0, coins).SetCoins(1, 3)
+        .SetSenate(0, {1, 0, 0, 0, 0, 0}, 11)
+        .SetSenate(1, {0, 1, 0, 0, 0, 0}, 11)
+        .SetPlacement({duel::MaterialKind::kBuilding, 81}, Draft(2, 5, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 82}, Draft(2, 5, 7))
+        .SetPlacement(
+            {duel::MaterialKind::kDecree, 16},
+            {duel::Zone::kBoard, 11, -1, duel::kKnownToBoth,
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    std::int16_t hidden = 5;
+    for (int position : {2404, 2406, 2408, 2303, 2309}) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, hidden},
+          {duel::Zone::kDraftPool, static_cast<std::int16_t>(position), -1,
+           duel::kKnownToNone, 0});
+      hidden += 2;
+    }
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(conspirators(1) - conspirators(0) - 4.0) < 1e-9);
+  // Progress 11 makes senators, conspirators included, free.
+  Check(conspirators(0, true) == conspirators(1));
+  // Property Fraud builds a covered face-up row-1 card, one safe card less
+  // later on. Age I: (1,5), (1,7) and (1,9) are face up under the revealed
+  // (2,6) and the hidden (2,8) and (2,10); (2,6) is the only safe card, and
+  // (1,5) becomes one once it is gone, so the mover is hooked. Building
+  // (1,5) first leaves the opponent to open; once the trigger window has
+  // passed, waiting a turn is too late. Burden 1.5 either way.
+  const auto fraud_fight = [&](bool now) {
+    auto builder = TurnBuilder(game, 0, 1);
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(1, 1, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 2}, Draft(1, 1, 7))
+        .SetPlacement({duel::MaterialKind::kBuilding, 4}, Draft(1, 1, 9))
+        .SetPlacement({duel::MaterialKind::kBuilding, 6}, Draft(1, 2, 6))
+        .SetPlacement({duel::MaterialKind::kBuilding, 8},
+                      {duel::Zone::kDraftPool, 1208, -1, duel::kKnownToNone,
+                       0})
+        .SetPlacement({duel::MaterialKind::kBuilding, 10},
+                      {duel::Zone::kDraftPool, 1210, -1, duel::kKnownToNone,
+                       0})
+        .SetPlacement({duel::MaterialKind::kBuilding, 12}, Draft(1, 3, 9));
+    prepare(builder, 7, 0);
+    return opening_tempo(now ? *triggering(builder) : *builder.Build());
+  };
+  Check(std::abs(fraud_fight(true) - fraud_fight(false) - 3.0) < 1e-9);
+
+  // Unprepared conspiracies in the fight.
+  const auto unprepared = [](testing::DuelFixtureBuilder& builder, int id,
+                             open_spiel::Player owner) {
+    builder.SetPlacement(
+        {duel::MaterialKind::kConspiracy, static_cast<std::int16_t>(id)},
+        {duel::Zone::kPlayerArea, 1, static_cast<std::int8_t>(owner),
+         duel::KnownToPlayer(owner), 0});
+  };
+  // The hooked mover prepares its Turn of Events with a safe card; on its
+  // next turn the discard of (4,8) reveals the last face-down card before
+  // its main action, so nobody opens. Mover bonus 1 and the unprepared
+  // Turn of Events held at 0.6 (Age II weight 4).
+  {
+    auto builder = two_safe();
+    unprepared(builder, 11, 0);
+    Check(std::abs(opening_tempo(*builder.Build()) -
+                   (1.0 + 10.0 * (1.0 - std::pow(0.6, 0.6)))) < 1e-9);
+  }
+  // Curia Julia (13) triggers the unprepared Turn of Events as it is built,
+  // before its extra turn. In opening_two with (4,4) and (4,8) over the
+  // hidden (3,3) and (3,9), Curia with (5,5) reveals (4,4) and the discard
+  // of (5,7) reveals (4,6) and (4,8); the mover takes the safe (4,6) and
+  // the opponent must open. Wonder 8 leaves the mover without a safe card
+  // after its extra turn, so the mover opens.
+  const auto curia = [&](int wonder) {
+    auto builder = opening_two();
+    builder
+        .SetPlacement({duel::MaterialKind::kBuilding, 11},
+                      {duel::Zone::kDraftPool, 2303, -1, duel::kKnownToNone,
+                       0})
+        .SetPlacement({duel::MaterialKind::kBuilding, 13},
+                      {duel::Zone::kDraftPool, 2309, -1, duel::kKnownToNone,
+                       0});
+    place_wonders(builder, 0, {wonder});
+    unprepared(builder, 11, 0);
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(curia(13) - curia(8) - 4.0) < 1e-9);
+  // Isis (11) builds Curia Julia from the discard pile, which triggers the
+  // unprepared Turn of Events in the same way; wonder 8 built by Isis only
+  // keeps the turn, and the mover opens.
+  const auto isis_curia = [&](int wonder) {
+    auto builder = opening_two();
+    builder.SetCoins(0, 3).SetCoins(1, 0)
+        .SetPlacement({duel::MaterialKind::kBuilding, 11},
+                      {duel::Zone::kDraftPool, 2303, -1, duel::kKnownToNone,
+                       0})
+        .SetPlacement({duel::MaterialKind::kBuilding, 13},
+                      {duel::Zone::kDraftPool, 2309, -1, duel::kKnownToNone,
+                       0})
+        .SetPlacement({duel::MaterialKind::kBuilding, 30}, discarded);
+    in_pantheon(builder, 11, 6);
+    place_wonders(builder, 0, {wonder});
+    unprepared(builder, 11, 0);
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(isis_curia(13) - isis_curia(8) - 4.0) < 1e-9);
+  // Property Fraud prepared with a safe card while waiting. Age I as in
+  // fraud_fight, with the safe (2,4), also over (1,5), and (4,12) besides:
+  // four safe cards, (1,5) among them once (2,4) and (2,6) are gone, so the
+  // mover is hooked. It prepares Property Fraud with the line's (2,4), the
+  // opponent takes (2,6), and on the mover's next turn Property Fraud
+  // builds (1,5) before its main action takes (4,12), so the opponent opens
+  // (burden 1.5, mover bonus 1, the unprepared Property Fraud held at 0.6
+  // with Age I weight 3).
+  {
+    auto builder = TurnBuilder(game, 0, 1);
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(1, 1, 5))
+        .SetPlacement({duel::MaterialKind::kBuilding, 2}, Draft(1, 1, 7))
+        .SetPlacement({duel::MaterialKind::kBuilding, 4}, Draft(1, 1, 9))
+        .SetPlacement({duel::MaterialKind::kBuilding, 6}, Draft(1, 2, 6))
+        .SetPlacement({duel::MaterialKind::kBuilding, 8},
+                      {duel::Zone::kDraftPool, 1208, -1, duel::kKnownToNone,
+                       0})
+        .SetPlacement({duel::MaterialKind::kBuilding, 10},
+                      {duel::Zone::kDraftPool, 1210, -1, duel::kKnownToNone,
+                       0})
+        .SetPlacement({duel::MaterialKind::kBuilding, 12}, Draft(1, 3, 9))
+        .SetPlacement({duel::MaterialKind::kBuilding, 14}, Draft(1, 2, 4))
+        .SetPlacement({duel::MaterialKind::kBuilding, 16}, Draft(1, 4, 12));
+    unprepared(builder, 7, 0);
+    Check(std::abs(opening_tempo(*builder.Build()) -
+                   (2.5 + 7.5 * (1.0 - std::pow(0.6, 0.6)))) < 1e-9);
+  }
+  // Offering tokens lie on face-down Age II cards, at slot 12 on (2,12),
+  // and go to whoever uncovers them.
+  const auto offering_on_board = [](testing::DuelFixtureBuilder& builder) {
+    builder.SetPlacement(
+        {duel::MaterialKind::kOffering, 3},
+        {duel::Zone::kBoard, 12, -1, duel::kKnownToBoth,
+         static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+  };
+  // The Sphinx (10, 8 coins) built with (3,11) reveals (2,12) and its
+  // 4-offering before the extra turn; the mover takes (2,12), and after the
+  // opponent's Gate (16) the token pays the 4 Ishtar costs it at space 5, so
+  // the opponent opens. Without the token the mover has no coins left.
+  const auto uncovered_token = [&](bool token) {
+    auto builder = opening_two();
+    builder.SetCoins(0, 8).SetCoins(1, 6)
+        .SetPlacement({duel::MaterialKind::kBuilding, 11}, Draft(2, 3, 11))
+        .SetPlacement({duel::MaterialKind::kBuilding, 13},
+                      {duel::Zone::kDraftPool, 2212, -1, duel::kKnownToNone,
+                       0});
+    if (token) offering_on_board(builder);
+    place_wonders(builder, 0, {10});
+    in_pantheon(builder, 16, 1);
+    in_pantheon(builder, 2, 5);
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(uncovered_token(true) - uncovered_token(false) - 4.0) <
+        1e-9);
+  // Zeus (9) may discard any card that reveals nothing, the face-down ones
+  // included, and an offering on a discarded card goes to its player. The
+  // hidden (2,2) and (2,12) lie under (3,3) and (3,11) alone, and either
+  // discard leaves one safe card; only (2,12) carries the 4-offering, which
+  // brings Ishtar at space 4 from 5 down to the 1 coin left after Zeus.
+  const auto zeus_token = [&](bool token) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetCoins(0, 4).SetCoins(1, 0)
+        .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 3, 3))
+        .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(2, 3, 11))
+        .SetPlacement({duel::MaterialKind::kBuilding, 5},
+                      {duel::Zone::kDraftPool, 2202, -1, duel::kKnownToNone,
+                       0})
+        .SetPlacement({duel::MaterialKind::kBuilding, 7},
+                      {duel::Zone::kDraftPool, 2212, -1, duel::kKnownToNone,
+                       0});
+    if (token) offering_on_board(builder);
+    in_pantheon(builder, 9, 6);
+    in_pantheon(builder, 2, 4);
+    return opening_tempo(*builder.Build());
+  };
+  Check(std::abs(zeus_token(true) - zeus_token(false) - 4.0) < 1e-9);
+  // The seventh wonder removes the last unbuilt one for good: after the
+  // mover's Piraeus (7) and the opponent's Anubis (10), the freed slot does
+  // not bring back the opponent's wonder 8, and after the mover's Enki the
+  // opponent opens, as with a plain pass (Ishtar) instead of Anubis.
+  const auto seventh = [&](int divinity) {
+    auto builder = opening_two();
+    builder.SetCoins(0, 7).SetCoins(1, 7)
+        .SetPlacement({duel::MaterialKind::kBuilding, 24}, Owned(1, 0, true))
+        .SetPlacement({duel::MaterialKind::kBuilding, 4}, Owned(2, 1, true))
+        .SetPlacement({duel::MaterialKind::kBuilding, 27}, Owned(3, 1, true))
+        .SetPlacement({duel::MaterialKind::kBuilding, 28}, Owned(4, 1, true));
+    place_wonders(builder, 0, {1, 2, 3}, true);
+    place_wonders(builder, 1, {5, 6, 9}, true);
+    builder.SetPlacement({duel::MaterialKind::kWonder, 7}, Owned(4, 0))
+        .SetPlacement({duel::MaterialKind::kWonder, 8}, Owned(8, 1));
+    in_pantheon(builder, divinity, 1);
+    in_pantheon(builder, 1, 6);
+    return opening_tempo(*builder.Build());
+  };
+  Check(seventh(10) == seventh(2));
+  Check(seventh(10) > 0);
 
   // Astarte coins pay for cards like treasury coins.
   const auto astarte = [&](int astarte_coins) {
@@ -3253,7 +3739,7 @@ void CheckStrategistBot(const duel::DuelState& turn,
                         const duel::DuelState& terminal) {
   duel::StrategistBot strategist;
   Check(duel::kStrategistToken == "strategist:v1");
-  Check(duel::StrategistPolicyHash() == "4ff739bbbe4b7e9d");
+  Check(duel::StrategistPolicyHash() == "e9431cdb2b4dbcca");
   Check(duel::StrategistPolicyId() != duel::GreedyPolicyId());
   Check(duel::StrategistPolicyId() != duel::OneStepPolicyId());
   CheckThrows([&] { static_cast<void>(strategist.Step(chance)); });

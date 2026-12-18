@@ -195,10 +195,13 @@ struct Facts {
   std::array<bool, 2> unprepared_turn_of_events{};
   // A prepared, untriggered Property Fraud: before the main action it builds
   // a face-up, non-senator card of the structure's row 1. Row 1 covers no
-  // card, so it never changes who opens, only how many cards are left.
+  // card, but its cards are safe cards now or once uncovered, so building
+  // one can change who opens.
   std::array<bool, 2> property_fraud{};
   // Property Fraud owned but not prepared: Curia Julia can trigger it.
   std::array<bool, 2> unprepared_property_fraud{};
+  // Such a card is there.
+  bool last_row_target = false;
   // Such a card without shields is there (a shield would break a level
   // military track).
   bool fraud_target = false;
@@ -317,10 +320,9 @@ Facts CollectFacts(const DuelStateData& data) {
       ++facts.current_age_cards;
       if (!FaceUp(placement)) ++facts.hidden_cards;
       if (position->row == 1 && FaceUp(placement) &&
-          placement.known_to == kKnownToBoth &&
-          building.type != BuildingType::kSenator &&
-          building.item.military == 0) {
-        facts.fraud_target = true;
+          building.type != BuildingType::kSenator) {
+        facts.last_row_target = true;
+        if (building.item.military == 0) facts.fraud_target = true;
       }
       facts.grid[position->row][position->column] = material;
     } else {
@@ -708,28 +710,6 @@ double WonderValue(const DuelStateData& data, const Facts& facts,
 // Card opening (blog: "why is it your turn to reveal?").
 // ---------------------------------------------------------------------------
 
-bool UncoversFaceDown(const DuelStateData& data, const Facts& facts,
-                      MaterialIndex card) {
-  const std::optional<DraftPosition> position =
-      DecodeDraftPosition(data.materials[card].position);
-  if (!position) return false;
-  const int row = position->row - 1;
-  if (row < 1) return false;
-  for (int step : {-1, 1}) {
-    const int column = position->column + step;
-    if (column < 0 || column > 14) continue;
-    const MaterialIndex covered = facts.grid[row][column];
-    if (covered == kNoMaterialIndex) continue;
-    const int other = column + step;
-    if (other >= 0 && other <= 14 &&
-        facts.grid[position->row][other] != kNoMaterialIndex) {
-      continue;
-    }
-    if (!FaceUp(data.materials[covered])) return true;
-  }
-  return false;
-}
-
 int OfferingDiscount(const Facts& facts, Player player) {
   return facts.offering_discount[player];
 }
@@ -948,11 +928,18 @@ Flips CountFlips(const DuelStateData& data, const Facts& facts,
   const double events = facts.turn_of_events[player]             ? 1.0
                         : facts.unprepared_turn_of_events[player] ? 0.6
                                                                   : 0.0;
+  // Property Fraud takes a row-1 card, a safe card now or later.
+  double fraud = 0;
+  if (facts.last_row_target) {
+    fraud = facts.property_fraud[player]              ? 1.0
+            : facts.unprepared_property_fraud[player] ? 0.6
+                                                      : 0.0;
+  }
   flips.reach = std::min(wonders, static_cast<double>(slots)) *
                     WonderLimitFactor(facts) +
                 CountPasses(data, player, divinities,
                             facts.offerings[player], budget) +
-                events;
+                events + fraud;
   if (anubis) {
     // Unbuilding frees its own slot, so the rebuilt wonder is not capped.
     double best = 0;
@@ -970,82 +957,309 @@ Flips CountFlips(const DuelStateData& data, const Facts& facts,
   return flips;
 }
 
-// The fight over who opens. Taking safe cards decides who would open next
-// (the hooked player); either player may change that on its turn with means
-// it can pay for, and the other may answer. It is searched exactly over both
-// players' coins (treasury and Astarte coins apart: a coin loss only hits the
-// treasury) and the means at hand:
-//   - a prepared Turn of Events discarding one card (a flip) or two before
-//     the main action, adding to the discard pile;
-//   - any unbuilt wonder at the engine's price. A play-again wonder takes a
-//     card and keeps the turn (a flip); any other takes the card a safe turn
-//     would. Wonders pay their coins and take the opponent's, decree 14 pays
-//     its controller, and the seventh wonder removes every unbuilt wonder;
-//   - the cheapest conspirator under decree 16 (a flip keeping the turn);
+// Who runs out of safe cards first. A safe card is an available face-up card
+// whose removal leaves no face-down card uncovered. Removing it may free
+// face-up cards below (a revealed row), which become safe cards in turn, and
+// two safe cards over one face-down card are a single safe move, so the game
+// is searched over the current-age structure with a memo; after 16384
+// positions the rest count their safe cards as independent, in a fixed
+// order. A line's length counts the safe cards taken when the winner hurries
+// and the loser holds out; it is odd when the player to move takes the last
+// one. Positions carry their own face-up cards, since cards revealed with the
+// turn kept stay in the structure.
+class SafeCardGame {
+ public:
+  struct Line {
+    int length = 0;
+    // The safe card the player to move takes on that line, or -1.
+    int take = -1;
+  };
+
+  SafeCardGame(const DuelStateData& data, const Facts& facts) {
+    std::array<std::array<int, 15>, 9>& index = index_;
+    for (auto& row : index) row.fill(-1);
+    for (int row = 0; row < 9; ++row) {
+      for (int column = 0; column < 15; ++column) {
+        const MaterialIndex card = facts.grid[row][column];
+        if (card == kNoMaterialIndex || cards_ == kMaxCards) continue;
+        const std::uint32_t bit = 1u << cards_;
+        if (FaceUp(data.materials[card])) {
+          face_up_ |= bit;
+          const std::optional<MaterialRef> ref = ToMaterialRef(card);
+          if (row == 1 && ref &&
+              generated::kBuildings[ref->id - 1].type !=
+                  BuildingType::kSenator) {
+            last_row_ |= bit;
+          }
+        }
+        materials_[cards_] = card;
+        index[row][column] = cards_;
+        ++cards_;
+      }
+    }
+    // A card stays covered while a card on the next row overlaps it.
+    for (int row = 0; row + 1 < 9; ++row) {
+      for (int column = 0; column < 15; ++column) {
+        if (index[row][column] < 0) continue;
+        for (int step : {-1, 1}) {
+          const int over = column + step;
+          if (over < 0 || over > 14 || index[row + 1][over] < 0) continue;
+          covers_[index[row][column]] |= 1u << index[row + 1][over];
+          covered_[index[row + 1][over]] |= 1u << index[row][column];
+        }
+      }
+    }
+    start_ = cards_ == 32 ? ~0u : (1u << cards_) - 1;
+  }
+
+  std::uint32_t Start() const { return start_; }
+  // Face-up at the start; cards revealed later are not known.
+  std::uint32_t InitialFaceUp() const { return face_up_; }
+  // Face-up, non-senator row-1 cards: what Property Fraud builds.
+  std::uint32_t LastRow() const { return last_row_; }
+  int Cards() const { return cards_; }
+  MaterialIndex CardAt(int card) const { return materials_[card]; }
+  // The card at a structure position, or -1.
+  int IndexAt(int row, int column) const {
+    if (row < 0 || row >= 9 || column < 0 || column >= 15) return -1;
+    return index_[row][column];
+  }
+
+  bool Available(std::uint32_t present, int card) const {
+    return ((present >> card) & 1) != 0 && (covers_[card] & present) == 0;
+  }
+
+  // The face-down cards removing the card leaves without cover; they are
+  // revealed before the next choice.
+  std::uint32_t Reveals(std::uint32_t present, std::uint32_t face_up,
+                        int card) const {
+    const std::uint32_t after = present & ~(1u << card);
+    std::uint32_t revealed = 0;
+    for (std::uint32_t below = covered_[card] & after & ~face_up; below != 0;
+         below &= below - 1) {
+      const int index = std::countr_zero(below);
+      if ((covers_[index] & after) == 0) revealed |= 1u << index;
+    }
+    return revealed;
+  }
+
+  bool Safe(std::uint32_t present, std::uint32_t face_up, int card) const {
+    return Available(present, card) && ((face_up >> card) & 1) != 0 &&
+           Reveals(present, face_up, card) == 0;
+  }
+
+  Line Solve(std::uint32_t present, std::uint32_t face_up) {
+    const std::uint64_t key =
+        (static_cast<std::uint64_t>(face_up & present) << 32) | present;
+    if (const auto found = memo_.find(key); found != memo_.end()) {
+      return found->second;
+    }
+    Line line;
+    if (memo_.size() >= kBudget) {
+      for (int card = 0; card < cards_; ++card) {
+        if (!Safe(present, face_up, card)) continue;
+        if (line.take < 0) line.take = card;
+        ++line.length;
+      }
+      return line;
+    }
+    Line win{0, -1};
+    Line hold{0, -1};
+    for (int card = 0; card < cards_; ++card) {
+      if (!Safe(present, face_up, card)) continue;
+      const int length = Solve(present & ~(1u << card), face_up).length;
+      if (length % 2 == 0) {
+        if (win.take < 0 || length < win.length) win = {length, card};
+      } else if (hold.take < 0 || length > hold.length) {
+        hold = {length, card};
+      }
+    }
+    if (win.take >= 0) {
+      line = {win.length + 1, win.take};
+    } else if (hold.take >= 0) {
+      line = {hold.length + 1, hold.take};
+    }
+    memo_.emplace(key, line);
+    return line;
+  }
+
+ private:
+  static constexpr int kMaxCards = 32;
+  static constexpr std::size_t kBudget = 1 << 14;
+
+  int cards_ = 0;
+  std::uint32_t face_up_ = 0;
+  std::uint32_t last_row_ = 0;
+  std::array<MaterialIndex, kMaxCards> materials_{};
+  // covers_[c]: cards keeping c covered; covered_[c]: cards c covers.
+  std::array<std::uint32_t, kMaxCards> covers_{};
+  std::array<std::uint32_t, kMaxCards> covered_{};
+  std::array<std::array<int, 15>, 9> index_{};
+  std::uint32_t start_ = 0;
+  std::unordered_map<std::uint64_t, Line> memo_;
+};
+
+// The Age II structure position (row, column) of an offering token's slot.
+// The engine counts slots row by row from row 1 of the Agora layout, where
+// Age II row r holds 8 - r cards from column r, two columns apart.
+std::optional<std::pair<int, int>> AgeTwoSlotPosition(int slot) {
+  for (int row = 1; row <= 5 && slot >= 0; ++row) {
+    const int size = 8 - row;
+    if (slot < size) return std::pair<int, int>{row, row + 2 * slot};
+    slot -= size;
+  }
+  return std::nullopt;
+}
+
+// The fight over who opens. To open is to take or lose a card that reveals a
+// face-down one and hand the turn over, so the opponent picks first. Whoever
+// runs out of safe cards first would open (is hooked); either player may
+// change that on its turn with means it can pay for, and the other may
+// answer. It is searched over both players' coins (treasury and Astarte
+// coins apart: coin losses only hit the treasury), the structure's cards and
+// the means at hand, until someone opens or no face-down card is left
+// (nobody opens):
+//   - each turn, the line's safe card, if there is one: the player not
+//     hooked hands the hook over with it, the hooked one waits. The card is
+//     taken, or used to prepare an unprepared Turn of Events or Property
+//     Fraud, which can trigger from the next turn;
+//   - at the start of a turn, one prepared conspiracy. Turn of Events
+//     discards one or two available cards, each revealing what it uncovers
+//     before the next choice, so an unsafe discard reveals with the turn
+//     kept. Property Fraud builds a face-up row-1 card, a safe card now or
+//     later;
+//   - any unbuilt wonder at the engine's price. A play-again wonder takes
+//     the line's safe card or a card that reveals (shown before the extra
+//     turn) and keeps the turn; any other wonder takes the line's safe card,
+//     since with an unsafe one it would open. Prices follow the
+//     resource-choice wonders (Great Lighthouse, Piraeus) the payer has built
+//     so far and the card Baal has moved; trade goes to an opponent owning
+//     Economy. Wonders pay their coins and take the opponent's, decree 14
+//     pays its controller, the Mausoleum builds a card from the discard pile
+//     and the seventh wonder removes every unbuilt wonder. Curia Julia, also
+//     when Isis builds it, may trigger an unprepared Turn of Events or
+//     Property Fraud before its extra turn;
+//   - under decree 16, an available conspirator face up from the start,
+//     taken like a play-again wonder's card; each one built costs one coin
+//     more, as senators do;
 //   - any face-up divinity, paid with any subset of the offering tokens and
-//     the Sanctuary discount: the turn passes without a card (a flip).
-//     Astarte and divinity 6 pay their coins. Isis builds one of the
-//     player's wonders from the discard pile for free, and a play-again one
-//     keeps the turn, cancelling the flip. Ra takes one of the opponent's
-//     unbuilt wonders. Anubis unbuilds any wonder: the slot comes free, the
-//     owner may build it again and its card joins the discard pile.
-// The hooked player must act on its turn; the other may take a safe card
-// instead. On the actor's turn, a Turn of Events whose trigger window has
-// passed waits for its next turn, reached by taking a safe card.
+//     the Sanctuary discount: the turn passes without a card. Astarte and
+//     divinity 6 pay their coins. Isis builds one of the player's wonders
+//     from the discard pile for free, and a play-again one keeps the turn.
+//     Ra takes one of the opponent's unbuilt wonders. Anubis unbuilds any
+//     wonder: the slot comes free, the owner may build it again and its card
+//     joins the discard pile. Baal takes one of the opponent's brown or grey
+//     cards. Hades builds a card from the discard pile. Zeus discards any
+//     structure card that reveals nothing (one that does would open).
+// Shields cost the opponent a coin each under Poliorcetics. In Age II an
+// offering token goes to the player who uncovers its face-down card, or
+// discards it face down (Zeus), and lowers that player's divinity prices.
+// Left out: the military track itself (its coin tokens, Minerva's block);
+// what the line's card, or the cards Hades, the Mausoleum and Property Fraud
+// build, bring (production, shields, coins); discarding the line's card for
+// coins (it widens the search several times over); what revealed cards
+// are; production destroyed by the Statue of Zeus or Circus Maximus; the
+// Senate, which stays as it is: influence placed or moved in the fight
+// (Turn of Events, Knossos (14), conspirators, senators) changes no
+// decree's controller, so decree 14's coins, decree 16's conspirators and
+// the decrees behind wonder and conspirator prices keep their start
+// values; and safe cards other than the line's for moves that take one.
 class OpeningFight {
  public:
-  OpeningFight(const DuelStateData& data, const Facts& facts, bool safe_card)
-      : actor_(facts.actor),
-        actor_blocked_(!data.may_trigger_prepared_conspiracy),
-        actor_waits_(actor_blocked_ && safe_card),
+  static constexpr int kNobody = -1;
+
+  OpeningFight(const DuelStateData& data, const Facts& facts,
+               SafeCardGame& game)
+      : data_(data),
+        game_(game),
+        actor_(facts.actor),
+        window_(data.may_trigger_prepared_conspiracy),
         decree_coins_(data.tracks.age) {
     if (const std::optional<Player> controller =
             rules::DecreeController(data, 14)) {
       decree_ = *controller;
     }
     const std::vector<int> face_up = FaceUpDivinities(data);
-    const bool ra = std::find(face_up.begin(), face_up.end(), 12) !=
-                    face_up.end();
-    const bool anubis = std::find(face_up.begin(), face_up.end(), 10) !=
-                        face_up.end();
+    const auto pantheon = [&face_up](int id) {
+      return std::find(face_up.begin(), face_up.end(), id) != face_up.end();
+    };
+    ra_ = pantheon(12);
+    anubis_ = pantheon(10);
     for (Player owner = 0; owner < 2; ++owner) {
       for (const bool built : {false, true}) {
         const std::vector<int>& ids = built ? facts.built_wonder_ids[owner]
                                             : facts.unbuilt_wonders[owner];
         for (int id : ids) {
           if (wonders_.size() == kMaxWonders) break;
-          const generated::WonderData& data_wonder = generated::kWonders[id - 1];
+          const generated::WonderData& item = generated::kWonders[id - 1];
           Wonder wonder;
-          wonder.gain = data_wonder.item.coins;
-          wonder.loss = data_wonder.opponent_coin_loss;
+          wonder.id = id;
+          wonder.gain = item.item.coins;
+          wonder.loss = item.opponent_coin_loss;
+          wonder.military = item.item.military;
           for (Player payer = 0; payer < 2; ++payer) {
             wonder.extra[payer] = HasExtraTurn(data, payer, id);
-            // Only Ra hands a wonder over and only Anubis unbuilds one.
-            const bool needed = (payer == owner || ra) && (!built || anubis);
-            wonder.cost[payer] =
-                needed ? std::min(rules::MinimumPayment(
-                                      data, payer,
-                                      Material(MaterialKind::kWonder, id))
-                                      .coin_cost,
-                                  kPriceless)
-                       : kPriceless;
           }
           const int bit = 1 << wonders_.size();
           if (owner == 1) start_.owner |= bit;
           if (built) start_.built |= bit;
           if (id == 15) sanctuary_ = bit;
           wonders_.push_back(wonder);
+          owners_.push_back(owner);
+        }
+      }
+    }
+    for (Player payer = 0; payer < 2; ++payer) {
+      // Resource-choice wonders whose being built by the payer can change.
+      for (std::size_t index = 0; index < wonders_.size(); ++index) {
+        const int bit = 1 << index;
+        if (generated::kWonders[wonders_[index].id - 1]
+                    .item.resource_choice_mask != 0 &&
+            Reachable(payer, index) && choices_[payer].size() < kMaxChoices) {
+          choices_[payer].push_back(bit);
+        }
+      }
+      economy_[payer] =
+          OwnedBy(data, Material(MaterialKind::kProgress, 3), payer);
+      poliorcetics_[payer] =
+          OwnedBy(data, Material(MaterialKind::kProgress, 14), payer);
+      if (!pantheon(5)) continue;
+      // Baal takes one of the opponent's brown or grey cards.
+      for (int id = 1; id <= static_cast<int>(generated::kBuildings.size());
+           ++id) {
+        const BuildingType type = generated::kBuildings[id - 1].type;
+        const MaterialIndex card = Material(MaterialKind::kBuilding, id);
+        if ((type == BuildingType::kBrown || type == BuildingType::kGrey) &&
+            ConstructedBy(data, card, 1 - payer) &&
+            baal_.size() < kMaxBaalMoves) {
+          baal_.push_back({payer, card});
         }
       }
     }
     for (int id : face_up) {
       if (divinities_.size() == kMaxDivinities) break;
       divinities_.push_back({id, {}});
+      if (id == 8 || id == 11) pile_matters_ = true;
+    }
+    // The offering tokens: owned, on a face-down card of the Age II
+    // structure, or gone.
+    for (int token = 0; token < static_cast<int>(kMaxTokens); ++token) {
+      const MaterialPlacement& placement =
+          data.materials[Material(MaterialKind::kOffering, token + 1)];
+      token_discount_[token] = generated::kOfferingTokens[token].discount;
+      if (placement.zone == Zone::kPlayerArea &&
+          (placement.owner == 0 || placement.owner == 1)) {
+        start_.tokens[placement.owner] |= 1 << token;
+      } else if (placement.zone == Zone::kBoard && data.tracks.age == 2) {
+        if (const auto position = AgeTwoSlotPosition(placement.position)) {
+          const int card = game.IndexAt(position->first, position->second);
+          if (card >= 0 && ((game.InitialFaceUp() >> card) & 1) == 0) {
+            token_card_[token] = card;
+          }
+        }
+      }
     }
     for (Player player = 0; player < 2; ++player) {
-      std::vector<int> tokens = facts.offerings[player];
-      if (tokens.size() > kMaxTokens) tokens.resize(kMaxTokens);
-      token_count_[player] = static_cast<int>(tokens.size());
       for (Divinity& divinity : divinities_) {
         const MaterialPlacement& placement =
             data.materials[Material(MaterialKind::kDivinity, divinity.id)];
@@ -1053,47 +1267,81 @@ class OpeningFight {
                                 ? 9 - placement.position
                                 : placement.position + 2;
         const int base = divinity.id == 16 ? 2 * printed : printed;
-        for (int subset = 0; subset < (1 << tokens.size()); ++subset) {
+        for (int subset = 0; subset < (1 << kMaxTokens); ++subset) {
           int discount = 0;
-          for (std::size_t token = 0; token < tokens.size(); ++token) {
-            if ((subset >> token) & 1) discount += tokens[token];
+          for (std::size_t token = 0; token < kMaxTokens; ++token) {
+            if ((subset >> token) & 1) discount += token_discount_[token];
           }
           divinity.base[player][subset] = base - discount;
         }
       }
+
       start_.treasury[player] = std::min(data.players[player].coins, kMaxCoins);
       start_.astarte[player] =
           std::min(data.players[player].astarte_coins, kMaxAstarte);
-      start_.tokens[player] = (1 << tokens.size()) - 1;
-      conspirator_[player] = ConspiratorReplayCost(data, facts, player);
-      start_.conspirator[player] = conspirator_[player] >= 0;
       start_.events[player] = facts.turn_of_events[player];
+      start_.fraud[player] = facts.property_fraud[player];
+      start_.unprepared_events[player] =
+          facts.unprepared_turn_of_events[player];
+      start_.unprepared_fraud[player] =
+          facts.unprepared_property_fraud[player];
+      if (!rules::ControlsDecree(data, player, 16)) continue;
+      // Senators cost one coin per senator built, unless progress 11 makes
+      // them free.
+      free_senators_[player] =
+          OwnedBy(data, Material(MaterialKind::kProgress, 11), player);
+      for (int card = 0; card < game.Cards(); ++card) {
+        if (((game.InitialFaceUp() >> card) & 1) == 0 ||
+            !IsConspirator(game.CardAt(card))) {
+          continue;
+        }
+        const rules::PaymentPlan plan =
+            rules::MinimumPayment(data, player, game.CardAt(card));
+        conspirators_[player].push_back(
+            {card, {plan.coin_cost, plan.trade_cost}});
+      }
     }
-    start_.discards = std::min(facts.discarded_buildings, kMaxDiscards);
+    start_.present = game.Start();
+    start_.face_up = game.InitialFaceUp();
+    start_.discards =
+        pile_matters_ ? std::min(facts.discarded_buildings, kMaxDiscards) : 0;
     start_.divinities = (1 << divinities_.size()) - 1;
     memo_.reserve(256);
   }
 
-  // Who opens when `hooked` would open next and the actor is to move.
-  Player Opener(Player hooked) { return Search(start_, hooked, actor_, true); }
+  // Who opens next with the actor to move, or kNobody.
+  int Opener() { return Search(start_, actor_, window_, true); }
 
  private:
   static constexpr std::size_t kMaxDivinities = 6;
   static constexpr std::size_t kMaxTokens = 3;
   static constexpr std::size_t kMaxWonders = 8;
+  static constexpr std::size_t kMaxChoices = 2;
+  // Baal moves fit in five key bits.
+  static constexpr std::size_t kMaxBaalMoves = 31;
   static constexpr int kMaxCoins = 255;
   static constexpr int kMaxAstarte = 15;
-  static constexpr int kMaxDiscards = 3;
+  static constexpr int kMaxConspired = 3;
+  // Three cards can leave the pile on one line (Hades, the Mausoleum, Isis),
+  // so four tell exactly whether one is left.
+  static constexpr int kMaxDiscards = 4;
   static constexpr int kPriceless = 1000;
   // Searched positions before the rest counts as no escape; the order is
   // fixed, so the result stays deterministic.
   static constexpr int kNodeBudget = 1 << 14;
 
+  struct Price {
+    int coins = kPriceless;
+    // The part of it paid for trade, which goes to an opponent with Economy.
+    int trade = 0;
+  };
+
   struct Wonder {
-    std::array<int, 2> cost{};
+    int id = 0;
     std::array<bool, 2> extra{};
     int gain = 0;
     int loss = 0;
+    int military = 0;
   };
 
   struct Divinity {
@@ -1102,13 +1350,29 @@ class OpeningFight {
     std::array<std::array<int, 1 << kMaxTokens>, 2> base{};
   };
 
+  struct Conspirator {
+    int card = 0;
+    Price price;
+  };
+
+  struct BaalMove {
+    Player taker = 0;
+    MaterialIndex card = kNoMaterialIndex;
+  };
+
   struct State {
     std::array<int, 2> treasury{};
     std::array<int, 2> astarte{};
-    // Offering tokens still owned, one bit per token.
+    // Offering tokens owned, one bit per kOfferingTokens entry.
     std::array<int, 2> tokens{};
-    std::array<bool, 2> conspirator{};
+    // Prepared conspiracies not triggered yet.
     std::array<bool, 2> events{};
+    std::array<bool, 2> fraud{};
+    // Conspiracies not prepared yet.
+    std::array<bool, 2> unprepared_events{};
+    std::array<bool, 2> unprepared_fraud{};
+    // Conspirators built in the fight.
+    std::array<int, 2> conspired{};
     int discards = 0;
     // Face-up divinities still in the Pantheon, one bit per divinities_.
     int divinities = 0;
@@ -1116,22 +1380,31 @@ class OpeningFight {
     int owner = 0;
     int built = 0;
     int removed = 0;
+    // The card Baal has moved: 0 for none, else 1 + its index in baal_.
+    int baal = 0;
+    // Structure cards still there and face-up ones, one bit per
+    // SafeCardGame card.
+    std::uint32_t present = 0;
+    std::uint32_t face_up = 0;
   };
 
   struct Key {
     std::uint64_t low = 0;
     std::uint64_t high = 0;
+    std::uint64_t cards = 0;
     bool operator==(const Key&) const = default;
   };
 
   struct KeyHash {
     std::size_t operator()(const Key& key) const {
-      return std::hash<std::uint64_t>{}(key.low ^
-                                        (key.high * 0x9E3779B97F4A7C15ULL));
+      std::uint64_t hash = key.low;
+      hash = hash * 0x9E3779B97F4A7C15ULL ^ key.high;
+      hash = hash * 0x9E3779B97F4A7C15ULL ^ key.cards;
+      return std::hash<std::uint64_t>{}(hash);
     }
   };
 
-  static Key MakeKey(const State& state, Player hooked, Player mover) {
+  static Key MakeKey(const State& state, Player mover, bool window) {
     std::uint64_t low = 0;
     const auto put = [&low](int value, int bits) {
       low = (low << bits) | static_cast<std::uint64_t>(value);
@@ -1140,17 +1413,24 @@ class OpeningFight {
       put(state.treasury[player], 8);
       put(state.astarte[player], 4);
       put(state.tokens[player], 3);
-      put(state.conspirator[player] ? 1 : 0, 1);
       put(state.events[player] ? 1 : 0, 1);
+      put(state.fraud[player] ? 1 : 0, 1);
+      put(state.unprepared_events[player] ? 1 : 0, 1);
+      put(state.unprepared_fraud[player] ? 1 : 0, 1);
+      put(state.conspired[player], 2);
     }
-    put(state.discards, 2);
+    put(state.discards, 3);
     put(state.divinities, 6);
-    put(hooked, 1);
+    put(state.baal, 5);
     put(mover, 1);
+    put(window ? 1 : 0, 1);
     const std::uint64_t high = (static_cast<std::uint64_t>(state.owner) << 16) |
                                (static_cast<std::uint64_t>(state.built) << 8) |
                                static_cast<std::uint64_t>(state.removed);
-    return {low, high};
+    const std::uint64_t cards =
+        (static_cast<std::uint64_t>(state.face_up & state.present) << 32) |
+        state.present;
+    return {low, high, cards};
   }
 
   static int Slots(const State& state) {
@@ -1166,6 +1446,122 @@ class OpeningFight {
            (state.removed & bit) == 0;
   }
 
+  // The taker removes a structure card; what it uncovers is revealed. An
+  // offering token on an uncovered card, or on the card itself while face
+  // down, goes to the taker.
+  State Take(const State& state, int card, Player taker) const {
+    State next = state;
+    const std::uint32_t revealed =
+        game_.Reveals(state.present, state.face_up, card);
+    std::uint32_t reached = revealed;
+    if (((state.face_up >> card) & 1) == 0) reached |= 1u << card;
+    for (int token = 0; token < static_cast<int>(kMaxTokens); ++token) {
+      if (token_card_[token] >= 0 && ((reached >> token_card_[token]) & 1)) {
+        next.tokens[taker] |= 1 << token;
+      }
+    }
+    next.face_up |= revealed;
+    next.present &= ~(1u << card);
+    return next;
+  }
+
+  // Cards a move keeping the turn may take: the line's safe card and every
+  // available face-up card that reveals.
+  std::vector<int> KeptCards(const State& state, int take) const {
+    std::vector<int> cards;
+    if (take >= 0) cards.push_back(take);
+    for (int card = 0; card < game_.Cards(); ++card) {
+      if (game_.Available(state.present, card) &&
+          ((state.face_up >> card) & 1) != 0 &&
+          game_.Reveals(state.present, state.face_up, card) != 0) {
+        cards.push_back(card);
+      }
+    }
+    return cards;
+  }
+
+  // Whether the payer may come to build the wonder: only Ra hands a wonder
+  // over and only Anubis unbuilds one.
+  bool Reachable(Player payer, std::size_t index) const {
+    const bool built = (start_.built & (1 << index)) != 0;
+    return (owners_[index] == payer || ra_) && (!built || anubis_);
+  }
+
+  // Which of the payer's resource-choice wonders it has built.
+  int Variant(const State& state, Player payer) const {
+    int variant = 0;
+    for (std::size_t choice = 0; choice < choices_[payer].size(); ++choice) {
+      const int bit = choices_[payer][choice];
+      if ((state.built & bit) != 0 && OwnerOf(state, bit) == payer) {
+        variant |= 1 << choice;
+      }
+    }
+    return variant;
+  }
+
+  // The payer's wonder prices for a variant and Baal's move, computed on
+  // first use.
+  const Price& WonderPrice(const State& state, Player payer,
+                           std::size_t index) {
+    const int variant = Variant(state, payer);
+    const int slot = (state.baal << 3) | (variant << 1) | payer;
+    auto found = prices_.find(slot);
+    if (found == prices_.end()) {
+      found = prices_.emplace(slot, Prices(payer, variant, state.baal)).first;
+    }
+    return found->second[index];
+  }
+
+  std::array<Price, kMaxWonders> Prices(Player payer, int variant,
+                                        int baal) const {
+    // Payment reads placements, the Senate and the tracks only.
+    std::optional<DuelStateData> scratch;
+    if (variant != Variant(start_, payer) || baal != 0) {
+      scratch.emplace();
+      scratch->materials = data_.materials;
+      scratch->players = data_.players;
+      scratch->senate_influence = data_.senate_influence;
+      scratch->senate_reserve = data_.senate_reserve;
+      scratch->tracks = data_.tracks;
+      const auto constructed =
+          static_cast<MaterialFlags>(MaterialFlag::kConstructed);
+      for (std::size_t choice = 0; choice < choices_[payer].size(); ++choice) {
+        const int index = std::countr_zero(
+            static_cast<unsigned>(choices_[payer][choice]));
+        MaterialPlacement& placement = scratch->materials[Material(
+            MaterialKind::kWonder, wonders_[index].id)];
+        if ((variant >> choice) & 1) {
+          placement.zone = Zone::kPlayerArea;
+          placement.owner = static_cast<std::int8_t>(payer);
+          placement.flags |= constructed;
+        } else if (placement.owner == payer) {
+          placement.flags &= static_cast<MaterialFlags>(~constructed);
+        }
+      }
+      if (baal != 0) {
+        const BaalMove& move = baal_[baal - 1];
+        scratch->materials[move.card].owner =
+            static_cast<std::int8_t>(move.taker);
+      }
+    }
+    const DuelStateData& priced = scratch ? *scratch : data_;
+    std::array<Price, kMaxWonders> prices{};
+    for (std::size_t index = 0; index < wonders_.size(); ++index) {
+      if (!Reachable(payer, index)) continue;
+      const rules::PaymentPlan plan = rules::MinimumPayment(
+          priced, payer, Material(MaterialKind::kWonder, wonders_[index].id));
+      prices[index] = {std::min(plan.coin_cost, kPriceless), plan.trade_cost};
+    }
+    return prices;
+  }
+
+  // A card joins the discard pile, counted only while the pile matters.
+  void Discard(State& state) const {
+    if (pile_matters_) {
+      state.discards = std::min(state.discards + 1, kMaxDiscards);
+    }
+  }
+
   // Spends the treasury first, then Astarte coins, as the engine does.
   static bool Pay(State& state, Player player, int coins) {
     if (coins > state.treasury[player] + state.astarte[player]) return false;
@@ -1179,94 +1575,202 @@ class OpeningFight {
     state.treasury[player] = std::min(state.treasury[player] + coins, kMaxCoins);
   }
 
+  static void Lose(State& state, Player player, int coins) {
+    state.treasury[player] = std::max(0, state.treasury[player] - coins);
+  }
+
+  // A purchase: the price, and its trade to an opponent owning Economy.
+  bool Buy(State& state, Player buyer, const Price& price) const {
+    if (!Pay(state, buyer, price.coins)) return false;
+    if (economy_[1 - buyer]) Gain(state, 1 - buyer, price.trade);
+    return true;
+  }
+
+  // Shields move the conflict pawn; under Poliorcetics each step costs the
+  // opponent a coin.
+  void Shields(State& state, Player player, int military) const {
+    if (poliorcetics_[player]) Lose(state, 1 - player, military);
+  }
+
   void Build(State& state, Player builder, std::size_t index) const {
     const int bit = 1 << index;
     const Wonder& wonder = wonders_[index];
     state.built |= bit;
     Gain(state, builder, wonder.gain);
-    state.treasury[1 - builder] =
-        std::max(0, state.treasury[1 - builder] - wonder.loss);
+    Lose(state, 1 - builder, wonder.loss);
+    Shields(state, builder, wonder.military);
     if (decree_) Gain(state, *decree_, decree_coins_);
+    // The Mausoleum builds a discarded card.
+    if (wonder.id == 5 && state.discards > 0) --state.discards;
     if (Slots(state) == 0) {
       state.removed |= ((1 << wonders_.size()) - 1) & ~state.built;
     }
   }
 
-  int Price(const State& state, Player player, const Divinity& divinity,
-            int subset) const {
+  int DivinityPrice(const State& state, Player player,
+                    const Divinity& divinity, int subset) const {
     const bool sanctuary = sanctuary_ != 0 && (state.built & sanctuary_) != 0 &&
                            OwnerOf(state, sanctuary_) == player;
     return std::max(0, divinity.base[player][subset] - (sanctuary ? 2 : 0));
   }
 
-  Player Search(const State& state, Player hooked, Player mover, bool root) {
-    const Key key = MakeKey(state, hooked, mover);
+  // Who opens, or kNobody: the mover is to move, and `window` tells whether
+  // it may still trigger a prepared conspiracy this turn.
+  int Search(const State& state, Player mover, bool window, bool root) {
+    if ((state.present & ~state.face_up) == 0) return kNobody;
+    const Player other = 1 - mover;
+    const Key key = MakeKey(state, mover, window);
     if (!root) {
       if (const auto found = memo_.find(key); found != memo_.end()) {
         return found->second;
       }
     }
-    if (++nodes_ > kNodeBudget) return hooked;
-    const Player other = 1 - mover;
-    // A safe card hands the move to the hooked player; the hooked player
-    // opens unless it acts.
-    Player opener = mover;
-    if (mover != hooked) {
-      opener = Search(state, hooked, hooked, false);
-    } else if (root && actor_waits_) {
-      opener = Search(state, hooked, other, false);
-    }
-    bool done = opener == other;
-    // `flip` hands the opening over; `keep` keeps the turn.
-    const auto consider = [&](const State& next, bool flip, bool keep) {
+    const SafeCardGame::Line line = game_.Solve(state.present, state.face_up);
+    // An even line leaves the mover without a safe card first.
+    if (++nodes_ > kNodeBudget) return line.length % 2 == 0 ? mover : other;
+    // Best for the mover: the other opens, then nobody, then itself.
+    const auto rank = [other](int opener) {
+      return opener == other ? 2 : opener == kNobody ? 1 : 0;
+    };
+    int opener = mover;
+    bool done = false;
+    // `keep` keeps the turn: an extra turn, or the same turn's main action
+    // after a conspiracy (`same_turn`).
+    const auto consider = [&](const State& next, bool keep, bool same_turn) {
       if (done) return;
-      if (Search(next, flip ? 1 - hooked : hooked, keep ? mover : other,
-                 false) == other) {
-        opener = other;
-        done = true;
+      const int result = Search(next, keep ? mover : other,
+                                !(keep && same_turn), false);
+      if (rank(result) > rank(opener)) {
+        opener = result;
+        done = result == other;
       }
     };
 
-    if (state.events[mover] && !(root && mover == actor_ && actor_blocked_)) {
-      for (int discarded = 1; discarded <= 2; ++discarded) {
-        State next = state;
-        next.events[mover] = false;
-        next.discards = std::min(next.discards + discarded, kMaxDiscards);
-        consider(next, discarded == 1, true);
+    // Turn of Events discards one card, then maybe a second, each revealing
+    // what it uncovers at once; `then` goes on with the turn.
+    const auto discard = [&](const State& base, const auto& then) {
+      const int take = game_.Solve(base.present, base.face_up).take;
+      for (int first : KeptCards(base, take)) {
+        if (done) return;
+        State one = Take(base, first, mover);
+        Discard(one);
+        then(one);
+        const int next = game_.Solve(one.present, one.face_up).take;
+        for (int second : KeptCards(one, next)) {
+          if (done) return;
+          State two = Take(one, second, mover);
+          Discard(two);
+          then(two);
+        }
+      }
+    };
+    // Property Fraud builds a face-up row-1 card, which covers nothing.
+    const auto fraud = [&](const State& base, const auto& then) {
+      for (std::uint32_t targets = game_.LastRow() & base.present;
+           !done && targets != 0; targets &= targets - 1) {
+        then(Take(base, std::countr_zero(targets), mover));
+      }
+    };
+    // Curia Julia may trigger an unprepared conspiracy before its extra
+    // turn.
+    const auto curia = [&](const State& built) {
+      const auto extra = [&](const State& next) {
+        consider(next, true, false);
+      };
+      if (built.unprepared_events[mover]) {
+        State base = built;
+        base.unprepared_events[mover] = false;
+        discard(base, extra);
+      }
+      if (built.unprepared_fraud[mover]) {
+        State base = built;
+        base.unprepared_fraud[mover] = false;
+        fraud(base, extra);
+      }
+    };
+    const auto same_turn = [&](const State& next) {
+      consider(next, true, true);
+    };
+
+    if (line.take >= 0) {
+      const State taken = Take(state, line.take, mover);
+      consider(taken, false, false);
+      // Or it prepares a conspiracy, which may trigger from the next turn.
+      if (state.unprepared_events[mover]) {
+        State prepared = taken;
+        prepared.unprepared_events[mover] = false;
+        prepared.events[mover] = true;
+        consider(prepared, false, false);
+      }
+      if (state.unprepared_fraud[mover]) {
+        State prepared = taken;
+        prepared.unprepared_fraud[mover] = false;
+        prepared.fraud[mover] = true;
+        consider(prepared, false, false);
       }
     }
-    if (state.conspirator[mover]) {
-      State next = state;
-      next.conspirator[mover] = false;
-      if (Pay(next, mover, conspirator_[mover])) consider(next, true, true);
+    if (window && state.events[mover]) {
+      State base = state;
+      base.events[mover] = false;
+      discard(base, same_turn);
     }
+    if (window && state.fraud[mover]) {
+      State base = state;
+      base.fraud[mover] = false;
+      fraud(base, same_turn);
+    }
+    for (const Conspirator& conspirator : conspirators_[mover]) {
+      if (done) break;
+      if (!game_.Available(state.present, conspirator.card) ||
+          state.conspired[mover] == kMaxConspired) {
+        continue;
+      }
+      State next = Take(state, conspirator.card, mover);
+      Price price = conspirator.price;
+      if (!free_senators_[mover]) price.coins += state.conspired[mover];
+      if (!Buy(next, mover, price)) continue;
+      ++next.conspired[mover];
+      consider(next, true, false);
+    }
+    const std::vector<int> kept = KeptCards(state, line.take);
     for (std::size_t index = 0; !done && index < wonders_.size(); ++index) {
       if (Slots(state) == 0 || !Unbuilt(state, 1 << index, mover)) continue;
-      State next = state;
-      if (!Pay(next, mover, wonders_[index].cost[mover])) continue;
-      Build(next, mover, index);
       const bool extra = wonders_[index].extra[mover];
-      consider(next, extra, extra);
+      // Any other wonder needs the safe card: with another it would open.
+      if (!extra && line.take < 0) continue;
+      State built = state;
+      if (!Buy(built, mover, WonderPrice(state, mover, index))) continue;
+      Build(built, mover, index);
+      if (!extra) {
+        consider(Take(built, line.take, mover), false, false);
+        continue;
+      }
+      for (int card : kept) {
+        const State taken = Take(built, card, mover);
+        consider(taken, true, false);
+        if (wonders_[index].id == 13) curia(taken);
+      }
     }
     for (std::size_t index = 0; !done && index < divinities_.size(); ++index) {
       if (((state.divinities >> index) & 1) == 0) continue;
       const Divinity& divinity = divinities_[index];
       const int owned = state.tokens[mover];
       for (int subset = owned;; subset = (subset - 1) & owned) {
-        const int price = Price(state, mover, divinity, subset);
+        const int price = DivinityPrice(state, mover, divinity, subset);
         // A token that lowers nothing is kept.
         bool wasted = false;
-        for (int token = 0; token < token_count_[mover]; ++token) {
+        for (int token = 0; token < static_cast<int>(kMaxTokens); ++token) {
           const int bit = 1 << token;
-          wasted = wasted || ((subset & bit) != 0 &&
-                              Price(state, mover, divinity, subset & ~bit) ==
-                                  price);
+          wasted = wasted ||
+                   ((subset & bit) != 0 &&
+                    DivinityPrice(state, mover, divinity, subset & ~bit) ==
+                        price);
         }
         State next = state;
         if (!wasted && Pay(next, mover, price)) {
           next.tokens[mover] &= ~subset;
           next.divinities &= ~(1 << index);
-          Activate(next, mover, divinity.id, consider);
+          Activate(next, mover, divinity.id, consider, curia);
         }
         if (done || subset == 0) break;
       }
@@ -1275,53 +1779,97 @@ class OpeningFight {
     return opener;
   }
 
-  template <typename Consider>
-  void Activate(State& next, Player mover, int id, const Consider& consider) {
-    Gain(next, mover, generated::kDivinities[id - 1].item.coins);
+  template <typename Consider, typename Curia>
+  void Activate(State& next, Player mover, int id, const Consider& consider,
+                const Curia& curia) {
+    const generated::ItemData& item = generated::kDivinities[id - 1].item;
+    Gain(next, mover, item.coins);
+    Shields(next, mover, item.military);
     if (id == 4) {
       next.astarte[mover] = std::min(next.astarte[mover] + 7, kMaxAstarte);
     }
+    // Hades builds a discarded card.
+    if (id == 8 && next.discards > 0) --next.discards;
+    if (id == 9) {
+      // Zeus discards a structure card; one that reveals a face-down card
+      // would open it for the opponent.
+      Discard(next);
+      for (int card = 0; card < game_.Cards(); ++card) {
+        if (((next.present >> card) & 1) != 0 &&
+            game_.Reveals(next.present, next.face_up, card) == 0) {
+          consider(Take(next, card, mover), false, false);
+        }
+      }
+      return;
+    }
     bool chose = false;
+    if (id == 5) {
+      for (std::size_t move = 0; move < baal_.size(); ++move) {
+        if (baal_[move].taker != mover) continue;
+        State taken = next;
+        taken.baal = static_cast<int>(move) + 1;
+        consider(taken, false, false);
+        chose = true;
+      }
+    }
     for (std::size_t index = 0; index < wonders_.size(); ++index) {
       const int bit = 1 << index;
       if (id == 10 && (next.built & bit) != 0) {
         State unbuilt = next;
         unbuilt.built &= ~bit;
-        unbuilt.discards = std::min(unbuilt.discards + 1, kMaxDiscards);
-        consider(unbuilt, true, false);
+        Discard(unbuilt);
+        consider(unbuilt, false, false);
         chose = true;
       } else if (id == 11 && next.discards > 0 && Slots(next) > 0 &&
                  Unbuilt(next, bit, mover)) {
         State built = next;
         --built.discards;
         Build(built, mover, index);
-        const bool extra = wonders_[index].extra[mover];
-        consider(built, !extra, extra);
+        consider(built, wonders_[index].extra[mover], false);
+        if (wonders_[index].id == 13 && wonders_[index].extra[mover]) {
+          curia(built);
+        }
         chose = true;
       } else if (id == 12 && Unbuilt(next, bit, 1 - mover)) {
         State taken = next;
         taken.owner = mover == 1 ? taken.owner | bit : taken.owner & ~bit;
-        consider(taken, true, false);
+        consider(taken, false, false);
         chose = true;
       }
     }
     // The choice is mandatory when there is one.
-    if (!chose) consider(next, true, false);
+    if (!chose) consider(next, false, false);
   }
 
+  const DuelStateData& data_;
+  SafeCardGame& game_;
   Player actor_;
-  bool actor_blocked_;
-  bool actor_waits_;
+  bool window_;
   int decree_coins_;
   std::optional<Player> decree_;
+  bool ra_ = false;
+  bool anubis_ = false;
   std::vector<Wonder> wonders_;
+  std::vector<Player> owners_;
+  // Per payer, the bits of resource-choice wonders whose state can change.
+  std::array<std::vector<int>, 2> choices_;
+  std::vector<BaalMove> baal_;
+  std::unordered_map<int, std::array<Price, kMaxWonders>> prices_;
   int sanctuary_ = 0;
   std::vector<Divinity> divinities_;
-  std::array<int, 2> token_count_{};
-  std::array<int, 2> conspirator_{};
+  std::array<int, kMaxTokens> token_discount_{};
+  // The structure card each offering token lies on, or -1.
+  std::array<int, kMaxTokens> token_card_{-1, -1, -1};
+  // Whether the discard pile can change a result: only Hades and Isis read
+  // it.
+  bool pile_matters_ = false;
+  std::array<std::vector<Conspirator>, 2> conspirators_;
+  std::array<bool, 2> free_senators_{};
+  std::array<bool, 2> economy_{};
+  std::array<bool, 2> poliorcetics_{};
   State start_;
   int nodes_ = 0;
-  std::unordered_map<Key, Player, KeyHash> memo_;
+  std::unordered_map<Key, int, KeyHash> memo_;
 };
 
 // Value of holding `count` flips: the first is worth 1 and each further one
@@ -1524,78 +2072,55 @@ std::optional<Player> LastCardTaker(const DuelStateData& data,
   }
   if (!data.pending.empty() &&
       data.pending.front().kind == NodeKind::kPlayerTurn) {
-    // A conspiracy triggered at the start of the turn is resolving; the
-    // main action follows.
+    // A conspiracy triggered at the start of the turn is resolving and the
+    // main action follows, or the trigger window itself is still open.
     const Player mover = data.pending.front().actor;
     if (mover != 0 && mover != 1) return std::nullopt;
+    const bool window =
+        data.current.kind == NodeKind::kTriggerPreparedConspiracy;
     const Removal removal = PendingRemoval(data, mover);
     bool mover_wins = false;
     for (int removed = removal.required;
          removed <= removal.required + removal.optional; ++removed) {
-      mover_wins = mover_wins || wins(mover, removed, false, std::nullopt);
+      mover_wins = mover_wins ||
+                   wins(mover, removed, window, std::nullopt) ||
+                   (window && fraud(mover, removed));
     }
     return taker(mover, mover_wins);
+  }
+  if (data.current.kind == NodeKind::kChoosePaymentPlan) {
+    // A construction waits for its payment plan: its card leaves the
+    // structure and the turn ends, unless it is a conspirator taken under
+    // decree 16.
+    const Player actor = data.current.actor;
+    if (actor != 0 && actor != 1) return std::nullopt;
+    if (cards <= 1) return actor;
+    const std::optional<MaterialIndex> card =
+        DecodeMaterialNodeSource(data.current.source);
+    const Player next = card && IsConspirator(*card) &&
+                                rules::ControlsDecree(data, actor, 16)
+                            ? actor
+                            : 1 - actor;
+    return taker(next, wins(next, 1, true, std::nullopt) || fraud(next, 1));
   }
   return std::nullopt;
 }
 
-// Grundy values of Node Kayles on a path, by length: taking a safe card makes
-// its neighbours over the same face-down card unsafe.
-constexpr std::array<int, 16> kNodeKayles{{0, 1, 1, 2, 0, 3, 1, 1, 0, 3, 3, 2,
-                                          2, 4, 0, 5}};
-
-bool SharesHiddenCover(const DuelStateData& data, const Facts& facts,
-                       const DraftPosition& left) {
-  const int row = left.row - 1;
-  const int column = left.column + 1;
-  if (row < 1 || column > 14) return false;
-  const MaterialIndex covered = facts.grid[row][column];
-  return covered != kNoMaterialIndex && !FaceUp(data.materials[covered]);
-}
-
 // Returns +1 if `player` is not the one forced to open the structure next,
-// -1 if they are, 0 if no face-down card can be opened. Safe cards in a row
-// that share a face-down card form a Node Kayles path; whoever faces a zero
-// Grundy value runs out of safe cards first, unless the opening fight hands
-// the obligation back.
+// -1 if they are, 0 if nobody is (no face-down card is left, or all of them
+// get revealed with the turn kept). Whoever runs out of safe cards first must
+// open, unless the opening fight hands the obligation back.
 double OpeningBurden(const DuelStateData& data, const Facts& facts,
                      Player player) {
-  if (!facts.player_turn || facts.available_face_up.empty()) return 0;
-  std::vector<DraftPosition> safe;
-  bool unsafe = false;
-  for (MaterialIndex card : facts.available_face_up) {
-    if (UncoversFaceDown(data, facts, card)) {
-      unsafe = true;
-    } else if (const std::optional<DraftPosition> position =
-                   DecodeDraftPosition(data.materials[card].position)) {
-      safe.push_back(*position);
-    }
+  if (!facts.player_turn || facts.available_face_up.empty() ||
+      facts.hidden_cards == 0) {
+    return 0;
   }
-  std::sort(safe.begin(), safe.end(),
-            [](const DraftPosition& left, const DraftPosition& right) {
-              return left.row != right.row ? left.row < right.row
-                                           : left.column < right.column;
-            });
-  int grundy = 0;
-  std::size_t run = 0;
-  bool shared_cover = false;
-  for (std::size_t index = 0; index < safe.size(); ++index) {
-    const bool joined = index > 0 && safe[index].row == safe[index - 1].row &&
-                        safe[index].column == safe[index - 1].column + 2 &&
-                        SharesHiddenCover(data, facts, safe[index - 1]);
-    shared_cover = shared_cover || joined;
-    if (!joined) {
-      grundy ^= kNodeKayles[std::min(run, kNodeKayles.size() - 1)];
-      run = 0;
-    }
-    ++run;
-  }
-  grundy ^= kNodeKayles[std::min(run, kNodeKayles.size() - 1)];
-  // Two safe cards over one face-down card already decide who opens.
-  if (!unsafe && !shared_cover) return 0;
-  const Player hooked = grundy == 0 ? facts.actor : 1 - facts.actor;
-  OpeningFight fight(data, facts, !safe.empty());
-  return fight.Opener(hooked) == player ? -1.0 : 1.0;
+  SafeCardGame game(data, facts);
+  OpeningFight fight(data, facts, game);
+  const int opener = fight.Opener();
+  if (opener == OpeningFight::kNobody) return 0;
+  return opener == player ? -1.0 : 1.0;
 }
 
 // ---------------------------------------------------------------------------
