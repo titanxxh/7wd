@@ -16,6 +16,7 @@ from .optimization import TrainingFeatures, optimize, summarize, verify_sample
 from .perspective import Learner
 from .progress import S2_REVIEW_GAMES, Milestone, assess, s1_milestone
 from .rollouts import Pool
+from .terminal_heads import TerminalHeads
 
 
 @dataclass(frozen=True)
@@ -60,12 +61,12 @@ class Schedule:
         return size, n
 
 
-def initialize(schedule, device):
+def initialize(schedule, device, *, heads=TerminalHeads()):
     torch.set_num_threads(1)
     torch.use_deterministic_algorithms(True)
     torch.backends.cuda.matmul.fp32_precision = "ieee"
     torch.manual_seed(schedule.seed)
-    model = Learner().eval().to(device)
+    model = Learner(heads).eval().to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=schedule.learning_rate, eps=1e-5,
                                  fused=next(model.parameters()).is_cuda)
     return model, optimizer
@@ -94,6 +95,8 @@ def snapshot(model):
 
 
 def checkpoint(directory, schedule, model, optimizer, row):
+    if model.policy.terminal_heads != TerminalHeads():
+        raise ValueError("use TerminalTrial for non-default terminal supervision")
     # A latest update always points to complete history and transcript files.
     index = row["update"]
     if index % schedule.snapshot_every == 0:
@@ -107,6 +110,8 @@ def checkpoint(directory, schedule, model, optimizer, row):
 
 
 def restore(directory, schedule, model, optimizer):
+    if model.policy.terminal_heads != TerminalHeads():
+        raise ValueError("use TerminalTrial for non-default terminal supervision")
     latest = directory / "latest.pt"
     log = directory / "updates.jsonl"
     base = schedule.s1
@@ -120,6 +125,8 @@ def restore(directory, schedule, model, optimizer):
     if resume or base:
         path = latest if resume else source / "latest.pt"
         state = torch.load(path, map_location="cpu", weights_only=True)
+        if "terminal_heads" in state or "terminal_heads" in state["optimizer"]:
+            raise ValueError("terminal trial checkpoint cannot resume as an official run")
         expected = schedule if resume else Schedule()
         # The original S1 checkpoints predate the optional parent milestone.
         if {"s1": None, **state["schedule"]} != asdict(expected):
@@ -151,21 +158,29 @@ def restore(directory, schedule, model, optimizer):
         records and any(records[-1].get(k) != v for k, v in row.items())
     ):
         raise ValueError("training log differs from checkpoint")
+    return row, load_history(directory, schedule, row["update"], state["model"] if base else None)
+
+
+def load_history(directory, schedule, update, weights):
+    """Read the snapshot pool without creating or repairing any training files."""
+    base = schedule.s1
+    offset = base.update if base else 0
+    source = Path(base.actor).parent if base else None
     snapshots = {}
-    for i in range(0, row["update"] + 1, schedule.snapshot_every):
+    for i in range(0, update + 1, schedule.snapshot_every):
         folder = source if base and i <= offset else directory
         snapshots[i] = torch.load(folder / f"history-{i:05}.pt", map_location="cpu", weights_only=True)
     if base:
         exported = torch.jit.load(base.actor, map_location="cpu").state_dict()
         check = [snapshots[offset]]
-        if row["update"] == offset:
-            check.append(state["model"])
+        if update == offset:
+            check.append(weights)
         for weights in check:
             if weights.keys() != exported.keys() or not all(
                 torch.equal(weights[k], v) for k, v in exported.items()
             ):
                 raise ValueError("S1 weights differ from the verified actor")
-    return row, snapshots
+    return snapshots
 
 
 def train(directory, board, runner, jobs, schedule, *, device="cuda", pilot=False, previous=None):

@@ -10,10 +10,7 @@ import pyspiel
 import torch
 
 from .model import ACTIONS, INFORMATION, OBSERVATION, advantages, ppo_loss
-
-
-# DuelState::TerminalReason values in state format 11.
-REASONS = (None, "military", "science", "political", "civilian", "draw")
+from .terminal_heads import REASONS, margin_metrics, terminal_labels
 
 
 @dataclass
@@ -185,18 +182,19 @@ def verify(episode, learner=None):
 def dry_loss(model, episodes, batch_size=4096):
     """Compute all PPO minibatches and gradients without constructing an optimizer."""
     rows = []
+    heads = model.terminal_heads
     for episode in episodes:
         verify(episode)
+        labels, scores, scored = terminal_labels(episode, heads)
         adv = advantages(episode.decisions, episode.returns)
         for step, estimate in zip(episode.decisions, adv):
-            margin = episode.difference if step.seat == 0 else -episode.difference
-            rows.append((step, estimate, episode.reason - 1, margin))
+            rows.append((step, estimate, labels[step.seat], scores[step.seat], scored))
     if not rows:
         raise ValueError("no policy decisions")
     device = next(model.parameters()).device
     totals = {}
     for start in range(0, len(rows), batch_size):
-        steps, estimates, outcomes, margins = zip(*rows[start : start + batch_size])
+        steps, estimates, outcomes, margins, valid = zip(*rows[start : start + batch_size])
         obs, mask = inputs([s.observation for s in steps], [s.legal for s in steps], device)
         losses = ppo_loss(
             model,
@@ -208,6 +206,7 @@ def dry_loss(model, episodes, batch_size=4096):
             torch.tensor(estimates, device=device),
             torch.tensor(outcomes, device=device),
             torch.tensor(margins, device=device),
+            torch.tensor(valid, device=device) if heads.scoring_margin else None,
         )
         model.zero_grad(set_to_none=True)
         losses["total"].backward()
@@ -222,4 +221,6 @@ def dry_loss(model, episodes, batch_size=4096):
             else:
                 totals[key] = totals.get(key, 0) + value * len(steps) / len(rows)
     model.zero_grad(set_to_none=True)
+    if heads.scoring_margin:
+        totals.update(margin_metrics(totals["margin"], sum(row[-1] for row in rows), len(rows)))
     return totals

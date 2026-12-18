@@ -6,6 +6,7 @@ import torch
 from torch import nn
 
 from .model import ActorCritic
+from .terminal_heads import TerminalHeads
 
 
 class Perspective(nn.Module):
@@ -76,10 +77,10 @@ class Perspective(nn.Module):
 
 
 class Learner(nn.Module):
-    def __init__(self):
+    def __init__(self, heads=TerminalHeads()):
         super().__init__()
         self.inputs = Perspective()
-        self.policy = ActorCritic()
+        self.policy = ActorCritic(heads)
 
     def forward(self, information, legal):
         return self.policy(self.inputs(information), legal)

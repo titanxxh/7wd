@@ -11,6 +11,7 @@ import torch
 from .model import advantages, capture_stream, gb10_runtime, objective
 from .rollouts import Features, _ladder, feature_buffer
 from .selfplay import REASONS, verify
+from .terminal_heads import SCORING_REASONS, margin_metrics, terminal_labels
 
 
 def summarize(matches):
@@ -50,18 +51,20 @@ def verify_sample(matches, all_games=False):
 
 def _pack(matches, model, cache=None):
     device = next(model.parameters()).device
+    heads = model.policy.terminal_heads
     decisions = []
-    estimates, reasons, margins, rewards = [], [], [], []
+    estimates, reasons, margins, rewards, valid = [], [], [], [], []
     for match in matches:
         episode = match.episode
-        if not episode.decisions or (match.learner is not None and any(
-            d.seat != match.learner for d in episode.decisions
-        )):
-            raise ValueError("opponent decision in training data or no learning seat")
+        if (match.learner is None) != (match.opponent == "self"):
+            raise ValueError("only self-play can use both seats")
+        outcomes, scores, scored = terminal_labels(episode, heads, match.learner)
         decisions.extend(episode.decisions)
         estimates.extend(advantages(episode.decisions, episode.returns))
-        reasons.extend([episode.reason - 1] * len(episode.decisions))
-        margins.extend(episode.difference * (1 - 2 * d.seat) for d in episode.decisions)
+        reasons.extend(outcomes[d.seat] for d in episode.decisions)
+        margins.extend(scores[d.seat] for d in episode.decisions)
+        if heads.scoring_margin:
+            valid.extend([scored] * len(episode.decisions))
         rewards.extend(episode.returns[d.seat] for d in episode.decisions)
 
     encoded = (cache if cache is not None else Features()).pack(matches, model)
@@ -76,6 +79,8 @@ def _pack(matches, model, cache=None):
         torch.tensor(reasons, dtype=torch.int64, device=device),
         torch.tensor(margins, dtype=torch.int64, device=device),
     )
+    if heads.scoring_margin:
+        batch += (torch.tensor(valid, dtype=torch.bool, device=device),)
     targets = torch.tensor(rewards, dtype=torch.float32, device=device)
     return batch, targets, legal_count
 
@@ -91,13 +96,15 @@ class TrainingFeatures(Features):
         # GAE stops at the end of each episode. Only the final statistics
         # and legal padding need all rows, in the original seed order.
         suffix = sorted(matches, key=lambda m: m.episode.seed)
-        self.prepared = suffix, _pack(suffix, model, self)
+        self.prepared = suffix, model.policy.terminal_heads, _pack(suffix, model, self)
         self.rows.clear()
         self.blocks.clear()
         self.size = 0
 
     def combine(self, matches, model):
-        suffix, (right, rewards, count) = self.prepared
+        suffix, heads, (right, rewards, count) = self.prepared
+        if model.policy.terminal_heads != heads:
+            raise ValueError("prepacked terminal targets differ from the learner")
         split = len(matches) - len(suffix)
         if split <= 0 or any(m is not n for m, n in zip(matches[split:], suffix, strict=True)):
             raise ValueError("prepacked games differ from the neural suffix")
@@ -247,6 +254,9 @@ def optimize(model, optimizer, matches, seed, epochs=4, minibatch=4096, cache=No
         p.isfinite().all() for p in model.parameters()
     ):
         raise ValueError("non-finite optimizer result")
+    if model.policy.terminal_heads.scoring_margin:
+        valid = sum(len(m.episode.decisions) for m in matches if m.episode.reason in SCORING_REASONS)
+        means.update(margin_metrics(means["margin"], valid, count))
     return {
         **diagnostics, "decisions": count, "max_ratio_error": maximum.item(), **means,
     }

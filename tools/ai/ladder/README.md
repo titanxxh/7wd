@@ -289,3 +289,35 @@ Random 得分率至少 0.95，Greedy 至少达到 S1 的 856 / 1,528。比较使
 "$dgx" python -m tools.ai.ladder.audit --stage S2 --jobs 18 193 256
 "$dgx" python -m tools.ai.ladder.replay --directory /s2/ppo-s2 2026122191520 --actions
 ```
+
+### S2 终局辅助头
+
+[补充规格](../../../docs/specs/ai-training/2026-12-18-s2-terminal-auxiliary-heads.md)。
+正式命令默认使用五类终局和全局分差。两项开关彼此独立，轨迹始终记录原始五种原因和真实分差。
+
+- `TerminalHeads(seat_outcomes=True)` 将四种胜负各拆成行动方胜和负，平局独立。
+- `TerminalHeads(scoring_margin=True)` 只对民事与计分平局监督分差，保留原小批次分母。
+  PPO 的 `margin_valid_rows` 和 `margin_valid_fraction` 按决策行计数。
+  `margin_valid_ce` 只对有效行求平均，无有效行时写入 `null`。
+
+下例只读加载实验起点或该组的断点。历史池固定到 592，开关决定独立目录
+`/s2/experiments/terminal-heads-602/{five,nine}-{all,scoring}/`。
+
+```python
+from pathlib import Path
+from tools.ai.ladder.train import Schedule
+from tools.ai.ladder.terminal_heads import TerminalHeads
+from tools.ai.ladder.terminal_trial import TerminalTrial
+
+schedule = Schedule.for_s2(Path("/out/scoreboard.jsonl"))
+trial = TerminalTrial(TerminalHeads(seat_outcomes=False, scoring_margin=True))
+model, adam, row, history = trial.restore(schedule, "cuda")
+```
+
+实验存档使用 `trial.checkpoint(schedule, model, adam, row)`。正式恢复入口拒绝实验断点。
+以下命令仅执行测试，不进入正式训练。
+
+```bash
+tools/ai/run_ladder_dgx.sh python -B -m unittest -v tools.ai.tests.test_ladder_terminal_heads
+tools/ai/run_ladder_dgx.sh python -B -m unittest discover -v -s tools/ai/tests -p 'test_ladder*.py'
+```

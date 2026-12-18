@@ -7,6 +7,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from .terminal_heads import TerminalHeads, split_rows
+
 
 OBSERVATION = 1236
 INFORMATION = 18134
@@ -50,8 +52,9 @@ class Block(nn.Module):
 
 
 class ActorCritic(nn.Module):
-    def __init__(self):
+    def __init__(self, heads=TerminalHeads()):
         super().__init__()
+        self.terminal_heads = heads
         self.observation_size = OBSERVATION
         self.masked_logit = MASKED_LOGIT
         self.trunk = nn.Sequential(
@@ -65,6 +68,14 @@ class ActorCritic(nn.Module):
         self.value = nn.Linear(WIDTH, 1)
         self.outcome = nn.Linear(WIDTH, 5)
         self.margin = nn.Linear(WIDTH, MARGIN_BINS)
+        if heads.seat_outcomes:
+            # Preserve the legacy initialization and RNG stream for every other head.
+            expanded = nn.Linear(WIDTH, 9, device="meta")
+            expanded.load_state_dict({
+                "weight": split_rows(self.outcome.weight.detach()),
+                "bias": split_rows(self.outcome.bias.detach(), bias=True),
+            }, assign=True)
+            self.outcome = expanded
 
     def _heads(self, hidden, legal):
         logits = self.policy(hidden).masked_fill(~legal, self.masked_logit)
@@ -117,15 +128,18 @@ def advantages(decisions, returns, lam=0.95):
     return result
 
 
-def ppo_loss(model, obs, mask, actions, old_logp, old_values, adv, outcome, margin):
+def ppo_loss(model, obs, mask, actions, old_logp, old_values, adv, outcome, margin,
+             margin_valid=None):
+    if model.terminal_heads.scoring_margin != (margin_valid is not None):
+        raise ValueError("margin mask differs from the terminal configuration")
     if not mask.gather(1, actions[:, None]).all():
         raise ValueError("illegal PPO action")
     return objective(*model.training_heads(obs, mask), actions, old_logp, old_values,
-                     adv, outcome, margin)
+                     adv, outcome, margin, margin_valid)
 
 
 def objective(logits, values, outcome_logits, margin_logits, actions, old_logp,
-              old_values, adv, outcome, margin):
+              old_values, adv, outcome, margin, margin_valid=None):
     logp = logits.log_softmax(1)
     log_ratio = logp.gather(1, actions[:, None]).squeeze(1) - old_logp
     ratio = log_ratio.exp()
@@ -136,7 +150,15 @@ def objective(logits, values, outcome_logits, margin_logits, actions, old_logp,
     reason = F.cross_entropy(outcome_logits, outcome)
     # One bucket per point with the two tails clipped at +/-22.
     middle = MARGIN_BINS // 2
-    difference = F.cross_entropy(margin_logits, margin.clamp(-middle, middle) + middle)
+    buckets = margin.clamp(-middle, middle) + middle
+    if margin_valid is None:
+        difference = F.cross_entropy(margin_logits, buckets)
+    else:
+        # Keep the PPO row denominator, including in an all-immediate minibatch.
+        if margin_valid.shape != margin.shape or margin_valid.dtype != torch.bool:
+            raise ValueError("expected one boolean margin mask per decision")
+        per_row = F.cross_entropy(margin_logits, buckets, reduction="none")
+        difference = per_row.masked_fill(~margin_valid, 0.0).mean()
     total = policy + 0.5 * value - 0.03 * entropy + 0.1 * (reason + difference)
     return {
         "total": total,
