@@ -1254,3 +1254,38 @@ test('an old AI driver clears the newest thinking sink after a same-session rebu
   assert.deepEqual(oldThinking, [true]);
   assert.deepEqual(newThinking, [false]);
 });
+
+test('each committed step is handed to the archive after it is stored, and archive errors do not block play', async () => {
+  const oldSnapshot = { activePlayerId: 1, marker: 'old', chance: { cursor: 0, tape: [] } };
+  const newSnapshot = { activePlayerId: 1, marker: 'new', chance: { cursor: 0, tape: [] } };
+  const events = [];
+  const committed = [];
+  const game = { player_id: 1, format_string_recursive: template => template };
+  const session = createBrowserSession({
+    game,
+    session: aiSession(oldSnapshot),
+    storage: { setItem() { events.push('persist'); } },
+    async callRuntime(request) {
+      if (request.type === 'action') {
+        return { ok: true, snapshot: newSnapshot, canonicalAction: 'select_wonder(wonderId=7)', notifications: [] };
+      }
+      return { ok: true, snapshot: newSnapshot, gamedatas: { me_id: 1 }, viewHtml: '', notifications: [] };
+    },
+    async rebuild() { events.push('rebuild'); },
+    onCommitted(next) {
+      events.push('archive');
+      committed.push(next);
+      throw new Error('archive unavailable');
+    },
+    onNotificationError(error) { events.push(`warn:${error.message}`); },
+  });
+  session.install();
+  let succeeded = false;
+  await game.ajaxcall('/sevenwondersduel/sevenwondersduel/actionSelectWonder.html', { wonderId: 7 }, {},
+    () => { succeeded = true; });
+  assert.equal(succeeded, true);
+  assert.deepEqual(events, ['persist', 'archive', 'warn:archive unavailable', 'rebuild']);
+  assert.equal(committed.length, 1);
+  assert.equal(committed[0].revision, 1);
+  assert.deepEqual(committed[0].canonicalHistory, ['select_wonder(wonderId=7)']);
+});

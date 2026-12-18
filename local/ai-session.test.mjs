@@ -13,9 +13,15 @@ import {
   greedyPolicy,
   oneStepPolicy,
   parseAiSession,
+  policyCatalog,
   policyContract,
+  policyTimeoutMs,
   ppo50mPolicy,
+  s2Update602Policy,
+  s2Update704Policy,
   sessionContracts,
+  strategistPolicy,
+  tunedGreedyS1Policy,
   uniformPolicy,
 } from './ai-session.mjs';
 
@@ -70,29 +76,58 @@ test('default session and request IDs work without crypto.randomUUID', () => {
   }
 });
 
-test('AI catalog exposes the four fixed policy contracts in UI order', () => {
-  assert.deepEqual(aiPolicies, [
-    {
-      id: 'uniform',
-      policyId: '6146931107734637825',
-      policyHash: '554e49464f524d01',
-    },
-    {
-      id: 'ppo-50m',
-      policyId: '1113273750196487997',
-      policyHash: '8b0103133257cd30774f1bd6cd6202018067aa2c892d83d56624a7a3d058f809',
-      runnerToken: defaultPpoPolicyPath,
-    },
-    greedyPolicy,
-    {
-      id: 'one_step:v1',
-      policyId: '8575514777655236622',
-      policyHash: '770259415840d80e',
-    },
+test('AI catalog exposes every local opponent contract in menu order', () => {
+  assert.deepEqual(aiPolicies.map(policy => policy.id), [
+    'uniform',
+    'greedy:v1',
+    'greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000',
+    'one_step:v1',
+    'strategist:v1',
+    's2-602',
+    's2-704',
+    'ppo-50m',
   ]);
   assert.equal(aiPolicies[0], uniformPolicy);
-  assert.equal(aiPolicies[1], ppo50mPolicy);
+  assert.equal(aiPolicies[1], greedyPolicy);
   assert.equal(aiPolicies[3], oneStepPolicy);
+  assert.equal(aiPolicies.at(-1), ppo50mPolicy);
+  assert.deepEqual(ppo50mPolicy, {
+    id: 'ppo-50m',
+    policyId: '1113273750196487997',
+    policyHash: '8b0103133257cd30774f1bd6cd6202018067aa2c892d83d56624a7a3d058f809',
+    runnerToken: defaultPpoPolicyPath,
+  });
+  // Identities observed from the C++ serve ready lines (strategist v8 included).
+  assert.deepEqual(policyContract(strategistPolicy), {
+    id: 'strategist:v1', policyId: '9426391285612411868', policyHash: '82d144ee5cc3fbdc',
+  });
+  assert.deepEqual(policyContract(tunedGreedyS1Policy), {
+    id: 'greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000',
+    policyId: '16891602072339161648',
+    policyHash: 'ea6b0696d9072230',
+  });
+  // ISMCTS is not offered.
+  assert.equal(aiPolicies.some(policy => policy.id.startsWith('ismcts:')), false);
+  // 602 is identified by its read-only source checkpoint and the ladder
+  // candidate sampling stream, never by a substitute policy.
+  assert.equal(s2Update602Policy.policyId, '2026121601');
+  assert.equal(s2Update602Policy.policyHash,
+    '2b848e9e5a6e69c9630a1a00e96349dae742838f65ef86fefeb690861a812f6b');
+  assert.equal(s2Update602Policy.logits, true);
+  assert.notEqual(s2Update602Policy.policyHash, ppo50mPolicy.policyHash);
+  // 704 is the training run's own export, identified by that file's SHA-256;
+  // it samples on the same ladder candidate stream as 602 did in its
+  // acceptance evaluation, so only the hash tells the two apart.
+  assert.deepEqual(s2Update704Policy, {
+    id: 's2-704',
+    policyId: '2026121601',
+    policyHash: '3ca8d6fe1d4010a77531729afcba5183f9b0db73f8163f321f26742384ded07b',
+    runnerToken: 'artifacts/local-play/models/s2-704/actor-00704.ts',
+    logits: true,
+  });
+  assert.notEqual(s2Update704Policy.policyHash, s2Update602Policy.policyHash);
+  for (const policy of aiPolicies) assert.ok(policyCatalog[policy.id]?.label, policy.id);
+  assert.ok(policyTimeoutMs(strategistPolicy) >= 60000);
 });
 
 test('every catalog policy identity survives session revisions and parsing', () => {
@@ -295,6 +330,15 @@ test('stored AI sessions reject impossible decision counts and unrecognized poli
   session.nextAiDecisionIndex = 0;
   session.ai = { id: 'unknown:v1', policyId: '1', policyHash: 'unknown' };
   assert.throws(() => parseAiSession(JSON.stringify(session)), /stored AI session/i);
+
+  // 602 and 704 share the ladder candidate stream; a stored match never
+  // resolves to the other one through a mixed identity.
+  for (const [policy, other] of [[s2Update602Policy, s2Update704Policy], [s2Update704Policy, s2Update602Policy]]) {
+    session.ai = { ...policyContract(policy), policyHash: other.policyHash };
+    assert.throws(() => parseAiSession(JSON.stringify(session)), /stored AI session/i);
+    session.ai = policyContract(policy);
+    assert.equal(parseAiSession(JSON.stringify(session)).ai.policyHash, policy.policyHash);
+  }
 });
 
 test('stored revision is derived exactly from committed PHP transactions', () => {

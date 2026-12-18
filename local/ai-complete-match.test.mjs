@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { recoverAiSession } from './ai-recovery.mjs';
 import {
+  aiPolicies,
   createAiSession,
-  greedyPolicy,
-  oneStepPolicy,
+  policyTimeoutMs,
+  s2Update602Policy,
+  s2Update704Policy,
   ppo50mPolicy,
   sessionContracts,
   uniformPolicy,
@@ -14,84 +17,9 @@ import {
 import { AiWorker } from './ai-worker.mjs';
 import { chooseAction } from './auto-player.mjs';
 import { callRuntime } from './runtime-client.mjs';
+import { atomicPaymentHistory } from './fixtures/atomic-payment-history.mjs';
 
 const runnerPath = process.env.DUEL_AI_RUNNER;
-const atomicPaymentHistory = Object.freeze([
-  'select_wonder(wonderId=10)',
-  'select_wonder(wonderId=8)',
-  'select_wonder(wonderId=13)',
-  'choose_conspiracy(conspiracyId=9)',
-  'choose_conspire_remnant_position(top=0)',
-  'select_wonder(wonderId=2)',
-  'select_wonder(wonderId=6)',
-  'select_wonder(wonderId=12)',
-  'construct_building(buildingId=78)',
-  'place_influence(chamber=3)',
-  'construct_building(buildingId=14)',
-  'discard_building(buildingId=5)',
-  'discard_building(buildingId=3)',
-  'choose_and_place_divinity(divinityId=5,space=5)',
-  'discard_building(buildingId=6)',
-  'construct_building(buildingId=13)',
-  'discard_building(buildingId=22)',
-  'choose_and_place_divinity(divinityId=10,space=2)',
-  'discard_building(buildingId=11)',
-  'discard_building(buildingId=20)',
-  'discard_building(buildingId=8)',
-  'discard_building(buildingId=4)',
-  'discard_building(buildingId=12)',
-  'discard_building(buildingId=18)',
-  'choose_and_place_divinity(divinityId=13,space=3)',
-  'construct_building(buildingId=16)',
-  'discard_building(buildingId=7)',
-  'discard_building(buildingId=2)',
-  'discard_building(buildingId=21)',
-  'discard_building(buildingId=75)',
-  'discard_building(buildingId=1)',
-  'discard_building(buildingId=84)',
-  'discard_building(buildingId=9)',
-  'choose_and_place_divinity(divinityId=4,space=4)',
-  'discard_building(buildingId=86)',
-  'construct_building(buildingId=74)',
-  'place_influence(chamber=1)',
-  'choose_and_place_divinity(divinityId=9,space=1)',
-  'discard_building(buildingId=10)',
-  'discard_building(buildingId=23)',
-  'select_start_player(playerId=1)',
-  'construct_building(buildingId=36)',
-  'construct_building(buildingId=82)',
-  'choose_conspirator_place_influence()',
-  'place_influence(chamber=3)',
-  'construct_building(buildingId=37)',
-  'choose_progress_token(progressTokenId=3)',
-  'construct_building(buildingId=79)',
-  'place_influence(chamber=5)',
-  'discard_building(buildingId=46)',
-  'construct_building(buildingId=81)',
-  'choose_conspirator_place_influence()',
-  'place_influence(chamber=3)',
-  'discard_building(buildingId=45)',
-  'discard_building(buildingId=44)',
-  'construct_building(buildingId=35)',
-  'choose_progress_token(progressTokenId=4)',
-  'discard_building(buildingId=27)',
-  'discard_building(buildingId=39)',
-  'construct_building(buildingId=85)',
-  'choose_conspirator_place_influence()',
-  'place_influence(chamber=3)',
-  'discard_building(buildingId=42)',
-  'construct_building(buildingId=77)',
-  'place_influence(chamber=3)',
-  'discard_building(buildingId=30)',
-  'discard_building(buildingId=26)',
-  'discard_building(buildingId=41)',
-  'discard_building(buildingId=38)',
-  'discard_building(buildingId=32)',
-  'discard_building(buildingId=31)',
-  'discard_building(buildingId=33)',
-  'construct_building(buildingId=40)',
-  'choose_payment_symbol(coin)',
-]);
 
 async function runMatch(worker, policy, { humanSeat, rootSeed }) {
   const bootstrap = await callRuntime({
@@ -250,8 +178,22 @@ test('real PHP and all AI workers complete fixed-view matches from both human se
   skip: runnerPath ? false : 'DUEL_AI_RUNNER is required for the real complete-match gate',
 }, async () => {
   const results = [];
-  for (const policy of [uniformPolicy, ppo50mPolicy, greedyPolicy, oneStepPolicy]) {
-    const worker = new AiWorker({ runnerPath, policy });
+  // Every menu opponent; the legacy PPO checkpoint only when it is present.
+  const policies = aiPolicies
+    .filter(policy => policy.id !== ppo50mPolicy.id || existsSync(ppo50mPolicy.runnerToken))
+    .map(policy => (policy.id === s2Update602Policy.id && process.env.S2_602_ACTOR
+      ? { ...policy, runnerToken: process.env.S2_602_ACTOR }
+      : policy))
+    .map(policy => (policy.id === s2Update704Policy.id && process.env.S2_704_ACTOR
+      ? { ...policy, runnerToken: process.env.S2_704_ACTOR }
+      : policy));
+  for (const policy of policies) {
+    if (policy.id === s2Update704Policy.id) {
+      // The runner echoes the hash it is given; only the file proves it is 704.
+      assert.equal(createHash('sha256').update(readFileSync(policy.runnerToken)).digest('hex'),
+        policy.policyHash, `${policy.runnerToken} is not the formal 704 export`);
+    }
+    const worker = new AiWorker({ runnerPath, policy, timeoutMs: policyTimeoutMs(policy) });
     try {
       for (const match of [
         { humanSeat: 0, rootSeed: 7 },
@@ -274,7 +216,8 @@ test('real PHP and all AI workers complete fixed-view matches from both human se
       worker.close();
     }
   }
-  assert.equal(results.length, 8);
+  assert.equal(results.length, 2 * policies.length);
+  assert.ok(policies.length >= 10);
   console.log(`local AI complete-match acceptance: ${JSON.stringify(results)}`);
 });
 

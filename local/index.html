@@ -18,6 +18,7 @@
     <dl class="local-runtime-readout">
       <div><dt id="local-active-player-label">Human</dt><dd id="local-active-player">Not seated</dd></div>
       <div><dt>State</dt><dd id="local-game-state">Bootstrap</dd></div>
+      <div><dt>Archive</dt><dd id="local-archive-status" data-state="idle">—</dd></div>
     </dl>
     <div class="local-runtime-actions">
       <div id="local-replay-controls" class="local-replay-controls" hidden>
@@ -25,22 +26,32 @@
         <output id="local-replay-position">0 / 0</output>
         <button id="local-replay-next" type="button" aria-label="Next replay move">Next</button>
       </div>
+      <div id="local-archive-controls" class="local-replay-controls" hidden>
+        <button id="local-archive-first" type="button" aria-label="First step">First</button>
+        <button id="local-archive-previous" type="button" aria-label="Previous step">Previous</button>
+        <output id="local-archive-position">0 / 0</output>
+        <button id="local-archive-next" type="button" aria-label="Next step">Next</button>
+        <button id="local-archive-last" type="button" aria-label="Last step">Last</button>
+        <a id="local-archive-export" class="local-button-link" href="#" download>Export JSON</a>
+        <button id="local-archive-exit" type="button">Exit replay</button>
+      </div>
+      <button id="local-archive-fork" type="button" hidden title="Another browser continued this match differently. Keep the moves made here as a separate saved match.">Save my moves as a new match</button>
+      <button id="local-open-history" type="button">History</button>
       <button id="local-open-replay" type="button">Open replay</button>
       <button id="local-new-game" type="button">New game</button>
       <input id="local-replay-file" type="file" accept=".json,application/json" hidden>
     </div>
   </header>
 
-  <section id="page-title" class="local-page-title" aria-live="polite">
-    <div>
-      <strong id="pagemaintitletext">Preparing the local table</strong>
-      <span id="gameaction_status"></span>
-      <span id="local-payment-status" class="local-payment-status" role="status" aria-live="polite"></span>
-    </div>
-    <div id="generalactions" aria-label="Available actions"></div>
-  </section>
-
   <div class="local-table-frame">
+    <section id="page-title" class="local-page-title" aria-live="polite">
+      <div>
+        <strong id="pagemaintitletext">Preparing the local table</strong>
+        <span id="gameaction_status"></span>
+        <span id="local-payment-status" class="local-payment-status" role="status" aria-live="polite"></span>
+      </div>
+      <div id="generalactions" aria-label="Available actions"></div>
+    </section>
     <aside id="player_boards" class="local-player-boards" aria-label="Players">
       <section id="overall_player_board_1" class="local-player-board">
         <img id="avatar_1" src="/img/game_icon.png" alt="Player 1 avatar">
@@ -87,41 +98,86 @@
   <dialog id="local-ai-setup" class="local-ai-setup" aria-labelledby="local-ai-setup-title">
     <div class="local-ai-kicker">Local match</div>
     <h2 id="local-ai-setup-title">Choose your AI opponent</h2>
-    <label class="local-ai-option">
-      <input type="radio" name="local-ai" value="uniform">
-      <span>
-        <strong>Uniform</strong>
-        <small>Samples deterministically from the current legal actions.</small>
-        <small data-policy-reason="uniform"></small>
-      </span>
-    </label>
-    <label class="local-ai-option">
-      <input type="radio" name="local-ai" value="ppo-50m">
-      <span>
-        <strong>50M PPO</strong>
-        <small>Runs the validated 50M TorchScript checkpoint.</small>
-        <small data-policy-reason="ppo-50m"></small>
-      </span>
-    </label>
-    <label class="local-ai-option">
-      <input type="radio" name="local-ai" value="greedy:v1" checked>
-      <span>
-        <strong>Greedy v1</strong>
-        <small>Uses the existing deterministic greedy policy.</small>
-        <small data-policy-reason="greedy:v1"></small>
-      </span>
-    </label>
-    <label class="local-ai-option">
-      <input type="radio" name="local-ai" value="one_step:v1">
-      <span>
-        <strong>One-step v1</strong>
-        <small>Uses the existing deterministic one-step policy.</small>
-        <small data-policy-reason="one_step:v1"></small>
-      </span>
-    </label>
+    <div class="local-ai-options" role="radiogroup" aria-label="AI opponent">
+      <label class="local-ai-option">
+        <input type="radio" name="local-ai" value="uniform">
+        <span>
+          <strong>Random</strong>
+          <small>Samples uniformly from the current legal actions.</small>
+          <small data-policy-reason="uniform"></small>
+        </span>
+      </label>
+      <label class="local-ai-option">
+        <input type="radio" name="local-ai" value="greedy:v1" checked>
+        <span>
+          <strong>Greedy</strong>
+          <small>Deterministic greedy heuristic.</small>
+          <small data-policy-reason="greedy:v1"></small>
+        </span>
+      </label>
+      <label class="local-ai-option">
+        <input type="radio" name="local-ai" value="greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000">
+        <span>
+          <strong>TunedGreedy (S1)</strong>
+          <small>Greedy with the fixed S1 selection weights.</small>
+          <small data-policy-reason="greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000"></small>
+        </span>
+      </label>
+      <label class="local-ai-option">
+        <input type="radio" name="local-ai" value="one_step:v1">
+        <span>
+          <strong>OneStep</strong>
+          <small>Deterministic one-step lookahead.</small>
+          <small data-policy-reason="one_step:v1"></small>
+        </span>
+      </label>
+      <label class="local-ai-option">
+        <input type="radio" name="local-ai" value="strategist:v1">
+        <span>
+          <strong>Strategist v8</strong>
+          <small>Strongest rule bot; one move can take several seconds.</small>
+          <small data-policy-reason="strategist:v1"></small>
+        </span>
+      </label>
+      <label class="local-ai-option">
+        <input type="radio" name="local-ai" value="s2-602">
+        <span>
+          <strong>S2 update 602</strong>
+          <small>Formal S2 network; samples legal actions like the ladder.</small>
+          <small data-policy-reason="s2-602"></small>
+        </span>
+      </label>
+      <label class="local-ai-option">
+        <input type="radio" name="local-ai" value="s2-704">
+        <span>
+          <strong>S2 update 704</strong>
+          <small>S2 acceptance network, trained on from 602; samples like the ladder.</small>
+          <small data-policy-reason="s2-704"></small>
+        </span>
+      </label>
+      <label class="local-ai-option">
+        <input type="radio" name="local-ai" value="ppo-50m">
+        <span>
+          <strong>50M PPO (legacy)</strong>
+          <small>Validated 50M TorchScript checkpoint, if present.</small>
+          <small data-policy-reason="ppo-50m"></small>
+        </span>
+      </label>
+    </div>
     <p id="local-ai-setup-error" class="local-ai-setup-error" role="alert" aria-live="assertive"></p>
     <button id="local-ai-start" type="button">Draw seat &amp; start</button>
+    <button id="local-ai-open-history" type="button">Match history</button>
     <button id="local-ai-open-replay" type="button">Open BGA replay</button>
+  </dialog>
+  <dialog id="local-history" class="local-history" aria-labelledby="local-history-title">
+    <div class="local-ai-kicker">Saved automatically</div>
+    <h2 id="local-history-title">Match history</h2>
+    <p id="local-history-status" class="local-history-status" role="status"></p>
+    <ol id="local-history-list" class="local-history-list"></ol>
+    <div class="local-history-actions">
+      <button id="local-history-refresh" type="button">Refresh</button>
+      <button id="local-history-close" type="button">Close</button>
+    </div>
   </dialog>
   <script src="/local/bga-shim.js"></script>
   <script type="module" src="/local/boot.js"></script>

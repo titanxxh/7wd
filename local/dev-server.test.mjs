@@ -13,6 +13,7 @@ import {
   phpRuntimeBodyLimit,
   resolveListenOptions,
   resolveStaticPath,
+  actorSidecarPath,
 } from './dev-server.mjs';
 import {
   aiPolicies,
@@ -260,9 +261,9 @@ test('AI policy status keeps built-ins available when the PPO checkpoint is miss
     assert.deepEqual(body.policies.map(policy => policy.id), aiPolicies.map(policy => policy.id));
     assert.equal(body.policies.some(policy => Object.hasOwn(policy, 'runnerToken')), false);
     assert.deepEqual(
-      body.policies.filter(policy => policy.id !== ppo50mPolicy.id)
+      body.policies.filter(policy => ![ppo50mPolicy.id, 's2-602', 's2-704'].includes(policy.id))
         .map(policy => policy.available),
-      [true, true, true],
+      Array(5).fill(true),
     );
     const ppo = body.policies.find(policy => policy.id === ppo50mPolicy.id);
     assert.equal(ppo.available, false);
@@ -284,9 +285,9 @@ test('AI policy status isolates a PPO checkpoint hash mismatch', async t => {
     const body = await (await fetch(`${baseUrl}/local/ai-policies`)).json();
 
     assert.deepEqual(
-      body.policies.filter(policy => policy.id !== ppo50mPolicy.id)
+      body.policies.filter(policy => ![ppo50mPolicy.id, 's2-602', 's2-704'].includes(policy.id))
         .map(policy => policy.available),
-      [true, true, true],
+      Array(5).fill(true),
     );
     const ppo = body.policies.find(policy => policy.id === ppo50mPolicy.id);
     assert.equal(ppo.available, false);
@@ -304,9 +305,9 @@ test('AI policy status isolates a PPO load failure', async t => {
     const body = await (await fetch(`${baseUrl}/local/ai-policies?verify=ppo-50m`)).json();
 
     assert.deepEqual(
-      body.policies.filter(policy => policy.id !== ppo50mPolicy.id)
+      body.policies.filter(policy => ![ppo50mPolicy.id, 's2-602', 's2-704'].includes(policy.id))
         .map(policy => policy.available),
-      [true, true, true],
+      Array(5).fill(true),
     );
     const ppo = body.policies.find(policy => policy.id === ppo50mPolicy.id);
     assert.equal(ppo.available, false);
@@ -461,6 +462,40 @@ createInterface({ input: process.stdin }).on('line', line => {
   assert.deepEqual(withoutId(requests[0].request), withoutId(requests[1].request));
 });
 
+test('a worker that died while idle is not reported as verified and is replaced', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'sevenwondersduel-dying-runner-'));
+  const runner = join(directory, 'runner.mjs');
+  const eventsPath = join(directory, 'events.txt');
+  // Each launch reports ready, then exits shortly after, like a crashed worker.
+  await writeFile(runner, `#!/usr/bin/env node
+import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(eventsPath)}, 'start\\n');
+console.log(JSON.stringify({
+  ok: true,
+  type: 'ready',
+  policy_id: '${greedyPolicy.policyId}',
+  policy_hash: '${greedyPolicy.policyHash}',
+  policy_token: '${greedyPolicy.id}',
+}));
+setTimeout(() => process.exit(3), 150);
+`, { mode: 0o755 });
+  t.after(() => rm(directory, { recursive: true, force: true }));
+
+  await withServer(async baseUrl => {
+    const status = async query => (await (await fetch(`${baseUrl}/local/ai-policies${query}`)).json())
+      .policies.find(policy => policy.id === greedyPolicy.id);
+    assert.equal((await status('?verify=greedy%3Av1')).verified, true);
+    await new Promise(resolve => setTimeout(resolve, 600));
+    assert.equal((await status('')).verified, false);
+    assert.equal((await status('?verify=greedy%3Av1')).verified, true);
+    const launches = (await readFile(eventsPath, 'utf8')).trim().split('\n').length;
+    assert.equal(launches, 2);
+  }, {
+    aiRunnerPath: runner,
+    ppoPolicyPath: '/tmp/seven-wonders-duel-missing-policy.ts',
+  });
+});
+
 test('retry header discards a previously successful worker', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'sevenwondersduel-restart-runner-'));
   const runner = join(directory, 'runner.mjs');
@@ -519,4 +554,14 @@ createInterface({ input: process.stdin }).on('line', line => {
 
   const events = (await readFile(eventsPath, 'utf8')).trim().split('\n').map(JSON.parse);
   assert.deepEqual(events.map(event => event.launch), [1, 2]);
+});
+
+test('602 sidecar paths follow the export script for any actor file name', () => {
+  // export_s2_actor.py uses Path.with_suffix, which replaces the last suffix.
+  assert.equal(actorSidecarPath('/models/s2-602/actor-00602.ts', '.status.json'),
+    '/models/s2-602/actor-00602.status.json');
+  assert.equal(actorSidecarPath('/m/actor-00602.pt', '.manifest.json'), '/m/actor-00602.manifest.json');
+  assert.equal(actorSidecarPath('/m/actor', '.status.json'), '/m/actor.status.json');
+  assert.equal(actorSidecarPath('/m.d/actor', '.status.json'), '/m.d/actor.status.json');
+  assert.equal(actorSidecarPath('/m/actor.v2.ts', '.status.json'), '/m/actor.v2.status.json');
 });

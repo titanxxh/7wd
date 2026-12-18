@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
 import http from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { extname, resolve, sep } from 'node:path';
@@ -10,10 +11,19 @@ import { fileURLToPath } from 'node:url';
 import {
   aiPolicies,
   defaultPpoPolicyPath,
+  defaultS2Update602ActorPath,
+  defaultS2Update704ActorPath,
   policyContract,
+  policyLabel,
+  policyTimeoutMs,
   ppo50mPolicy,
+  s2Update602Policy,
+  s2Update602SourceSha256,
+  s2Update704ActorSha256,
+  s2Update704Policy,
 } from './ai-session.mjs';
 import { AiWorker, AiWorkerError } from './ai-worker.mjs';
+import { createMatchArchive, MatchArchiveError } from './match-archive.mjs';
 
 const projectRoot = resolve(fileURLToPath(new URL('../', import.meta.url)));
 export const phpRuntimeBodyLimit = 1024 * 1024;
@@ -63,6 +73,22 @@ export function isAiPoliciesPath(requestTarget) {
 
 export function isAiActionPath(requestTarget) {
   return requestPath(requestTarget) === '/local/ai-action';
+}
+
+// The export writes its manifest and status next to the actor with Python's
+// Path.with_suffix, which replaces the last suffix whatever it is.
+export function actorSidecarPath(actorPath, suffix) {
+  const slash = actorPath.lastIndexOf('/');
+  const dot = actorPath.lastIndexOf('.');
+  return (dot > slash + 1 ? actorPath.slice(0, dot) : actorPath) + suffix;
+}
+
+export function matchArchiveRoute(requestTarget) {
+  const pathname = requestPath(requestTarget);
+  if (pathname === '/local/matches') return { kind: 'list' };
+  const match = pathname?.match(/^\/local\/matches\/([0-9a-f-]{36})(?:\/(replay|export))?$/);
+  if (!match) return null;
+  return { kind: match[2] ?? 'record', matchId: match[1] };
 }
 
 export function replayTableId(requestTarget) {
@@ -253,12 +279,105 @@ function sha256File(path) {
   });
 }
 
+// Archive requests use their own PHP processes: a save must not fail because
+// the interactive runtime is momentarily busy.
+export function callPhpRuntime(request, { timeoutMs = 60000 } = {}) {
+  return new Promise((resolvePhp, rejectPhp) => {
+    const child = spawn('php', ['local/php/BgaRuntime.php'], { cwd: projectRoot });
+    const chunks = [];
+    let stderr = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      rejectPhp(new Error('PHP runtime timed out'));
+    }, timeoutMs);
+    child.stdout.on('data', chunk => chunks.push(chunk));
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => stderr += chunk);
+    child.on('error', error => {
+      clearTimeout(timer);
+      rejectPhp(error);
+    });
+    child.on('close', code => {
+      clearTimeout(timer);
+      const stdout = Buffer.concat(chunks).toString('utf8');
+      if (code !== 0) {
+        rejectPhp(new Error(stderr.trim() || stdout.trim() || `PHP runtime exited with code ${code}`));
+        return;
+      }
+      try {
+        resolvePhp(JSON.parse(stdout));
+      } catch (error) {
+        rejectPhp(new Error(`Invalid PHP runtime response: ${error.message}`));
+      }
+    });
+    child.stdin.end(JSON.stringify(request));
+  });
+}
+
+function sendJson(request, response, status, value, headers = {}) {
+  let body = Buffer.from(JSON.stringify(value));
+  const extra = { 'content-type': 'application/json; charset=utf-8', ...headers };
+  if (body.length > 64 * 1024 && /\bgzip\b/.test(request.headers['accept-encoding'] ?? '')) {
+    body = gzipSync(body);
+    extra['content-encoding'] = 'gzip';
+  }
+  send(response, status, body, extra);
+}
+
+function serveMatchArchive(request, response, route, archive) {
+  const fail = error => {
+    const status = error instanceof MatchArchiveError ? error.status : 500;
+    sendJson(request, response, status, {
+      ok: false,
+      error: {
+        code: error instanceof MatchArchiveError ? error.code : 'archive_failed',
+        message: error.message,
+        ...(error.details ?? {}),
+      },
+    });
+  };
+  if (route.kind === 'record' && request.method === 'PUT') {
+    readJsonBody(request)
+      .catch(error => {
+        throw new MatchArchiveError(400, 'invalid_request', error.message);
+      })
+      .then(body => archive.save(route.matchId, body))
+      .then(result => sendJson(request, response, 200, result))
+      .catch(fail);
+    return;
+  }
+  if (request.method !== 'GET') {
+    send(response, 405, 'Method Not Allowed', { allow: route.kind === 'record' ? 'GET, PUT' : 'GET' });
+    return;
+  }
+  const task = route.kind === 'list'
+    ? archive.list().then(result => ({ ok: true, ...result }))
+    : route.kind === 'replay'
+      ? archive.frames(route.matchId)
+      : archive.get(route.matchId);
+  task.then(result => {
+    if (route.kind === 'export') {
+      sendJson(request, response, 200, result, {
+        'content-disposition': `attachment; filename="seven-wonders-duel-${route.matchId}.json"`,
+      });
+      return;
+    }
+    sendJson(request, response, 200, route.kind === 'record' ? { ok: true, match: result } : result);
+  }).catch(fail);
+}
+
 export function createServer({
   runtimeTimeoutMs = defaultRuntimeTimeoutMs,
   runtimeConcurrencyLimit = defaultRuntimeConcurrencyLimit,
   aiRunnerPath = process.env.DUEL_AI_RUNNER || '/tmp/seven-wonders-duel-clang/duel_evaluation_runner',
   ppoPolicyPath = process.env.PPO_POLICY_PATH || defaultPpoPolicyPath,
+  s2ActorPath = process.env.S2_602_ACTOR || defaultS2Update602ActorPath,
+  s2Update704ActorPath = process.env.S2_704_ACTOR || defaultS2Update704ActorPath,
+  archiveDirectory = process.env.LOCAL_PLAY_DATA || resolve(projectRoot, 'artifacts/local-play/data'),
   hashPolicyFile = sha256File,
+  readTextFile = path => readFile(path, 'utf8'),
+  callArchiveRuntime = request => callPhpRuntime(request),
+  logger = console,
 } = {}) {
   let activeRuntimeRequests = 0;
   const acquireRuntime = () => {
@@ -271,9 +390,38 @@ export function createServer({
       activeRuntimeRequests -= 1;
     };
   };
-  const policies = aiPolicies.map(policy => policy.id === ppo50mPolicy.id
-    ? { ...policy, runnerToken: ppoPolicyPath }
-    : policy);
+  const policies = aiPolicies.map(policy => {
+    if (policy.id === ppo50mPolicy.id) return { ...policy, runnerToken: ppoPolicyPath };
+    if (policy.id === s2Update602Policy.id) return { ...policy, runnerToken: s2ActorPath };
+    if (policy.id === s2Update704Policy.id) return { ...policy, runnerToken: s2Update704ActorPath };
+    return policy;
+  });
+  const identities = new Map();
+  const fileHashes = new Map();
+  const hashFileCached = async path => {
+    let key = path;
+    try {
+      const info = await stat(path);
+      key = `${path}:${info.size}:${info.mtimeMs}`;
+    } catch {
+    }
+    if (!fileHashes.has(key)) {
+      const pending = hashPolicyFile(path);
+      fileHashes.set(key, pending);
+      pending.catch(() => fileHashes.delete(key));
+    }
+    return fileHashes.get(key);
+  };
+  const describePolicy = policy => ({
+    label: policyLabel(policy),
+    ...(identities.get(policy.id) ?? {}),
+  });
+  const archive = createMatchArchive({
+    directory: archiveDirectory,
+    callRuntime: callArchiveRuntime,
+    policies,
+    describePolicy,
+  });
   const workers = new Map();
   const discardWorker = (policy, instance) => {
     if (workers.get(policy.id) !== instance) return;
@@ -290,16 +438,108 @@ export function createServer({
       worker = new AiWorker({
         runnerPath: aiRunnerPath,
         policy: expected,
+        timeoutMs: policyTimeoutMs(expected),
       });
       workers.set(expected.id, worker);
     }
     return worker;
   };
   const preflightPolicy = async policy => {
+    if (policy.id === s2Update602Policy.id) {
+      const manifestPath = actorSidecarPath(policy.runnerToken, '.manifest.json');
+      const statusPath = actorSidecarPath(policy.runnerToken, '.status.json');
+      let exportStatus = null;
+      try {
+        exportStatus = JSON.parse(await readTextFile(statusPath));
+      } catch {
+      }
+      if (exportStatus?.ok === false) {
+        throw new AiWorkerError(
+          'policy_unavailable',
+          `S2 update 602 export failed: ${exportStatus.reason}. Check S2_602_CHECKPOINT and docker compose logs s2-602-export.`,
+        );
+      }
+      let manifest;
+      try {
+        manifest = JSON.parse(await readTextFile(manifestPath));
+      } catch (error) {
+        throw new AiWorkerError(
+          'policy_unavailable',
+          `S2 update 602 actor is not exported at ${policy.runnerToken}: ${error.message}. Run docker compose up (s2-602-export) or local/docker/export_s2_actor.py, or set S2_602_ACTOR.`,
+        );
+      }
+      if (manifest?.source_sha256 !== s2Update602SourceSha256
+          || manifest?.update !== 602
+          || manifest?.train_games !== 1541120) {
+        throw new AiWorkerError(
+          'policy_unavailable',
+          `S2 update 602 export manifest does not name checkpoint ${s2Update602SourceSha256}`,
+        );
+      }
+      let actorSha256;
+      try {
+        actorSha256 = await hashFileCached(policy.runnerToken);
+      } catch (error) {
+        throw new AiWorkerError('policy_unavailable', `S2 update 602 actor is unreadable: ${error.message}`);
+      }
+      if (actorSha256 !== manifest.actor_sha256) {
+        throw new AiWorkerError(
+          'policy_unavailable',
+          `S2 update 602 actor SHA256 ${actorSha256} differs from its export manifest ${manifest.actor_sha256}`,
+        );
+      }
+      identities.set(policy.id, {
+        kind: 'torchscript_logits_stochastic',
+        update: 602,
+        trainGames: 1541120,
+        sourceCheckpointSha256: manifest.source_sha256,
+        actorSha256,
+        sampling: 'ladder_cpu_logits, legal-action mask, ladder candidate stream 2026121601',
+      });
+      return policy;
+    }
+    if (policy.id === s2Update704Policy.id) {
+      // The pinned SHA-256 alone identifies 704. The install status only
+      // explains why a file that does not match is missing or wrong.
+      let actorSha256 = null;
+      let hashError = null;
+      try {
+        actorSha256 = await hashFileCached(policy.runnerToken);
+      } catch (error) {
+        hashError = error;
+      }
+      if (actorSha256 !== s2Update704ActorSha256) {
+        let installStatus = null;
+        try {
+          installStatus = JSON.parse(await readTextFile(actorSidecarPath(policy.runnerToken, '.status.json')));
+        } catch {
+        }
+        if (installStatus?.ok === false) {
+          throw new AiWorkerError(
+            'policy_unavailable',
+            `S2 update 704 install failed: ${installStatus.reason}. Check S2_704_SOURCE and docker compose logs s2-704-install.`,
+          );
+        }
+        throw new AiWorkerError(
+          'policy_unavailable',
+          hashError
+            ? `S2 update 704 actor is not installed at ${policy.runnerToken}: ${hashError.message}. Run docker compose up (s2-704-install) or local/docker/install_s2_actor.py, or set S2_704_ACTOR.`
+            : `S2 update 704 actor SHA256 ${actorSha256} differs from the formal export ${s2Update704ActorSha256}`,
+        );
+      }
+      identities.set(policy.id, {
+        kind: 'torchscript_logits_stochastic',
+        update: 704,
+        trainGames: 1802240,
+        actorSha256,
+        sampling: 'ladder_cpu_logits, legal-action mask, ladder candidate stream 2026121601',
+      });
+      return policy;
+    }
     if (policy.id === ppo50mPolicy.id) {
       let actualHash;
       try {
-        actualHash = await hashPolicyFile(policy.runnerToken);
+        actualHash = await hashFileCached(policy.runnerToken);
       } catch (error) {
         throw new AiWorkerError(
           'policy_unavailable',
@@ -315,8 +555,17 @@ export function createServer({
     }
     return policy;
   };
+  // A worker that exited or failed since its last request is replaced.
+  const liveWorker = policy => {
+    const worker = workers.get(policy.id);
+    if (worker?.failed) {
+      discardWorker(policy, worker);
+      return undefined;
+    }
+    return worker;
+  };
   const verifyPolicy = async policy => {
-    let worker = workers.get(policy.id);
+    let worker = liveWorker(policy);
     if (!worker) {
       await preflightPolicy(policy);
       worker = acquireWorker(policy);
@@ -341,7 +590,7 @@ export function createServer({
         return;
       }
       const verifyId = new URL(requestTarget, 'http://localhost').searchParams.get('verify');
-      if (verifyId !== null && !policies.some(policy => policy.id === verifyId)) {
+      if (verifyId !== null && verifyId !== 'all' && !policies.some(policy => policy.id === verifyId)) {
         send(response, 400, JSON.stringify({ ok: false, error: 'Unknown AI policy' }), {
           'content-type': 'application/json; charset=utf-8',
         });
@@ -350,10 +599,22 @@ export function createServer({
       Promise.all(policies.map(async policy => {
         try {
           await preflightPolicy(policy);
-          if (policy.id === verifyId) await verifyPolicy(policy);
-          return { ...policyContract(policy), available: true };
+          const verify = policy.id === verifyId || verifyId === 'all';
+          if (verify) await verifyPolicy(policy);
+          return {
+            ...policyContract(policy),
+            ...describePolicy(policy),
+            timeoutMs: policyTimeoutMs(policy),
+            available: true,
+            verified: workers.get(policy.id)?.alive === true,
+          };
         } catch (error) {
-          return { ...policyContract(policy), available: false, reason: error.message };
+          return {
+            ...policyContract(policy),
+            label: policyLabel(policy),
+            available: false,
+            reason: error.message,
+          };
         }
       })).then(statuses => {
         send(response, 200, JSON.stringify({
@@ -378,17 +639,23 @@ export function createServer({
           throw new AiWorkerError('invalid_request', 'Invalid AI action request');
         }
         if (request.headers['x-local-ai-restart'] === '1') discardPolicyWorker(policy);
-        let worker = workers.get(policy.id);
+        let worker = liveWorker(policy);
         if (!worker) {
           await preflightPolicy(policy);
           worker = acquireWorker(policy);
         }
+        const started = Date.now();
         try {
           const payload = await worker.request(body.request);
           if (!payload.ok) discardWorker(policy, worker);
+          logger?.log?.(`[ai] ${policy.id} decision ${body.request.decision_index} `
+            + `${payload.ok ? (payload.validation ? 'replay validated' : payload.canonical_actions?.join(' + '))
+              : payload.error?.code} in ${Date.now() - started} ms`);
           return payload;
         } catch (error) {
           discardWorker(policy, worker);
+          logger?.log?.(`[ai] ${policy.id} decision ${body.request.decision_index} failed after `
+            + `${Date.now() - started} ms: ${error.message}`);
           throw error;
         }
       }).then(payload => {
@@ -403,6 +670,12 @@ export function createServer({
           error: { code, message: error.message },
         }), { 'content-type': 'application/json; charset=utf-8' });
       });
+      return;
+    }
+
+    const archiveRoute = matchArchiveRoute(requestTarget);
+    if (archiveRoute !== null) {
+      serveMatchArchive(request, response, archiveRoute, archive);
       return;
     }
 
@@ -453,5 +726,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const { host, port } = resolveListenOptions();
   createServer().listen(port, host, () => {
     console.log(`Local server listening on http://${host}:${port}/local/`);
+    console.log(`Match archive: ${process.env.LOCAL_PLAY_DATA || resolve(projectRoot, 'artifacts/local-play/data')}`);
   });
 }

@@ -1,0 +1,185 @@
+# Local table: play the AI, replay every match
+
+One command builds and starts the web table, the PHP rules and the C++ AI
+service on this ARM64 DGX Spark. Base game, Pantheon and Agora are always on.
+
+```bash
+docker compose up --build -d     # first build compiles the runner (a few minutes)
+# open http://127.0.0.1:5101/local/
+docker compose logs -f table     # AI decisions and timings
+docker compose down              # stop; saved matches stay on disk
+```
+
+Requirements: the local base image `seven-wonders-duel-dgx:25.11-v1` (used for
+training) and network access to Docker Hub for `node:24-bookworm-slim` on the
+first build.
+
+Docker never creates host directories for this stack, because they would
+belong to root. In a fresh checkout, create them once:
+
+```bash
+mkdir -p artifacts/local-play/data artifacts/local-play/models
+```
+
+Otherwise `up` stops with `bind source path does not exist`.
+
+The compose project name is fixed (`seven-wonders-duel-local`), so there is one
+table per host. `docker compose up` in another checkout replaces the running
+table with that checkout's code and data directory, and `docker compose down`
+in any checkout stops it. Use `-p <name>` for a second stack.
+
+By default the port is bound to `127.0.0.1` only. To reach the table from
+other devices, set `LOCAL_PLAY_BIND`, for example to this host's Tailscale
+address in a git-ignored `.env` file next to `compose.yaml`. The table has no
+login: anyone who can reach the port can play, list, export and continue
+matches.
+
+`docker compose up` first runs the one-shot `s2-602-export` service. It reads
+the formal S2 update 602 checkpoint read-only, checks its SHA-256 and then
+exports the actor (or re-checks an existing export) before the table starts.
+A 602 problem never stops the table. If the checkpoint is missing or differs,
+an actor exported earlier from the formal checkpoint stays in use. Without
+such an actor, 602 is disabled in the menu with the reason (`docker compose
+logs s2-602-export` has the details).
+
+Next, the one-shot `s2-704-install` service checks the formal S2 update 704
+actor (the training run's own export, `S2_704_SOURCE`) by SHA-256 and copies it
+unchanged to `models/s2-704/`. 704 is not re-exported. It fails the same way as
+602: an installed copy with the formal SHA-256 stays in use, otherwise only 704
+is disabled, with the reason (`docker compose logs s2-704-install`).
+
+## Opponents
+
+| Menu | Runner policy | Identity checked |
+| --- | --- | --- |
+| Random | `uniform` | `554e49464f524d01` |
+| Greedy | `greedy:v1` | `a35b785804e78525` |
+| TunedGreedy (S1) | `greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000` | `ea6b0696d9072230` |
+| OneStep | `one_step:v1` | `770259415840d80e` |
+| Strategist v8 | `strategist:v1` | `82d144ee5cc3fbdc` |
+| S2 update 602 | `--policy-logits` actor, policy ID `2026121601` | source checkpoint `2b848e9e…f6b`, exported actor SHA-256 from its manifest |
+| S2 update 704 | `--policy-logits` actor, policy ID `2026121601` | formal export `actor-00704.ts`, SHA-256 `3ca8d6fe…d07b` (`artifacts/restart-s2/milestone.sha256`) |
+| 50M PPO (legacy) | `PPO_POLICY_PATH` | `8b0103…f809`; disabled with the reason when the file is absent |
+
+When the runner starts, it reports its policy ID, policy hash and token. The
+server serves a policy only if all three match the menu entry. An opponent
+that is missing or fails to verify is disabled in the menu with the reason;
+no other policy is substituted for it. A worker process that has exited is
+replaced before its next use and never reported as verified.
+
+602 and 704 are served with the ladder's sampling rule: the actor's
+`ladder_cpu_logits`, the legal-action mask, and the ladder candidate stream
+`2026121601` (the stream 704's acceptance evaluation used).
+Only the policy hash tells the two apart. Two runner checks compare serve with the ladder sampler:
+
+- `--mode serve-parity` (Development roots only, at most 64 per run) replays
+  ladder games and checks every serve decision against the ladder decision.
+  When serve returns a construction together with its Decree payment, the
+  payment is compared with the ladder's choice at the payment node.
+- `--mode atomic-payment` checks the same on a fixed Decree position.
+
+Strategist may think for several seconds. Each move has 300 seconds
+(30 seconds for the other policies), and the page shows the elapsed time. If a
+decision fails or times out, the table pauses. **Retry same decision** asks a
+fresh worker for the same decision, and nothing is committed until it
+succeeds.
+
+## Automatic archive and replay
+
+Every match has its own ID. The browser saves it when the match opens and
+after every committed human or AI step. A construction and its Decree payment
+are saved as one step. The server accepts a save only if replaying the stored
+seed and actions through the PHP rules reproduces the same table. Each file is
+written atomically. Unsent steps wait in the browser and are retried; the
+**Archive** readout in the header shows the save state.
+
+If the same match is continued in two browsers:
+
+- A browser that is merely behind the archive shows **Behind · archive at step N**.
+  Its older copy adds nothing and is not resent. **History → Load saved
+  version** brings it up to date.
+- A browser whose moves differ from the archive shows **Conflict**. Its moves
+  stay in that browser and are never dropped. **Save my moves as a new match**
+  stores them as a separate match: same seed, seats and AI, new ID.
+- **Continue** or **Load saved version** in a browser that still holds unsaved
+  moves of that match resumes from them when they extend the saved version.
+  When they differ, it asks first, then keeps them as a new match in History
+  before loading the saved version. A save never overwrites unsaved moves of
+  another line of the same match; they are kept as a new match instead.
+
+Details:
+
+- Files are written to `artifacts/local-play/data/matches/<match-id>.json` (`LOCAL_PLAY_DATA`).
+  Starting a new match, switching browsers and rebuilding the container all keep earlier matches.
+  Saves of one match are serialized with a lock file (`<match-id>.lock`), also
+  between the Docker table and `npm run local` when they share the directory.
+  The default directory is inside this checkout (ignored by git). Removing the
+  checkout or worktree removes it too. Set `LOCAL_PLAY_DATA` to keep matches elsewhere.
+- Each record holds the seed, every chance event (the tape), both seats, the AI
+  identity, the canonical action order, every step and its actor, the result,
+  and the session envelope needed to continue. `steps[].archivedAt` is when the
+  archive first stored the step. Steps that waited during an outage share the
+  time of the save that delivered them.
+- **History** lists matches. **Replay** steps read-only from step 0 to the end
+  (buttons or ←/→) from your seat's viewpoint at that time. No AI is called,
+  the live match is not touched, and the opponent's private information is
+  not sent. A record whose actions no longer reach its saved table (for
+  example after a rules change) is refused instead of shown differently.
+- **Export** downloads the full record, including the seed, so it reveals
+  hidden cards.
+- **Continue** resumes an unfinished match, also from another browser.
+- **Open replay** still opens BGA replay files. `?replay=<table>` reads
+  `<table>.json` from `LOCAL_PLAY_BGA_REPLAYS`. BGA captures are personal data
+  and not in the repository, so the default is an empty directory.
+
+## Settings (environment variables for `docker compose`, or a `.env` file)
+
+| Variable | Default |
+| --- | --- |
+| `LOCAL_PLAY_BIND` / `LOCAL_PLAY_PORT` | `127.0.0.1` / `5101` |
+| `LOCAL_PLAY_DATA` | `./artifacts/local-play/data` (must exist) |
+| `LOCAL_PLAY_MODELS` | `./artifacts/local-play/models` (must exist; 602 export, 704 copy, optional `ppo-50m/policy.ts`) |
+| `S2_602_CHECKPOINT` | `artifacts/restart-s2/paused-602/latest.pt`, relative to the repository root (read-only) |
+| `S2_704_SOURCE` | `artifacts/restart-s2/ppo-s2/actor-00704.ts`, relative to the repository root (read-only) |
+| `LOCAL_PLAY_BGA_REPLAYS` | `./local/docker/no-bga-replays` (empty), for example `./training-games/bga` |
+| `LOCAL_PLAY_UID` / `LOCAL_PLAY_GID` | `1000` |
+| `LOCAL_PLAY_BUILD_PARALLEL` | `4` compile jobs for the runner |
+| `LOCAL_PLAY_IMAGE` | `seven-wonders-duel-local:dev` |
+
+The build context is an allowlist (`Dockerfile.dockerignore`). Artifacts,
+checkpoints and BGA captures are mounted at run time and never copied into the
+image. The runner's build cache is shared by all checkouts, so the sources are
+mirrored into it by content before each build (`sync_tree.py`), and it is
+locked while a build uses it.
+
+## Without Docker
+
+`npm run local` still works as before. It saves to the same data directory by
+default. It listens on the `eth0` address, or on all interfaces when there is
+no `eth0`; use `HOST=127.0.0.1 npm run local` to keep the archive private. 602
+needs `S2_602_ACTOR` to point to an exported actor and 704 needs `S2_704_ACTOR`
+to point to the formal export (default `artifacts/local-play/models/s2-704/actor-00704.ts`),
+and a runner built from
+a tree that includes `--policy-logits` serve support. `tools/ai/run_ladder_dgx.sh`
+does not expose `artifacts/` to the runner, so 602 and 704 show as unavailable there.
+
+## Checks
+
+```bash
+node --test local/match-archive.test.mjs local/match-archive-client.test.mjs local/local-play-server.test.mjs
+# Isolated stack: its own image tag, port, data and model directories, never
+# the user's table, archive or image.
+mkdir -p /tmp/swd-test-data /tmp/swd-test-models
+export LOCAL_PLAY_IMAGE=seven-wonders-duel-local:test LOCAL_PLAY_BIND=127.0.0.1 \
+  LOCAL_PLAY_PORT=5191 LOCAL_PLAY_DATA=/tmp/swd-test-data LOCAL_PLAY_MODELS=/tmp/swd-test-models
+docker compose -p swd-local-test up -d --build
+node local/local-play-e2e.mjs opponents  --base http://127.0.0.1:5191 --out /tmp/e2e-opponents.json
+node local/local-play-e2e.mjs full-match --base http://127.0.0.1:5191 --out /tmp/e2e-full.json
+node local/local-play-e2e.mjs replay     --base http://127.0.0.1:5191 --match <id> --out /tmp/e2e-replay.json
+node local/local-play-e2e.mjs fork       --base http://127.0.0.1:5191 --via continue --out /tmp/e2e-fork.json
+# Slow and timed-out AI turns: add -f local/docker/test/compose.slow-ai.yaml, then
+node local/local-play-e2e.mjs slow       --base http://127.0.0.1:5191 --out /tmp/e2e-slow.json
+docker compose -p swd-local-test down
+```
+
+The e2e driver refuses port 5101 (the user's table) unless `--allow-user-archive` is given.

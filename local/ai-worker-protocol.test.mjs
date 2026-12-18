@@ -75,8 +75,10 @@ process.stdin.resume();
     const startedAt = Date.now();
     await assert.rejects(worker.request({ request_id: 'timeout' }), error =>
       error.code === 'worker_failed' && /timed out/.test(error.message));
+    // The decision budget starts once the worker is ready, so a slow model
+    // load (1.2 s here) does not consume the move's thinking time.
     const duration = Date.now() - startedAt;
-    assert.ok(duration >= 4900 && duration < 5750, `timeout took ${duration}ms`);
+    assert.ok(duration >= 6050 && duration < 7000, `timeout took ${duration}ms`);
   });
 });
 
@@ -412,6 +414,8 @@ test('real policies batch Decree construction and payment from one C++ baseline'
         'construct_building(buildingId=39)',
         'choose_payment_symbol(clay)',
       ]);
+      assert.deepEqual(first.ladder_action_ids, first.action_ids);
+      assert.equal(first.ladder_agrees, true);
     });
   }
 });

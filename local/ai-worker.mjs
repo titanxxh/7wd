@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
 export const defaultAiWorkerTimeoutMs = 5000;
+export const defaultAiWorkerStartupTimeoutMs = 60000;
 
 export class AiWorkerError extends Error {
   constructor(code, message) {
@@ -11,12 +12,28 @@ export class AiWorkerError extends Error {
 }
 
 export class AiWorker {
-  constructor({ runnerPath, policy, timeoutMs = defaultAiWorkerTimeoutMs }) {
+  constructor({
+    runnerPath,
+    policy,
+    timeoutMs = defaultAiWorkerTimeoutMs,
+    startupTimeoutMs = Math.max(timeoutMs, defaultAiWorkerStartupTimeoutMs),
+  }) {
     this.runnerPath = runnerPath;
     this.policy = policy;
     this.timeoutMs = timeoutMs;
+    this.startupTimeoutMs = startupTimeoutMs;
     this.pending = new Map();
     this.ready = false;
+    this.failed = false;
+  }
+
+  // True only while the worker process is running and has passed its policy
+  // handshake. A worker that exited or failed is never reused.
+  get alive() {
+    return this.ready
+      && !this.failed
+      && this.child?.exitCode === null
+      && this.child?.signalCode === null;
   }
 
   start() {
@@ -26,7 +43,7 @@ export class AiWorker {
       this.rejectStart = reject;
     });
     const token = this.policy.runnerToken ?? this.policy.id;
-    const args = ['--mode', 'serve', '--policy', token];
+    const args = ['--mode', 'serve', this.policy.logits ? '--policy-logits' : '--policy', token];
     if (this.policy.runnerToken) {
       args.push(
         '--policy-id', this.policy.policyId,
@@ -47,7 +64,7 @@ export class AiWorker {
     this.startTimer = setTimeout(() => this.fail(
       'AI worker startup timed out',
       'worker_failed',
-    ), this.timeoutMs);
+    ), this.startupTimeoutMs);
     return this.startPromise;
   }
 
@@ -93,9 +110,8 @@ export class AiWorker {
     if (typeof requestId !== 'string' || requestId === '' || this.pending.has(requestId)) {
       throw new AiWorkerError('invalid_request', 'AI request ID is invalid or pending');
     }
-    const deadline = Date.now() + this.timeoutMs;
     await this.start();
-    const remainingMs = deadline - Date.now();
+    const remainingMs = this.timeoutMs;
     if (remainingMs <= 0) {
       this.close();
       throw new AiWorkerError('worker_failed', 'AI worker request timed out');
@@ -103,7 +119,10 @@ export class AiWorker {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
-        reject(new AiWorkerError('worker_failed', 'AI worker request timed out'));
+        reject(new AiWorkerError(
+          'worker_failed',
+          `AI worker request timed out after ${Math.round(this.timeoutMs / 1000)} seconds`,
+        ));
         this.close();
       }, remainingMs);
       this.pending.set(requestId, { resolve, reject, timer });
@@ -117,6 +136,7 @@ export class AiWorker {
   }
 
   fail(message, code = 'worker_failed') {
+    this.failed = true;
     const error = new AiWorkerError(code, message);
     clearTimeout(this.startTimer);
     if (!this.ready) this.rejectStart?.(error);

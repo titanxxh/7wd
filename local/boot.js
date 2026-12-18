@@ -9,10 +9,13 @@ import { recoverAiSession } from './ai-recovery.mjs';
 import {
   aiSessionStorageKey,
   createAiSession,
+  createRandomId,
   drawHumanSeat,
   drawRootSeed,
   policyContract,
+  policyLabel,
 } from './ai-session.mjs';
+import { createMatchArchiveClient, historyExtends } from './match-archive-client.mjs';
 
 const errorPanel = document.getElementById('local-runtime-error');
 const newGameButton = document.getElementById('local-new-game');
@@ -34,18 +37,152 @@ const retryButton = document.getElementById('local-ai-retry');
 const pausedNewGameButton = document.getElementById('local-ai-paused-new-game');
 const gameLogEntries = document.getElementById('local-game-log-entries');
 const gameLogEmpty = document.getElementById('local-game-log-empty');
+// The game log fills the window below the status bar, which grows when it wraps.
+const runtimeBar = document.querySelector('.local-runtime-bar');
+const tableFrame = document.querySelector('.local-table-frame');
+new ResizeObserver(() => {
+  tableFrame.style.setProperty('--local-bar-height', `${runtimeBar.offsetHeight}px`);
+}).observe(runtimeBar);
+// Keep showing the newest entry when the log is resized, unless the reader
+// has scrolled up to older ones.
+let gameLogPinned = true;
+gameLogEntries.addEventListener('scroll', () => {
+  gameLogPinned = gameLogEntries.scrollHeight - gameLogEntries.clientHeight - gameLogEntries.scrollTop < 4;
+});
+new ResizeObserver(() => {
+  if (gameLogPinned) gameLogEntries.scrollTop = gameLogEntries.scrollHeight;
+}).observe(gameLogEntries);
 let playArea = document.getElementById('game_play_area');
 let productionWindowListeners = [];
 let replacementBaseline = null;
 let pausedSession = null;
 let activeReplay = null;
-
-const policyNames = {
-  uniform: 'Uniform',
-  'ppo-50m': '50M PPO',
-  'greedy:v1': 'Greedy v1',
-  'one_step:v1': 'One-step v1',
+let archiveReplay = null;
+let thinkingClock = null;
+const archiveStatusNode = document.getElementById('local-archive-status');
+const archiveForkButton = document.getElementById('local-archive-fork');
+const historyDialog = document.getElementById('local-history');
+const historyList = document.getElementById('local-history-list');
+const historyStatus = document.getElementById('local-history-status');
+const archiveControls = document.getElementById('local-archive-controls');
+const archivePosition = document.getElementById('local-archive-position');
+const archiveExport = document.getElementById('local-archive-export');
+const archiveButtons = {
+  first: document.getElementById('local-archive-first'),
+  previous: document.getElementById('local-archive-previous'),
+  next: document.getElementById('local-archive-next'),
+  last: document.getElementById('local-archive-last'),
+  exit: document.getElementById('local-archive-exit'),
 };
+
+function storedMatchSession() {
+  try {
+    return JSON.parse(localStorage.getItem(aiSessionStorageKey)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function currentMatchId() {
+  const live = window.localSevenWondersDuelSession?.getSession?.().sessionId;
+  if (live) return live;
+  return storedMatchSession()?.sessionId ?? null;
+}
+
+const archiveStatusText = {
+  saving: status => `Saving step ${status.revision}…`,
+  saved: status => `Saved · step ${status.revision}${status.status === 'finished' ? ' · final' : ''}`,
+  retrying: status => `Not saved (step ${status.revision}) · retrying`,
+  stale: status => `Behind · archive at step ${status.storedRevision ?? '?'}`,
+  conflict: status => `Conflict · step ${status.revision} not saved`,
+  rejected: status => `Rejected · step ${status.revision} not saved`,
+  forked: status => `Other moves kept as a new match`,
+};
+
+function showArchiveStatus(status) {
+  if (!status || status.matchId !== currentMatchId()) return;
+  archiveStatusNode.dataset.state = status.state;
+  const text = archiveStatusText[status.state]?.(status) ?? status.state;
+  archiveStatusNode.textContent = status.localCopy === false ? `${text} · browser storage full` : text;
+  archiveStatusNode.title = [text, status.message].filter(Boolean).join('\n');
+  archiveForkButton.hidden = status.state !== 'conflict';
+  if (['stale', 'conflict', 'rejected', 'forked'].includes(status.state)) {
+    appendGameLog(`Archive: ${status.message}`);
+  }
+}
+
+const archiveClient = createMatchArchiveClient({ onStatus: showArchiveStatus });
+window.localSevenWondersDuelArchive = archiveClient;
+
+function refreshArchiveStatus() {
+  const matchId = currentMatchId();
+  const status = matchId ? archiveClient.status(matchId) : null;
+  if (status) {
+    showArchiveStatus({ matchId, ...status });
+  } else {
+    archiveStatusNode.dataset.state = 'idle';
+    archiveStatusNode.textContent = '—';
+    archiveStatusNode.title = '';
+    archiveForkButton.hidden = true;
+  }
+}
+
+// Another browser continued this match from the archive and played a
+// different line, so this browser's moves cannot be added to that record.
+// Keep them as a separate match: same seed, seats, AI and history, new ID.
+// The live match is used when it is open; otherwise (a replay is shown, or
+// recovery has not finished or failed) the match stored in this browser.
+async function saveLiveMatchAsNew() {
+  const source = window.localSevenWondersDuelSession?.getSession?.() ?? storedMatchSession();
+  if (!source?.sessionId) {
+    showError(new Error('This browser has no match to save as a new one.'));
+    return;
+  }
+  const fork = { ...source, sessionId: createRandomId() };
+  archiveForkButton.disabled = true;
+  try {
+    localStorage.setItem(aiSessionStorageKey, JSON.stringify(fork));
+    // Queue the new match before forgetting the old copy, so the moves are
+    // always in the outbox or the archive.
+    archiveClient.save(fork);
+    archiveClient.discard(source.sessionId);
+    archiveForkButton.hidden = true;
+    clearArchiveReplay();
+    window.localSevenWondersDuelSession?.dispose?.();
+    window.localSevenWondersDuelReady = resumeStoredMatch();
+    const game = await window.localSevenWondersDuelReady;
+    appendGameLog(game
+      ? `Archive: this browser's moves are saved as a new match (${fork.sessionId})`
+      : `Archive: this browser's moves are queued as match ${fork.sessionId}, but the match could not be reopened`);
+  } finally {
+    archiveForkButton.disabled = false;
+  }
+}
+archiveForkButton.addEventListener('click', () => {
+  saveLiveMatchAsNew().catch(showError);
+});
+
+function startThinkingClock(node, policy, decisionIndex) {
+  const key = `${policy.id}:${decisionIndex}`;
+  if (thinkingClock?.key !== key) {
+    stopThinkingClock();
+    thinkingClock = { key, started: Date.now(), timer: null, node };
+  }
+  thinkingClock.node = node;
+  const render = () => {
+    const seconds = Math.floor((Date.now() - thinkingClock.started) / 1000);
+    thinkingClock.node.textContent =
+      `${policyName(policy)} is thinking · decision ${decisionIndex} · ${seconds} s`;
+  };
+  render();
+  thinkingClock.timer ??= setInterval(() => thinkingClock && render(), 1000);
+}
+
+function stopThinkingClock() {
+  if (!thinkingClock) return;
+  clearInterval(thinkingClock.timer);
+  thinkingClock = null;
+}
 
 const paymentNames = {
   coin: 'Coin',
@@ -87,7 +224,7 @@ function finishPayment(symbol, saved) {
 }
 
 function policyName(policy) {
-  return policyNames[policy.id] ?? policy.id;
+  return policyLabel(policy);
 }
 
 function appendGameLog(message) {
@@ -96,6 +233,7 @@ function appendGameLog(message) {
   gameLogEntries.append(entry);
   gameLogEmpty.hidden = true;
   gameLogEntries.scrollTop = gameLogEntries.scrollHeight;
+  gameLogPinned = true;
 }
 
 function clearGameLog() {
@@ -229,10 +367,12 @@ function updateShell(response, session, readOnly = false) {
     ? response.gamedatas.players[humanId].name
     : `Player ${humanId}`;
   document.getElementById('local-game-state').textContent = response.gamedatas.gamestate.name;
+  document.getElementById('local-game-state').title = response.gamedatas.gamestate.name;
   for (const [playerId, player] of Object.entries(response.gamedatas.players)) {
     const human = Number(playerId) === humanId;
     const name = readOnly ? player.name : (human ? 'You' : policyName(session.ai));
-    const score = player.score ?? player.player_score ?? 0;
+    const score = response.gamedatas.playersSituation?.[playerId]?.score
+      ?? player.score ?? player.player_score ?? 0;
     const nameNode = document.getElementById(`player_name_${playerId}`);
     const scoreNode = document.getElementById(`player_score_${playerId}`);
     const seatNode = document.getElementById(`local-seat-${playerId}`);
@@ -378,9 +518,13 @@ async function build(response, aiSession, { beforePublish = null, readOnly = fal
           thinking = value;
           updateInteractionLock();
           if (value) {
-            sessionPageTitleText.textContent =
-              `${policyName(aiSession.ai)} is thinking · decision ${session.getSession().nextAiDecisionIndex}`;
+            startThinkingClock(sessionPageTitleText, aiSession.ai, session.getSession().nextAiDecisionIndex);
+          } else {
+            stopThinkingClock();
           }
+        },
+        onCommitted(committed) {
+          archiveClient.save(committed);
         },
         onAiPaused(failure) {
           paused = failure !== null;
@@ -405,8 +549,7 @@ async function build(response, aiSession, { beforePublish = null, readOnly = fal
     if (paused) {
       sessionPageTitleText.textContent = 'AI turn paused';
     } else if (aiThinking) {
-      sessionPageTitleText.textContent =
-        `${policyName(aiSession.ai)} is thinking · decision ${session.getSession().nextAiDecisionIndex}`;
+      startThinkingClock(sessionPageTitleText, aiSession.ai, session.getSession().nextAiDecisionIndex);
     }
     updateShell(response, aiSession, readOnly);
     clearError();
@@ -584,6 +727,7 @@ async function openReplayFile(file) {
 
 async function openReplayText(text) {
   const capture = parseBgaReplay(text);
+  clearArchiveReplay();
   const previousReplay = activeReplay;
   activeReplay = {
     capture,
@@ -625,7 +769,7 @@ async function startNewMatch() {
     const available = policies.find(policy => policy.id === selectedId && policy.available === true);
     if (!available) {
       const unavailable = policies.find(policy => policy.id === selectedId);
-      throw new Error(`${policyNames[selectedId] ?? selectedId} is unavailable: ${unavailable?.reason ?? 'policy contract mismatch'}`);
+      throw new Error(`${policyLabel({ id: selectedId })} is unavailable: ${unavailable?.reason ?? 'policy contract mismatch'}`);
     }
     const rootSeed = drawRootSeed();
     const humanSeat = drawHumanSeat();
@@ -656,9 +800,12 @@ async function startNewMatch() {
       },
     });
     clearReplayMode();
+    clearArchiveReplay();
     clearGameLog();
     replacementBaseline = null;
     setupDialog.close();
+    archiveClient.save(aiSession);
+    refreshArchiveStatus();
     window.localSevenWondersDuelAiTurn = window.localSevenWondersDuelSession.playAiTurn();
     await window.localSevenWondersDuelAiTurn;
     return game;
@@ -692,6 +839,9 @@ async function resumeStoredMatch() {
     if (setupDialog.open) setupDialog.close();
     const game = await build(recovered.view, recovered.session);
     clearReplayMode();
+    clearArchiveReplay();
+    archiveClient.save(recovered.session);
+    refreshArchiveStatus();
     if (recovered.shouldPlayAi) {
       window.localSevenWondersDuelAiTurn = window.localSevenWondersDuelSession.playAiTurn();
       await window.localSevenWondersDuelAiTurn;
@@ -751,6 +901,262 @@ async function openReplayFromQuery() {
   return tableId;
 }
 
+function formatResult(terminal, aiLabel) {
+  if (!terminal) return 'in progress';
+  const outcome = { win: 'You won', loss: `${aiLabel} won`, draw: 'Draw' }[terminal.humanResult]
+    ?? terminal.humanResult;
+  return `${outcome} · ${terminal.reason.replace('_', ' ')} · ${terminal.scores[1]}–${terminal.scores[2]}`;
+}
+
+function clearArchiveReplay() {
+  archiveReplay = null;
+  archiveControls.hidden = true;
+  document.documentElement.dataset.localArchiveReady = 'false';
+  delete window.localSevenWondersDuelArchiveReplay;
+}
+
+function updateArchiveControls() {
+  if (!archiveReplay) {
+    clearArchiveReplay();
+    return;
+  }
+  const total = archiveReplay.data.frames.length - 1;
+  archiveControls.hidden = false;
+  archiveButtons.first.disabled = archiveReplay.busy || archiveReplay.cursor === 0;
+  archiveButtons.previous.disabled = archiveReplay.busy || archiveReplay.cursor === 0;
+  archiveButtons.next.disabled = archiveReplay.busy || archiveReplay.cursor === total;
+  archiveButtons.last.disabled = archiveReplay.busy || archiveReplay.cursor === total;
+  archivePosition.textContent = `${archiveReplay.cursor} / ${total}`;
+  archiveExport.href = `/local/matches/${archiveReplay.matchId}/export`;
+  archiveExport.setAttribute('download', `seven-wonders-duel-${archiveReplay.matchId}.json`);
+  window.localSevenWondersDuelArchiveReplay = {
+    matchId: archiveReplay.matchId,
+    cursor: archiveReplay.cursor,
+    total,
+    activePlayerId: archiveReplay.data.frames[archiveReplay.cursor].activePlayerId,
+    stateName: window.localSevenWondersDuel?.gamedatas?.gamestate?.name,
+  };
+  document.documentElement.dataset.localArchiveReady = archiveReplay.busy ? 'false' : 'true';
+}
+
+async function showArchiveCursor(cursor) {
+  const replay = archiveReplay;
+  if (!replay || replay.busy) return;
+  const total = replay.data.frames.length - 1;
+  cursor = Math.max(0, Math.min(total, cursor));
+  replay.busy = true;
+  updateArchiveControls();
+  try {
+    const frame = replay.data.frames[cursor];
+    const response = normalizeResponse({
+      ok: true,
+      snapshot: { activePlayerId: frame.activePlayerId },
+      gamedatas: structuredClone(frame.gamedatas),
+      viewHtml: replay.data.viewHtml,
+      notifications: [],
+    });
+    const humanSeat = replay.data.viewerId - 1;
+    const displaySession = { humanSeat, sessionId: `archive-${replay.matchId}`, ai: replay.data.match.ai };
+    const game = await build(response, displaySession, { readOnly: true });
+    if (archiveReplay !== replay) return;
+    replay.cursor = cursor;
+    const aiLabel = replay.data.match.ai.label ?? replay.data.match.ai.id;
+    for (const playerId of [1, 2]) {
+      const name = playerId === humanSeat + 1 ? 'You' : aiLabel;
+      const nameNode = document.getElementById(`player_name_${playerId}`);
+      const seatNode = document.getElementById(`local-seat-${playerId}`);
+      if (nameNode) nameNode.textContent = name;
+      if (seatNode) seatNode.textContent = `${playerId === 1 ? 'South seat' : 'North seat'} · ${name}`;
+    }
+    clearGameLog();
+    for (let index = 1; index <= cursor; index += 1) {
+      for (const notification of replay.data.frames[index].notifications) {
+        if (!notification.message) continue;
+        const args = structuredClone(notification.args ?? {});
+        let text;
+        try {
+          text = game.format_string_recursive?.(notification.message, args) ?? notification.message;
+        } catch {
+          text = notification.message;
+        }
+        appendGameLog(`Step ${index} · ${String(text).replace(/<[^>]*>/g, '')}`);
+      }
+    }
+    const actor = frame.actor === null ? 'opening' : (frame.actor === 'human' ? 'your move' : `${aiLabel} move`);
+    const ending = cursor === total && replay.data.match.status === 'finished'
+      ? ` · ${formatResult(replay.data.match.terminal, aiLabel)}`
+      : '';
+    document.getElementById('pagemaintitletext').textContent =
+      `Saved match · step ${cursor} / ${total} · ${actor}${ending}`;
+    document.getElementById('local-active-player-label').textContent = 'Replay';
+    document.getElementById('local-active-player').textContent = `You · Player ${humanSeat + 1}`;
+    clearError();
+  } finally {
+    replay.busy = false;
+    if (archiveReplay === replay) updateArchiveControls();
+  }
+}
+
+async function openArchiveReplay(matchId) {
+  const response = await fetch(`/local/matches/${matchId}/replay`);
+  const data = await response.json();
+  if (!response.ok || !data.ok) throw new Error(data.error?.message ?? `Replay failed (HTTP ${response.status})`);
+  clearReplayMode();
+  if (historyDialog.open) historyDialog.close();
+  if (setupDialog.open) setupDialog.close();
+  showAiPause(null, null);
+  archiveReplay = { matchId, data, cursor: 0, busy: false };
+  archiveStatusNode.dataset.state = 'idle';
+  archiveStatusNode.textContent = 'Viewing saved match';
+  await showArchiveCursor(0);
+  return data.frames.length - 1;
+}
+
+let archiveStepQueue = Promise.resolve();
+function queueArchiveStep(target) {
+  const replay = archiveReplay;
+  if (!replay) return;
+  archiveStepQueue = archiveStepQueue
+    .then(() => archiveReplay === replay ? showArchiveCursor(target(replay)) : undefined)
+    .catch(error => showError(error));
+  window.localSevenWondersDuelReady = archiveStepQueue;
+}
+archiveButtons.first.addEventListener('click', () => queueArchiveStep(() => 0));
+archiveButtons.previous.addEventListener('click', () => queueArchiveStep(replay => replay.cursor - 1));
+archiveButtons.next.addEventListener('click', () => queueArchiveStep(replay => replay.cursor + 1));
+archiveButtons.last.addEventListener('click', () => queueArchiveStep(replay => replay.data.frames.length - 1));
+archiveButtons.exit.addEventListener('click', () => {
+  clearArchiveReplay();
+  window.localSevenWondersDuelReady = resumeStoredMatch();
+});
+document.addEventListener('keydown', event => {
+  if (!archiveReplay || event.target?.closest?.('input, textarea, dialog[open]')) return;
+  if (event.key === 'ArrowLeft') queueArchiveStep(replay => replay.cursor - 1);
+  if (event.key === 'ArrowRight') queueArchiveStep(replay => replay.cursor + 1);
+});
+
+function historyButton(label, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+async function continueArchivedMatch(matchId) {
+  const stored = localStorage.getItem(aiSessionStorageKey);
+  const storedId = currentMatchId();
+  if (stored !== null && storedId !== matchId
+      && !window.confirm('Switch this browser to the saved match? The current match stays in the archive.')) {
+    return;
+  }
+  const response = await fetch(`/local/matches/${matchId}`);
+  const body = await response.json();
+  if (!response.ok || !body.ok) throw new Error(body.error?.message ?? 'Saved match is unavailable');
+  if (body.match.status !== 'in_progress') throw new Error('Saved match is already finished');
+  let session = body.match.session;
+  // This browser may hold moves of the same match that the archive does not
+  // have yet. If they continue the saved line, resume from them. If they
+  // diverge, keep them as a new match before loading the saved line.
+  const local = archiveClient.unsaved(matchId);
+  let kept = null;
+  if (local && historyExtends(session.canonicalHistory, local.canonicalHistory)) {
+    session = local;
+  } else if (local && !historyExtends(local.canonicalHistory, session.canonicalHistory)) {
+    if (!window.confirm(`This browser has moves of this match (step ${local.revision}) `
+        + 'that differ from the saved version. OK keeps them as a new match in History '
+        + 'and loads the saved version; Cancel changes nothing.')) {
+      return;
+    }
+    kept = archiveClient.keepAsNew(matchId);
+  }
+  localStorage.setItem(aiSessionStorageKey, JSON.stringify(session));
+  if (historyDialog.open) historyDialog.close();
+  clearArchiveReplay();
+  window.localSevenWondersDuelSession?.dispose?.();
+  window.localSevenWondersDuelReady = resumeStoredMatch();
+  await window.localSevenWondersDuelReady;
+  if (kept) appendGameLog(`Archive: this browser's other moves were kept as match ${kept.sessionId}`);
+}
+
+async function refreshHistory() {
+  historyStatus.textContent = 'Loading…';
+  const response = await fetch('/local/matches');
+  const body = await response.json();
+  if (!response.ok || !body.ok) throw new Error(body.error?.message ?? 'Match history is unavailable');
+  historyList.replaceChildren();
+  const currentId = currentMatchId();
+  const liveRevision = window.localSevenWondersDuelSession?.getSession?.().revision ?? null;
+  const pending = new Set(archiveClient.pending());
+  for (const match of body.matches) {
+    const item = document.createElement('li');
+    item.dataset.matchId = match.matchId;
+    const meta = document.createElement('div');
+    meta.className = 'local-history-meta';
+    const title = document.createElement('strong');
+    const aiLabel = match.ai.label ?? match.ai.id;
+    title.textContent = `${new Date(match.createdAt).toLocaleString()} · vs ${aiLabel}`;
+    const detail = document.createElement('span');
+    detail.textContent = [
+      `You: Player ${match.humanSeat + 1} (seat ${match.humanSeat})`,
+      `${match.revision} steps`,
+      formatResult(match.terminal, aiLabel),
+      match.matchId === currentId ? 'current match' : null,
+      pending.has(match.matchId) ? 'unsaved steps pending' : null,
+    ].filter(Boolean).join(' · ');
+    meta.append(title, detail);
+    const buttons = document.createElement('div');
+    buttons.className = 'local-history-buttons';
+    buttons.append(historyButton('Replay', () => {
+      window.localSevenWondersDuelReady = openArchiveReplay(match.matchId).catch(showHistoryError);
+    }));
+    const exportLink = document.createElement('a');
+    exportLink.className = 'local-button-link';
+    exportLink.textContent = 'Export';
+    exportLink.href = `/local/matches/${match.matchId}/export`;
+    exportLink.setAttribute('download', `seven-wonders-duel-${match.matchId}.json`);
+    buttons.append(exportLink);
+    // The current match can be reloaded when the archive is ahead of this
+    // browser (it was continued elsewhere).
+    const aheadOfThisBrowser = match.matchId === currentId
+      && (liveRevision === null || match.revision > liveRevision);
+    if (match.status === 'in_progress' && (match.matchId !== currentId || aheadOfThisBrowser)) {
+      buttons.append(historyButton(match.matchId === currentId ? 'Load saved version' : 'Continue', () => {
+        continueArchivedMatch(match.matchId).catch(showHistoryError);
+      }));
+    }
+    item.append(meta, buttons);
+    historyList.append(item);
+  }
+  const problems = body.errors?.length ? ` · ${body.errors.length} unreadable file(s)` : '';
+  historyStatus.textContent = body.matches.length === 0
+    ? `No saved matches yet${problems}.`
+    : `${body.matches.length} saved match(es), newest first${problems}.`;
+  return body.matches;
+}
+
+function showHistoryError(error) {
+  historyStatus.textContent = error.message;
+  showError(error);
+}
+
+function openHistory() {
+  if (setupDialog.open) setupDialog.close();
+  if (!historyDialog.open) historyDialog.showModal();
+  window.localSevenWondersDuelHistory = refreshHistory().catch(showHistoryError);
+}
+document.getElementById('local-open-history').addEventListener('click', openHistory);
+document.getElementById('local-ai-open-history').addEventListener('click', openHistory);
+document.getElementById('local-history-refresh').addEventListener('click', () => {
+  window.localSevenWondersDuelHistory = refreshHistory().catch(showHistoryError);
+});
+document.getElementById('local-history-close').addEventListener('click', () => {
+  historyDialog.close();
+  if (!window.localSevenWondersDuel && !archiveReplay) openSetup();
+});
+
+clearArchiveReplay();
+archiveClient.flush();
 updateReplayControls();
 window.localSevenWondersDuelReady = openReplayFromQuery().then(tableId => {
   if (tableId === null) return resumeStoredMatch();

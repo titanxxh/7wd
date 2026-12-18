@@ -1,0 +1,109 @@
+# Local human-vs-AI table with automatic match archive and step replay.
+#   docker compose up --build        # then open http://127.0.0.1:5101/local/
+#   docker compose down              # stops; archived matches stay on disk
+# See local/docker/README.md for paths and options. Host directories are never
+# created by Docker (they would belong to root): a missing one stops `up` with
+# "bind source path does not exist".
+name: seven-wonders-duel-local
+
+x-image: &image
+  image: ${LOCAL_PLAY_IMAGE:-seven-wonders-duel-local:dev}
+  user: "${LOCAL_PLAY_UID:-1000}:${LOCAL_PLAY_GID:-1000}"
+
+services:
+  # One-shot, idempotent: verifies the read-only S2 update 602 checkpoint and
+  # exports (or re-verifies) its TorchScript actor for the AI service. It
+  # always exits 0; a 602 problem is written to the actor's status file and
+  # shown in the menu, and the other opponents still start.
+  s2-602-export:
+    <<: *image
+    build:
+      context: .
+      dockerfile: local/docker/Dockerfile
+      args:
+        BUILD_PARALLEL: ${LOCAL_PLAY_BUILD_PARALLEL:-4}
+    network_mode: none
+    command:
+      - python
+      - -B
+      - local/docker/export_s2_actor.py
+      - --source
+      - /project/${S2_602_CHECKPOINT:-artifacts/restart-s2/paused-602/latest.pt}
+      - --output
+      - /models/s2-602/actor-00602.ts
+    environment:
+      HOME: /tmp
+    volumes:
+      # The checkout, read-only, so a missing checkpoint is reported instead
+      # of Docker creating a root-owned directory in its place.
+      - type: bind
+        source: .
+        target: /project
+        read_only: true
+      - type: bind
+        source: ${LOCAL_PLAY_MODELS:-./artifacts/local-play/models}
+        target: /models
+        bind:
+          create_host_path: false
+    restart: "no"
+
+  # One-shot, idempotent: checks the formal S2 update 704 actor (the training
+  # run's own export) by SHA-256 and copies it unchanged into the models
+  # directory. Like the 602 step it always exits 0; a problem only disables 704.
+  s2-704-install:
+    <<: *image
+    network_mode: none
+    command:
+      - python
+      - -B
+      - local/docker/install_s2_actor.py
+      - --source
+      - /project/${S2_704_SOURCE:-artifacts/restart-s2/ppo-s2/actor-00704.ts}
+      - --output
+      - /models/s2-704/actor-00704.ts
+    environment:
+      HOME: /tmp
+    volumes:
+      - type: bind
+        source: .
+        target: /project
+        read_only: true
+      - type: bind
+        source: ${LOCAL_PLAY_MODELS:-./artifacts/local-play/models}
+        target: /models
+        bind:
+          create_host_path: false
+    restart: "no"
+
+  table:
+    <<: *image
+    depends_on:
+      s2-602-export:
+        condition: service_completed_successfully
+      s2-704-install:
+        condition: service_completed_successfully
+    ports:
+      - "${LOCAL_PLAY_BIND:-127.0.0.1}:${LOCAL_PLAY_PORT:-5101}:5101"
+    environment:
+      HOME: /tmp
+      PPO_POLICY_PATH: /models/ppo-50m/policy.ts
+    volumes:
+      - type: bind
+        source: ${LOCAL_PLAY_DATA:-./artifacts/local-play/data}
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LOCAL_PLAY_MODELS:-./artifacts/local-play/models}
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LOCAL_PLAY_BGA_REPLAYS:-./local/docker/no-bga-replays}
+        target: /app/training-games/bga
+        read_only: true
+        bind:
+          create_host_path: false
+    init: true
+    restart: unless-stopped

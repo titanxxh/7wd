@@ -1,0 +1,19 @@
+# Test-only override: route every AI worker through slow-ai-runner.mjs.
+#   LOCAL_PLAY_BIND=127.0.0.1 LOCAL_PLAY_PORT=5191 LOCAL_PLAY_DATA=<test dir> \
+#   docker compose -p swd-local-test -f compose.yaml \
+#     -f local/docker/test/compose.slow-ai.yaml up -d
+services:
+  table:
+    environment:
+      DUEL_AI_RUNNER: /test/slow-ai-runner.mjs
+      SLOW_AI_DELAY_DECISIONS: "${SLOW_AI_DELAY_DECISIONS:-1}"
+      SLOW_AI_DELAY_MS: "${SLOW_AI_DELAY_MS:-8000}"
+      SLOW_AI_STALL_DECISION: "${SLOW_AI_STALL_DECISION:-2}"
+      SLOW_AI_STALL_MS: "${SLOW_AI_STALL_MS:-45000}"
+    volumes:
+      - type: bind
+        source: ./local/docker/test
+        target: /test
+        read_only: true
+        bind:
+          create_host_path: false

@@ -129,6 +129,9 @@ final class BgaRuntime
         if ($type === 'replay') {
             return self::replay($request);
         }
+        if ($type === 'replay_frames') {
+            return self::replayFrames($request);
+        }
         if ($type !== 'bootstrap') {
             throw new InvalidArgumentException('Unknown runtime request type');
         }
@@ -163,6 +166,118 @@ final class BgaRuntime
             'viewHtml' => self::viewHtml($request, $game),
             'notifications' => $game->localNotifications(),
         ] + self::chanceData($chanceCursor);
+    }
+
+    /**
+     * Replays a recorded local match once and returns, for every committed
+     * step, the fixed viewer's table and the notifications that viewer
+     * received. Hidden state (snapshot, chance tape, referee data and the
+     * other player's private notifications) is never returned.
+     */
+    private static function replayFrames(array $request): array
+    {
+        try {
+            $rootSeed = $request['rootSeed'] ?? null;
+            $history = $request['canonicalHistory'] ?? null;
+            $viewerId = $request['viewerId'] ?? null;
+            if (!is_int($rootSeed) || $rootSeed < 1 || $rootSeed > 2147483646
+                || !is_array($history) || !array_is_list($history) || count($history) > 512
+                || array_filter($history, fn ($action) => !is_string($action) || $action === '') !== []
+                || !is_int($viewerId) || !in_array($viewerId, [1, 2], true)
+            ) {
+                throw new InvalidArgumentException('Invalid replay request');
+            }
+            $result = self::handle([
+                'type' => 'bootstrap',
+                'seed' => $rootSeed,
+                'chance' => ['mode' => 'record'],
+                'rulesOnly' => true,
+            ]);
+            $stepsOnly = ($request['stepsOnly'] ?? false) === true;
+            $frame = function (array $snapshot, ?int $actorId, array $actions, array $notifications) use ($viewerId, $stepsOnly): array {
+                if ($stepsOnly) {
+                    return ['actorId' => $actorId, 'actionCount' => count($actions)];
+                }
+                $view = self::handle([
+                    'type' => 'view',
+                    'snapshot' => $snapshot,
+                    'viewerId' => $viewerId,
+                    'rulesOnly' => true,
+                ]);
+                if (!($view['ok'] ?? false)) {
+                    throw new RuntimeException($view['error'] ?? 'PHP replay view failed');
+                }
+                $visible = array_values(array_filter(
+                    $notifications,
+                    fn ($notification) => !array_key_exists('player_id', $notification)
+                        || (int) $notification['player_id'] === $viewerId,
+                ));
+                return [
+                    'actorId' => $actorId,
+                    'actionCount' => count($actions),
+                    'humanActions' => $actorId === $viewerId ? $actions : null,
+                    'activePlayerId' => $snapshot['activePlayerId'],
+                    'gamedatas' => $view['gamedatas'],
+                    'notifications' => $visible,
+                ];
+            };
+            $frames = [$frame($result['snapshot'], null, [], [])];
+            for ($index = 0; $index < count($history); $index++) {
+                $canonicalAction = $history[$index];
+                if (str_starts_with($canonicalAction, 'choose_payment_symbol(')) {
+                    throw new InvalidArgumentException('Payment selection must follow a construction action');
+                }
+                $actions = [$canonicalAction];
+                $actionId = array_search($canonicalAction, self::actionRegistry(), true);
+                if ($actionId === false) {
+                    throw new InvalidArgumentException('Replay action is not in the registry');
+                }
+                $actorId = $result['snapshot']['activePlayerId'];
+                $actionRequest = [
+                    'type' => 'canonical_action',
+                    'snapshot' => $result['snapshot'],
+                    'viewerId' => $actorId,
+                    'actionId' => $actionId,
+                    'canonicalAction' => $canonicalAction,
+                    'rulesOnly' => true,
+                ];
+                if (isset($history[$index + 1])
+                    && preg_match('/^choose_payment_symbol\((coin|clay|wood|stone|glass|papyrus)\)$/D', $history[$index + 1]) === 1
+                ) {
+                    $index++;
+                    $actions[] = $history[$index];
+                    $actionRequest['paymentActionId'] = array_search($history[$index], self::actionRegistry(), true);
+                    $actionRequest['paymentCanonicalAction'] = $history[$index];
+                }
+                $result = self::handle($actionRequest);
+                if (!($result['ok'] ?? false)) {
+                    throw new RuntimeException($result['error'] ?? 'PHP replay failed');
+                }
+                $frames[] = $frame($result['snapshot'], $actorId, $actions, $result['notifications'] ?? []);
+            }
+            $last = self::handle([
+                'type' => 'view',
+                'snapshot' => $result['snapshot'],
+                'viewerId' => $viewerId,
+                'rulesOnly' => $stepsOnly,
+            ]);
+            if (!($last['ok'] ?? false)) {
+                throw new RuntimeException($last['error'] ?? 'PHP replay view failed');
+            }
+            return [
+                'ok' => true,
+                'viewerId' => $viewerId,
+                'viewHtml' => $last['viewHtml'],
+                'frames' => $frames,
+                'finalSnapshotSha256' => hash('sha256', json_encode($result['snapshot'], JSON_UNESCAPED_SLASHES)),
+            ];
+        } catch (Throwable $error) {
+            return [
+                'ok' => false,
+                'error' => $error->getMessage(),
+                'errorCategory' => self::errorCategory($error),
+            ];
+        }
     }
 
     private static function replay(array $request): array

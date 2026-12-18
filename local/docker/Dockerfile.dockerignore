@@ -1,0 +1,27 @@
+# Allowlist: only the game, its local runtime and the AI engine sources.
+*
+!CMakeLists.txt
+!cpp/
+!css/
+!img/
+!modules/
+!local/
+local/*.test.mjs
+local/docker/Dockerfile*
+local/docker/test/
+!sevenwondersduel.js
+!sevenwondersduel*.php
+!sevenwondersduel_sevenwondersduel.tpl
+!material.inc.php
+!states.inc.php
+!stats.inc.php
+!gameinfos.inc.php
+!gameoptions.inc.php
+!version.php
+!tools/__init__.py
+!tools/ai/__init__.py
+!tools/ai/action_schema.json
+!tools/ai/wonder_contracts.json
+!tools/ai/ladder/
+!package.json
+**/__pycache__

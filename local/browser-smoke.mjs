@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { aiPolicies } from './ai-session.mjs';
 import * as autoPlayer from './auto-player.mjs';
 import { createServer } from './dev-server.mjs';
 
@@ -286,6 +287,8 @@ export async function runAiFirstTurnSmoke() {
   assert.ok(process.env.DUEL_AI_RUNNER, 'DUEL_AI_RUNNER is required');
   const profile = await mkdtemp(join(tmpdir(), 'sevenwondersduel-ai-chromium-'));
     const server = createServer({
+      // Smoke matches go to the temporary profile, never the real archive.
+      archiveDirectory: join(profile, 'match-archive'),
       aiRunnerPath: process.env.DUEL_AI_RUNNER,
       ppoPolicyPath: '/tmp/seven-wonders-duel-missing-policy.ts',
     });
@@ -369,7 +372,7 @@ export async function runAiFirstTurnSmoke() {
       'AI setup dialog',
     );
     await waitFor(
-      () => evaluate(client, `document.querySelectorAll('input[name="local-ai"]').length === 4
+      () => evaluate(client, `document.querySelectorAll('input[name="local-ai"]').length === ${aiPolicies.length}
         && document.querySelector('input[name="local-ai"][value="ppo-50m"]')?.disabled === true
         && document.querySelector('[data-policy-reason="ppo-50m"]')?.textContent.length > 0`),
       'AI policy catalog',
@@ -380,7 +383,7 @@ export async function runAiFirstTurnSmoke() {
       ppoDisabled: document.querySelector('input[name="local-ai"][value="ppo-50m"]').disabled,
       ppoReason: document.querySelector('[data-policy-reason="ppo-50m"]').textContent,
     }))()`);
-    assert.deepEqual(catalog.ids, ['uniform', 'ppo-50m', 'greedy:v1', 'one_step:v1']);
+    assert.deepEqual(catalog.ids, aiPolicies.map(policy => policy.id));
     assert.equal(catalog.selected, 'greedy:v1');
     assert.equal(catalog.ppoDisabled, true);
     assert.match(catalog.ppoReason, /PPO_POLICY_PATH/);
@@ -456,7 +459,7 @@ export async function runAiFirstTurnSmoke() {
     assert.equal(result.dialogOpen, false);
     assert.equal(result.busy, 'false');
     assert.match(result.humanLabel, /You/);
-    assert.match(result.aiLabel, /Greedy v1/);
+    assert.match(result.aiLabel, /Greedy/);
     assert.equal(result.paymentStatusConnected, true);
     assert.equal(result.logEntries.length, 1);
     assert.match(result.logEntries[0], /^Player 1 selected wonder /);
@@ -545,14 +548,14 @@ export async function runAiFirstTurnSmoke() {
       };
     })()`);
     assert.deepEqual(failedReplacement, {
-      message: '50M PPO is unavailable: policy contract mismatch',
+      message: '50M PPO (legacy) is unavailable: policy contract mismatch',
       sessionId: result.stored.sessionId,
       revision: result.revision,
       storedSessionId: result.stored.sessionId,
       storedRevision: result.revision,
       ready: 'true',
     });
-    assert.ok(errors.some(message => message.includes('50M PPO is unavailable')));
+    assert.ok(errors.some(message => message.includes('50M PPO (legacy) is unavailable')));
     errors.length = 0;
 
     const humanTrace = [];
@@ -965,7 +968,7 @@ export async function runAiFirstTurnSmoke() {
     client?.close();
     await stopChromium(browser);
     await new Promise(resolveClose => server.close(resolveClose));
-    await rm(profile, { recursive: true, force: true });
+    await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
 
@@ -1133,7 +1136,8 @@ export async function runBrowserSmoke({
 } = {}) {
   const startedAt = Date.now();
   const browserProfile = await mkdtemp(join(tmpdir(), 'sevenwondersduel-chromium-'));
-  const server = createServer();
+  // Smoke matches go to the temporary profile, never the real archive.
+  const server = createServer({ archiveDirectory: join(browserProfile, 'match-archive') });
   let browser;
   let client;
   const errors = [];
@@ -1328,7 +1332,7 @@ export async function runBrowserSmoke({
       && entry.state !== 'playerTurn');
     const aiHandoff = aiMutations.some(entry => entry.activePlayerId === current.humanSeat + 1);
     assert.ok(aiMutations.every(entry => entry.busy === 'true'));
-    assert.ok(aiMutations.every(entry => /^Greedy v1 is thinking · decision \d+$/.test(entry.title)));
+    assert.ok(aiMutations.every(entry => /^Greedy is thinking · decision \d+ · \d+ s$/.test(entry.title)));
     if (requireMechanisms) {
       assert.equal(aiExtraTurn, true);
       assert.equal(aiConsecutiveSelection, true);
@@ -1410,7 +1414,7 @@ export async function runBrowserSmoke({
     client?.close();
     await stopChromium(browser);
     await new Promise(resolveClose => server.close(resolveClose));
-    await rm(browserProfile, { recursive: true, force: true });
+    await rm(browserProfile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
 

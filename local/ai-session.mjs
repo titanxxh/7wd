@@ -35,12 +35,90 @@ export const oneStepPolicy = Object.freeze({
   policyHash: '770259415840d80e',
 });
 
+// S1 selection winner, identical to tools/ai/ladder/opponents.py tuned_opponent("s1").
+export const tunedGreedyS1Policy = Object.freeze({
+  id: 'greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000',
+  policyId: '16891602072339161648',
+  policyHash: 'ea6b0696d9072230',
+});
+
+export const strategistPolicy = Object.freeze({
+  id: 'strategist:v1',
+  policyId: '9426391285612411868',
+  policyHash: '82d144ee5cc3fbdc',
+});
+
+// ISMCTS L0–L3 are not offered: their development stopped on 2026-07-25
+// without beating OneStep (docs/specs/ai-training, 04c r27).
+
+// Formal S2 update 602. The TorchScript export is not byte-reproducible, so
+// the policy hash is the SHA-256 of the read-only source checkpoint. The
+// server only serves an actor whose export manifest names this checkpoint and
+// whose own SHA-256 matches that manifest. The policy ID is the ladder's
+// candidate sampling stream, so the same input samples the same legal action.
+export const s2Update602SourceSha256 =
+  '2b848e9e5a6e69c9630a1a00e96349dae742838f65ef86fefeb690861a812f6b';
+export const defaultS2Update602ActorPath =
+  'artifacts/local-play/models/s2-602/actor-00602.ts';
+
+export const s2Update602Policy = Object.freeze({
+  id: 's2-602',
+  policyId: '2026121601',
+  policyHash: s2Update602SourceSha256,
+  runnerToken: defaultS2Update602ActorPath,
+  logits: true,
+});
+
+// Formal S2 update 704, where S2 passed its Development acceptance. It is
+// served from the training run's own TorchScript export, unchanged, so the
+// policy hash is that file's SHA-256 (artifacts/restart-s2/milestone.sha256).
+// Its acceptance evaluation sampled on the same ladder candidate stream as 602.
+export const s2Update704ActorSha256 =
+  '3ca8d6fe1d4010a77531729afcba5183f9b0db73f8163f321f26742384ded07b';
+export const defaultS2Update704ActorPath =
+  'artifacts/local-play/models/s2-704/actor-00704.ts';
+
+export const s2Update704Policy = Object.freeze({
+  id: 's2-704',
+  policyId: '2026121601',
+  policyHash: s2Update704ActorSha256,
+  runnerToken: defaultS2Update704ActorPath,
+  logits: true,
+});
+
 export const aiPolicies = Object.freeze([
   uniformPolicy,
-  ppo50mPolicy,
   greedyPolicy,
+  tunedGreedyS1Policy,
   oneStepPolicy,
+  strategistPolicy,
+  s2Update602Policy,
+  s2Update704Policy,
+  ppo50mPolicy,
 ]);
+
+const fastTimeoutMs = 30_000;
+const searchTimeoutMs = 300_000;
+
+// Display names and service limits. They are not part of the session contract.
+export const policyCatalog = Object.freeze({
+  uniform: { label: 'Random', timeoutMs: fastTimeoutMs },
+  'greedy:v1': { label: 'Greedy', timeoutMs: fastTimeoutMs },
+  [tunedGreedyS1Policy.id]: { label: 'TunedGreedy (S1)', timeoutMs: fastTimeoutMs },
+  'one_step:v1': { label: 'OneStep', timeoutMs: fastTimeoutMs },
+  'strategist:v1': { label: 'Strategist v8', timeoutMs: searchTimeoutMs },
+  's2-602': { label: 'S2 update 602', timeoutMs: fastTimeoutMs },
+  's2-704': { label: 'S2 update 704', timeoutMs: fastTimeoutMs },
+  'ppo-50m': { label: '50M PPO (legacy)', timeoutMs: fastTimeoutMs },
+});
+
+export function policyLabel(policy) {
+  return policyCatalog[policy?.id]?.label ?? policy?.id ?? 'AI';
+}
+
+export function policyTimeoutMs(policy) {
+  return policyCatalog[policy?.id]?.timeoutMs ?? fastTimeoutMs;
+}
 
 const envelopeKeys = [
   'ai',
