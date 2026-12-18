@@ -134,14 +134,6 @@ std::uint64_t GreedyRolloutPolicyId() {
   return id;
 }
 
-std::uint64_t GreedyContinuationPolicyId() {
-  static const std::uint64_t id =
-      protocol::StableBytesHash(
-          "greedy-continuation:v2\nbelief-worlds=1\n"
-          "forced-prefix=complete-v1");
-  return id;
-}
-
 struct SearchContext {
   DuelBeliefSampler sampler;
   DuelHeuristic heuristic;
@@ -265,13 +257,7 @@ Action PlanningChanceAction(const DuelState& state,
 }
 
 bool IsStartPlayerDecision(const DuelState& state) {
-  if (state.IsTerminal() || state.IsChanceNode()) return false;
-  const std::vector<Action> legal = state.LegalActions();
-  if (legal.empty()) return false;
-  const generated::CanonicalAction* action =
-      generated::DecodeAction(legal.front());
-  return action &&
-         action->kind == generated::ActionKind::kSelectStartPlayer;
+  return state.CurrentNodeKind() == NodeKind::kSelectStartPlayer;
 }
 
 bool CanStartImmediateWin(const DuelState& state, Action action) {
@@ -321,7 +307,7 @@ void ResolveControlPeriod(DuelState& state, Player player,
           IsStartPlayerDecision(state)) {
         return;
       }
-      const std::vector<Action> legal = state.LegalActions();
+      const auto& legal = state.LegalActionList();
       if (legal.empty()) {
         throw std::runtime_error(
             "planning control period has no legal action");
@@ -356,23 +342,19 @@ WinProbe ProbeActionWin(
     std::uint64_t knowledge_hash,
     std::uint64_t remaining_depth, SearchContext& context) {
   WinProbe result;
+  DuelState::ChildBuffer children;
   for (const WeightedWorld& weighted : worlds) {
-    std::unique_ptr<State> cloned = weighted.state->Clone();
-    auto* world = dynamic_cast<DuelState*>(cloned.get());
-    if (!world) {
-      throw std::runtime_error("belief world is not a duel state");
-    }
-    world->ApplyAction(action);
-    const TerminalResult direct_terminal = world->Terminal();
+    auto& world = children.Play(*weighted.state, action);
+    const TerminalResult direct_terminal = world.Terminal();
     result.direct =
-        result.direct && world->IsTerminal() &&
+        result.direct && world.IsTerminal() &&
         direct_terminal.reason != TerminalReason::kDraw &&
         direct_terminal.winner == player;
-    ResolveControlPeriod(*world, player, action, weighted.id,
+    ResolveControlPeriod(world, player, action, weighted.id,
                          knowledge_hash, remaining_depth, context);
-    const TerminalResult terminal = world->Terminal();
+    const TerminalResult terminal = world.Terminal();
     const bool wins =
-        world->IsTerminal() &&
+        world.IsTerminal() &&
         terminal.reason != TerminalReason::kDraw &&
         terminal.winner == player;
     if (!wins) {
@@ -455,39 +437,30 @@ CandidateEvaluation EvaluateAction(
   bool all_win = true;
   bool all_loss = true;
   bool all_opponent_win = true;
+  DuelState::ChildBuffer children;
   for (const WeightedWorld& weighted : worlds) {
-    std::unique_ptr<State> cloned = weighted.state->Clone();
-    auto* world = dynamic_cast<DuelState*>(cloned.get());
-    if (!world) {
-      throw std::runtime_error("belief world is not a duel state");
-    }
-    const std::vector<Action> legal = world->LegalActions();
-    if (!std::binary_search(legal.begin(), legal.end(), action)) {
-      throw std::runtime_error(
-          "belief world changed the root legal actions");
-    }
-    world->ApplyAction(action);
-    ResolveControlPeriod(*world, player, action, weighted.id,
+    auto& world = children.Play(*weighted.state, action);
+    ResolveControlPeriod(world, player, action, weighted.id,
                          knowledge_hash, remaining_depth, context);
-    const TerminalResult terminal = world->Terminal();
+    const TerminalResult terminal = world.Terminal();
     const bool wins =
-        world->IsTerminal() &&
+        world.IsTerminal() &&
         terminal.reason != TerminalReason::kDraw &&
         terminal.winner == player;
     const bool loses =
-        world->IsTerminal() &&
+        world.IsTerminal() &&
         terminal.reason != TerminalReason::kDraw &&
         terminal.winner == 1 - player;
     all_win = all_win && wins;
     all_loss = all_loss && loses;
     if (evaluate_threats) {
       all_opponent_win =
-          all_opponent_win && !world->IsTerminal() &&
-          world->CurrentPlayer() == 1 - player &&
-          HasGuaranteedImmediateWin(*world, remaining_depth, context);
+          all_opponent_win && !world.IsTerminal() &&
+          world.CurrentPlayer() == 1 - player &&
+          HasGuaranteedImmediateWin(world, remaining_depth, context);
     }
     AddWeighted(result.evaluation.breakdown,
-                context.heuristic.EvaluateState(*world, player),
+                context.heuristic.EvaluateState(world, player),
                 weighted.weight);
   }
   if (all_win) {
@@ -517,12 +490,7 @@ OneStepWorldEvaluation ResolveOneStepRootWorld(
     Player player, Action action, const WeightedWorld& weighted,
     std::uint64_t knowledge_hash, SearchContext& context) {
   OneStepWorldEvaluation result;
-  std::unique_ptr<State> cloned = weighted.state->Clone();
-  auto* world = dynamic_cast<DuelState*>(cloned.get());
-  if (!world) {
-    throw std::runtime_error("belief world is not a duel state");
-  }
-  world->ApplyAction(action);
+  auto world = std::make_unique<DuelState>(*weighted.state, action);
   ResolveControlPeriod(*world, player, action, weighted.id,
                        knowledge_hash, kMaxGameLength - 1, context);
   const TerminalResult root_terminal = world->Terminal();
@@ -536,7 +504,7 @@ OneStepWorldEvaluation ResolveOneStepRootWorld(
       root_terminal.winner == 1 - player;
   result.final_loss = result.root_loss;
   result.breakdown = context.heuristic.EvaluateState(*world, player);
-  result.state.reset(dynamic_cast<DuelState*>(cloned.release()));
+  result.state = std::move(world);
   return result;
 }
 
@@ -648,6 +616,8 @@ void ResolveOneStepResponses(
   std::map<std::pair<std::size_t, std::uint64_t>,
            std::vector<std::size_t>>
       grouped_indices;
+  const DuelState* previous = nullptr;
+  std::uint64_t knowledge = 0;
   for (std::size_t index = 0; index < evaluations.size(); ++index) {
     const std::size_t action_index = index / root_worlds.size();
     DuelState& state = *evaluations[index]->state;
@@ -659,8 +629,11 @@ void ResolveOneStepResponses(
       }
       continue;
     }
-    grouped_indices[{action_index, KnowledgeHash(state, opponent)}]
-        .push_back(index);
+    if (!previous || !DuelBeliefSampler::SameKnowledge(*previous, state, opponent)) {
+      previous = &state;
+      knowledge = KnowledgeHash(state, opponent);
+    }
+    grouped_indices[{action_index, knowledge}].push_back(index);
   }
   using ResponseGroup =
       std::pair<std::pair<std::size_t, std::uint64_t>,
@@ -819,21 +792,23 @@ EvaluateOneStepActions(Player player, std::span<const Action> legal,
 
 void ResolveForcedPrefix(DuelState& state, Player player,
                          Action root_action,
-                         std::uint64_t world_id,
-                         std::uint64_t knowledge_hash,
+                         const DuelState& original,
+                         std::optional<std::uint64_t>& world_id,
+                         const DuelState& decision,
                          std::uint64_t remaining_depth) {
   for (std::uint64_t depth = 0; depth < remaining_depth; ++depth) {
     if (state.IsTerminal()) return;
     if (state.IsChanceNode()) {
+      if (!world_id) world_id = DuelBeliefSampler::WorldId(original);
       state.ApplyAction(PlanningChanceAction(
-          state, knowledge_hash, root_action, world_id, depth));
+          state, KnowledgeHash(decision, player), root_action, *world_id, depth));
       continue;
     }
     if (state.CurrentPlayer() != player ||
         IsStartPlayerDecision(state)) {
       return;
     }
-    const std::vector<Action> legal = state.LegalActions();
+    const auto& legal = state.LegalActionList();
     if (legal.empty()) {
       throw std::runtime_error(
           "planning forced prefix has no legal action");
@@ -854,73 +829,60 @@ Action SelectContinuationAction(
         "Greedy continuation reached an invalid decision boundary");
   }
   const Player player = state.CurrentPlayer();
-  std::vector<Action> legal = state.LegalActions();
+  const auto& legal = state.LegalActionList();
   if (legal.empty()) {
     throw std::runtime_error(
         "Greedy continuation has no legal action");
   }
-  std::sort(legal.begin(), legal.end());
-  const std::uint64_t knowledge_hash = KnowledgeHash(state, player);
-  const SearchKey key{GreedyContinuationPolicyId(), context.weights_id,
-                      knowledge_hash, remaining_depth};
-  const auto cached = context.greedy_actions.find(key);
-  if (cached != context.greedy_actions.end()) {
-    return cached->second;
+  auto projection = context.sampler.Project(state, player);
+  struct CachedContinuation {
+    DuelBeliefSampler::Projection projection;
+    std::uint64_t weights;
+    std::uint64_t depth;
+    std::optional<std::uint64_t> chance_knowledge;
+    Action action;
+  };
+  // The exact projection determines the synthetic world, including its ID.
+  // A planning draw also consumes the source decision's knowledge hash.
+  // Root Greedy and OneStep never consult this continuation-only table.
+  static thread_local std::vector<std::optional<CachedContinuation>> cache(512);
+  auto& slot = cache[projection.Bucket() % cache.size()];
+  if (slot && slot->weights == context.weights_id &&
+      slot->depth == remaining_depth && slot->projection == projection &&
+      (!slot->chance_knowledge || *slot->chance_knowledge == KnowledgeHash(state, player))) {
+    return slot->action;
   }
-  const Action action = GreedyActionCache().Get(key, [&] {
-    const std::vector<WeightedWorld> worlds =
-        context.sampler.Sample(state, player, 1);
-    std::vector<ActionEvaluation> candidates(legal.size());
-    for (std::size_t action_index = 0;
-         action_index < legal.size(); ++action_index) {
-      bool all_win = true;
-      bool all_loss = true;
-      for (const WeightedWorld& weighted : worlds) {
-        std::unique_ptr<State> cloned = weighted.state->Clone();
-        auto* world = dynamic_cast<DuelState*>(cloned.get());
-        if (!world) {
-          throw std::runtime_error(
-              "continuation belief world is not a duel state");
-        }
-        world->ApplyAction(legal[action_index]);
-        ResolveForcedPrefix(
-            *world, player, legal[action_index], weighted.id,
-            knowledge_hash, remaining_depth - 1);
-        const TerminalResult terminal = world->Terminal();
-        const bool wins =
-            world->IsTerminal() &&
-            terminal.reason != TerminalReason::kDraw &&
-            terminal.winner == player;
-        const bool loses =
-            world->IsTerminal() &&
-            terminal.reason != TerminalReason::kDraw &&
-            terminal.winner == 1 - player;
-        all_win = all_win && wins;
-        all_loss = all_loss && loses;
-        AddWeighted(
-            candidates[action_index].breakdown,
-            context.heuristic.EvaluateState(*world, player),
-            weighted.weight);
-      }
-      if (all_win) {
-        candidates[action_index].rank =
-            TacticalRank::kImmediateWin;
-      } else if (all_loss) {
-        candidates[action_index].rank =
-            TacticalRank::kTerminalLoss;
+  const auto canonical = context.sampler.CanonicalWorld(state, projection);
+  std::optional<std::uint64_t> world_id;
+  DuelState::ChildBuffer children;
+  std::size_t best = 0;
+  ActionEvaluation best_value;
+  for (std::size_t i = 0; i < legal.size(); ++i) {
+    auto& world = children.Play(*canonical, legal[i]);
+    ResolveForcedPrefix(world, player, legal[i], *canonical, world_id,
+                        state, remaining_depth - 1);
+    ActionEvaluation candidate;
+    const auto& terminal = world.Terminal();
+    if (world.IsTerminal() && terminal.reason != TerminalReason::kDraw) {
+      if (terminal.winner == player) {
+        candidate.rank = TacticalRank::kImmediateWin;
+      } else if (terminal.winner == 1 - player) {
+        candidate.rank = TacticalRank::kTerminalLoss;
       }
     }
-    std::size_t best = 0;
-    for (std::size_t index = 1; index < legal.size(); ++index) {
-      if (Better(candidates[index], legal[index],
-                 candidates[best], legal[best])) {
-        best = index;
-      }
+    if (i && candidate.rank < best_value.rank) continue;
+    AddWeighted(candidate.breakdown,
+                context.heuristic.EvaluateState(world, player), 1.0);
+    if (!i || Better(candidate, legal[i], best_value, legal[best])) {
+      best = i;
+      best_value = candidate;
     }
-    return legal[best];
-  });
-  context.greedy_actions.emplace(key, action);
-  return action;
+  }
+  const auto knowledge = world_id ? std::optional{KnowledgeHash(state, player)}
+                                  : std::nullopt;
+  slot.emplace(CachedContinuation{std::move(projection), context.weights_id,
+                                  remaining_depth, knowledge, legal[best]});
+  return legal[best];
 }
 
 Action SelectGreedyAction(const DuelState& state,

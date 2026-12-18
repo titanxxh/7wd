@@ -3,7 +3,6 @@
 import argparse
 import json
 import random
-from collections import Counter
 from pathlib import Path
 
 import pyspiel
@@ -12,7 +11,7 @@ from . import DEFAULT_RUN
 from .selfplay import REASONS, terminal
 
 
-def replay(record, actions=False):
+def replay(record, actions=False, *, native=False):
     seed, history, rewards, reason, margin, learner, opponent, snapshot = record
     if opponent not in ("greedy", "one_step", "tuned_greedy", "history", "self") or (
         learner != (None if opponent == "self" else seed % 2)
@@ -21,25 +20,29 @@ def replay(record, actions=False):
         raise ValueError("invalid match roles")
     chance = random.Random(seed)
     state = pyspiel.load_game("seven_wonders_duel").new_initial_state()
-    counts = Counter()
-    for index, action in enumerate(history):
-        if state.is_terminal() or action not in state.legal_actions():
-            raise ValueError(f"illegal action at index {index}")
-        if state.is_chance_node():
-            if chance.choice(state.chance_outcomes())[0] != action:
-                raise ValueError(f"wrong chance outcome at index {index}")
-        else:
-            seat = state.current_player()
-            counts[seat] += 1
-            if actions:
-                print(index, seat, state.action_to_string(seat, action))
-        state.apply_action(action)
+    if native and not actions:
+        from .rollouts import _ladder
+        counts = _ladder.replay(state, history, chance._randbelow)
+    else:
+        counts = [0, 0]
+        for index, action in enumerate(history):
+            if state.is_terminal() or action not in state.legal_actions():
+                raise ValueError(f"illegal action at index {index}")
+            if state.is_chance_node():
+                if chance.choice(state.chance_outcomes())[0] != action:
+                    raise ValueError(f"wrong chance outcome at index {index}")
+            else:
+                seat = state.current_player()
+                counts[seat] += 1
+                if actions:
+                    print(index, seat, state.action_to_string(seat, action))
+            state.apply_action(action)
     if terminal(state) != (rewards, reason, margin):
         raise ValueError("terminal labels do not match")
     return {
         "seed": seed, "opponent": opponent, "learner": learner, "snapshot": snapshot,
-        "chance": len(history) - sum(counts.values()),
-        "decisions": [counts[0], counts[1]], "rewards": rewards,
+        "chance": len(history) - sum(counts),
+        "decisions": counts, "rewards": rewards,
         "terminal": REASONS[reason], "margin_seat_0": margin,
     }
 

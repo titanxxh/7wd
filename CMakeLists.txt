@@ -38,6 +38,7 @@ target_include_directories(games PRIVATE "${CMAKE_SOURCE_DIR}")
 target_sources(
   pyspiel
   PRIVATE
+    cpp/ai/duel_ladder.cc
     cpp/bots/duel_bot_registration.cc
     cpp/bots/duel_bots.cc
     cpp/bots/duel_heuristic.cc

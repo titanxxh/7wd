@@ -2,8 +2,10 @@
 
 import argparse
 import json
+import multiprocessing as mp
 import os
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from . import DEFAULT_RUN, S2_RUN
@@ -12,13 +14,41 @@ from .replay import replay
 from .train import Schedule
 
 
-def audit(directory, first, last, schedule):
+def audit(directory, first, last, schedule, jobs=1):
     with (directory / "updates.jsonl").open() as log:
         rows = [json.loads(line) for line in log]
     base = schedule.s1
     offset = base.update if base else 0
     if not offset < first <= last <= offset + len(rows):
         raise ValueError("audit needs a completed update range")
+    if jobs < 1:
+        raise ValueError("audit needs at least one worker")
+    jobs = min(jobs, last - first + 1)
+    if jobs == 1:
+        return _audit_range(directory, first, last, schedule, rows, offset)
+
+    # Schedule whole updates independently so a slower core does not hold
+    # up a static partition. Include the preceding row at every boundary.
+    counts = Counter()
+    results = defaultdict(lambda: defaultdict(Counter))
+    with ProcessPoolExecutor(max_workers=jobs, mp_context=mp.get_context("spawn")) as pool:
+        parts = []
+        for update in range(first, last + 1):
+            index = update - offset - 1
+            start = max(0, index - 1)
+            parts.append(pool.submit(_audit_range, directory, update, update, schedule,
+                                     rows[start:index + 1], offset + start, True))
+        for part in parts:
+            report = part.result()
+            counts.update(report["counts"])
+            for opponent, outcomes in report["by_result"].items():
+                for result, terminals in outcomes.items():
+                    results[opponent][result].update(terminals)
+    return {"first": first, "last": last, "counts": counts, "by_result": results}
+
+
+def _audit_range(directory, first, last, schedule, rows, offset, native=False):
+    base = schedule.s1
     counts = Counter()
     results = defaultdict(lambda: defaultdict(Counter))
     for update in range(first, last + 1):
@@ -43,7 +73,7 @@ def audit(directory, first, last, schedule):
         snapshots = set()
         with (directory / "episodes" / f"{update:05}.jsonl").open() as games:
             for i, (opponent, line) in enumerate(zip(roster, games, strict=True)):
-                game = replay(json.loads(line))
+                game = replay(json.loads(line), native=native)
                 if game["seed"] != row["first_seed"] + i or game["opponent"] != opponent:
                     raise ValueError(f"incorrect seed or opponent at {update}/{i}")
                 if opponent == "history":
@@ -80,7 +110,7 @@ def audit(directory, first, last, schedule):
                 or row["train_decisions"] != prior["train_decisions"] + decisions):
             raise ValueError(f"incorrect learning decision count at {update}")
         counts["learner"] += decisions
-    return {"first": first, "last": last, "counts": counts, "by_result": results}
+    return {"first": first, "last": last, "counts": counts, "by_result": dict(results)}
 
 
 if __name__ == "__main__":
@@ -88,6 +118,7 @@ if __name__ == "__main__":
     parser.add_argument("first", type=int)
     parser.add_argument("last", type=int)
     parser.add_argument("--directory", type=Path)
+    parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--stage", choices=("S1", "S2"), default="S1")
     parser.add_argument("--board", type=Path, default=Path(
         os.environ.get("DUEL_LADDER_OUTPUT", "/out")) / "scoreboard.jsonl")
@@ -101,4 +132,4 @@ if __name__ == "__main__":
     else:
         config = Schedule(tuned=args.tuned)
         directory = args.directory or DEFAULT_RUN
-    print(json.dumps(audit(directory, args.first, args.last, config), sort_keys=True))
+    print(json.dumps(audit(directory, args.first, args.last, config, args.jobs), sort_keys=True))

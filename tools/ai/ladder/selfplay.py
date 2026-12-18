@@ -140,6 +140,14 @@ def verify(episode, learner=None):
     """Independently replay the full chance and player history with pyspiel."""
     game = pyspiel.load_game("seven_wonders_duel")
     state = game.new_initial_state()
+    # Use the full perfect-recall information state as an independent
+    # reference. Keep it in a buffer instead of boxing 18,134 Python floats
+    # on every decision just to check the observation prefix.
+    observer = game.make_observer(pyspiel.IIGObservationType(perfect_recall=True), {})
+    buffer = pyspiel._Observation(game, observer)
+    information = np.frombuffer(buffer, np.float32)
+    if information.shape != (INFORMATION,):
+        raise ValueError("unexpected information state size")
     index = 0
     if len(episode.history) > game.max_history_length():
         raise ValueError("oversize trajectory")
@@ -153,6 +161,7 @@ def verify(episode, learner=None):
                 raise ValueError(f"missing decision {index}")
             step = episode.decisions[index]
             seat = state.current_player()
+            buffer.set_from(state, seat)
             if (
                 step.seat != seat
                 or step.action != action
@@ -160,9 +169,7 @@ def verify(episode, learner=None):
                 or not math.isfinite(step.logp)
                 or step.logp > 0
                 or not -1 <= step.value <= 1
-                or not np.array_equal(
-                    step.observation, state.information_state_tensor(seat)[:OBSERVATION]
-                )
+                or not np.array_equal(step.observation, information[:OBSERVATION])
             ):
                 raise ValueError(f"invalid decision {index}")
             index += 1

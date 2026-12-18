@@ -1,10 +1,12 @@
 #include <ATen/Parallel.h>
 #include <torch/script.h>
+#include <c10/core/InferenceMode.h>
 
 #include <sys/resource.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cctype>
 #include <cstdint>
@@ -23,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -462,6 +465,13 @@ class Policy {
 
   bool is_calibration() const { return kind_ == Kind::kIsmcts; }
 
+  bool EnableLadderCpuLogits() {
+    if (kind_ == Kind::kScriptedLogits && module_) {
+      ladder_logits_ = module_->find_method("ladder_cpu_logits");
+    }
+    return ladder_logits_.has_value();
+  }
+
   void BeginGame(std::uint64_t root_seed) {
     if (kind_ != Kind::kFrozen && kind_ != Kind::kSeatRoutedFrozen &&
         kind_ != Kind::kAgeRoutedFrozen) {
@@ -481,6 +491,8 @@ class Policy {
   }
 
   void EndGame() {
+    // Scripted ladder policies are shared read-only across evaluation workers.
+    if (kind_ == Kind::kScriptedLogits) return;
     search_game_.reset();
     search_game_seed_.reset();
     routed_seat_.reset();
@@ -600,20 +612,28 @@ class Policy {
       if (information.size() != game::kInformationStateTensorSize) {
         throw std::runtime_error("information state tensor size mismatch");
       }
+      // Only our read-only ladder logits method may borrow this full
+      // information buffer, which is alive until inference completes.
+      std::optional<c10::InferenceMode> inference;
+      if (ladder_logits_) inference.emplace();
       torch::Tensor information_tensor =
           torch::from_blob(information.data(),
                            {1, game::kInformationStateTensorSize},
-                           torch::TensorOptions().dtype(torch::kFloat32))
-              .clone();
+                           torch::TensorOptions().dtype(torch::kFloat32));
+      if (!ladder_logits_) information_tensor = information_tensor.clone();
       torch::Tensor legal_mask =
           torch::zeros({1, game::kNumDistinctActions},
                        torch::TensorOptions().dtype(torch::kBool));
+      auto* mask = legal_mask.data_ptr<bool>();
       for (open_spiel::Action action : legal_actions) {
-        legal_mask.index_put_({0, action}, true);
+        mask[action] = true;
       }
       const auto inference_started = std::chrono::steady_clock::now();
       torch::NoGradGuard no_grad;
-      auto output = module_->forward({information_tensor, legal_mask}).toTuple();
+      auto output = (ladder_logits_
+                         ? (*ladder_logits_)({information_tensor, legal_mask})
+                         : module_->forward({information_tensor, legal_mask}))
+                        .toTuple();
       const torch::Tensor policy_output =
           output->elements()[0].toTensor().to(torch::kCPU).to(torch::kFloat64);
       torch::Tensor values =
@@ -794,6 +814,7 @@ class Policy {
   std::optional<std::string> policy_canonical_bytes_;
   std::unique_ptr<open_spiel::Bot> bot_;
   std::optional<torch::jit::Module> module_;
+  std::optional<torch::jit::Method> ladder_logits_;
   std::optional<duel::ai::FrozenPolicyBundle> bundle_;
   std::array<std::unique_ptr<duel::ai::FrozenPolicyBundle>, 2> seat_bundles_;
   std::optional<duel::ai::NeuralInformationSetSearchGame> search_game_;
@@ -1345,6 +1366,59 @@ Json PlayGame(const std::shared_ptr<const open_spiel::Game>& game,
   candidate.EndGame();
   opponent.EndGame();
   return result;
+}
+
+// Each worker owns its per-game state. Keep complete swapped-seat pairs
+// together and publish in root order regardless of search time.
+Json PlayPairs(const std::shared_ptr<const open_spiel::Game>& game,
+               const std::map<std::string, std::string>& arguments,
+               std::uint64_t root_start, std::size_t roots, std::size_t jobs,
+               Policy& candidate, Policy& opponent) {
+  std::vector<Json> games(2 * roots);
+  std::atomic<std::size_t> next{0};
+  // Only our exported, stateless ladder method may share its read-only
+  // tensors. Bots, older actors and policies with per-game state keep their
+  // own copy. The sampling streams and timers belong to PlayGame.
+  const bool compact = arguments.contains("ladder-compact-cpu");
+  const bool shared_left = compact && candidate.EnableLadderCpuLogits();
+  const bool shared_right = compact && opponent.EnableLadderCpuLogits();
+  const auto play = [&](Policy& left, Policy& right) {
+    for (;;) {
+      const std::size_t index = next.fetch_add(1, std::memory_order_relaxed);
+      if (index >= roots) return;
+      games[2 * index] = PlayGame(game, root_start + index, 0, left, right);
+      games[2 * index + 1] = PlayGame(game, root_start + index, 1, left, right);
+    }
+  };
+
+  std::vector<std::exception_ptr> errors(jobs);
+  const auto worker = [&](std::size_t index) {
+    try {
+      if (index == 0) return play(candidate, opponent);
+      std::optional<Policy> own_left, own_right;
+      if (!shared_left) own_left.emplace(LoadPolicy(arguments, "candidate"));
+      if (!shared_right) own_right.emplace(LoadPolicy(arguments, "opponent"));
+      Policy& left = shared_left ? candidate : *own_left;
+      Policy& right = shared_right ? opponent : *own_right;
+      if (left.id() != candidate.id() || right.id() != opponent.id() ||
+          left.hash() != candidate.hash() || right.hash() != opponent.hash()) {
+        throw std::runtime_error("ladder worker loaded different policies");
+      }
+      play(left, right);
+    } catch (...) {
+      errors[index] = std::current_exception();
+      next.store(roots, std::memory_order_relaxed);
+    }
+  };
+  {
+    std::vector<std::jthread> threads;
+    for (std::size_t i = 1; i < jobs; ++i) threads.emplace_back(worker, i);
+    worker(0);
+  }
+  for (const auto& error : errors) {
+    if (error) std::rethrow_exception(error);
+  }
+  return Json(std::move(games));
 }
 
 class WorkerError final : public std::runtime_error {
@@ -2372,7 +2446,8 @@ int main(int argc, char** argv) {
                         "candidate-bundle", "candidate-id", "candidate-hash",
                         "opponent", "opponent-logits", "opponent-bundle",
                         "opponent-id", "opponent-hash",
-                        "evaluation-set", "root-start", "root-count"});
+                        "evaluation-set", "root-start", "root-count",
+                        "ladder-jobs", "ladder-compact-cpu"});
     const protocol::EvaluationSet evaluation_set =
         ParseEvaluationSet(Required(arguments, "evaluation-set"));
     const std::uint64_t root_start =
@@ -2394,14 +2469,22 @@ int main(int argc, char** argv) {
           "candidate and opponent policy IDs must differ");
     }
     auto game = open_spiel::LoadGame("seven_wonders_duel");
-    Json games = Json::array();
-    for (std::uint64_t root_seed = root_start;
-         root_seed < root_start + root_count; ++root_seed) {
-      games.push_back(
-          PlayGame(game, root_seed, 0, candidate, opponent));
-      games.push_back(
-          PlayGame(game, root_seed, 1, candidate, opponent));
+    std::size_t jobs = 1;
+    if (const auto* requested = Optional(arguments, "ladder-jobs")) {
+      jobs = ParseUint64(*requested, "ladder jobs");
+      if (evaluation_set != protocol::EvaluationSet::kLadderDevelopment ||
+          jobs == 0 || jobs > root_count) {
+        throw std::invalid_argument("invalid ladder worker count or domain");
+      }
     }
+    if (const auto* compact = Optional(arguments, "ladder-compact-cpu")) {
+      if (*compact != "true" ||
+          evaluation_set != protocol::EvaluationSet::kLadderDevelopment) {
+        throw std::invalid_argument("compact CPU policy requires ladder Development");
+      }
+    }
+    Json games = PlayPairs(game, arguments, root_start, root_count, jobs,
+                           candidate, opponent);
     rusage usage{};
     if (getrusage(RUSAGE_SELF, &usage) != 0) {
       throw std::runtime_error("cannot read peak RSS");

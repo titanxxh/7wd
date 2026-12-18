@@ -511,8 +511,15 @@ class DuelState final : public State {
 
   explicit DuelState(std::shared_ptr<const Game> game);
 
+  // Construct a single independent search branch. Applying the action to
+  // the new object needs no second copy for exception safety.
+  DuelState(const DuelState& parent, Action action);
+  class ChildBuffer;
+
   Player CurrentPlayer() const override;
   std::vector<Action> LegalActions() const override;
+  // Sorted and valid until the next state transition.
+  const std::vector<Action>& LegalActionList() const;
   ActionsAndProbs ChanceOutcomes() const override;
   std::string ActionToString(Player player, Action action) const override;
   std::string ToString() const override;
@@ -548,6 +555,8 @@ class DuelState final : public State {
             std::vector<ChanceInvocation> chance_ledger = {});
   static void ValidateData(const DuelStateData& data);
   std::uint64_t InformationStateCanonicalHash(Player player) const;
+  bool MatchesInformation(const DuelState& other, Player viewer) const;
+  std::uint64_t SerializedHash(std::string_view prefix) const;
   std::vector<Action> ComputeLegalActions() const;
   void InvalidateLegalActions();
   void StartShuffle(ChanceScope scope,
@@ -556,6 +565,9 @@ class DuelState final : public State {
                     Player owner = kInvalidPlayer);
   void FinishShuffle(PendingShuffle completed);
   void FinishSetupShuffle(const PendingShuffle& completed);
+  void CheckLegalAction(Action action) const;
+  void ApplyChildAction(const DuelState& parent, Action action);
+  void ApplyPlayerAction(DuelStateData& next, Action action);
   void DoApplyAction(Action action) override;
 
   DuelStateData data_;
@@ -572,6 +584,16 @@ class DuelState final : public State {
   friend class DuelHeuristic;
   friend std::uint64_t KnowledgeHash(const DuelState&, Player);
   friend class testing::DuelFixtureBuilder;
+};
+
+// One scratch branch per search loop. A result lasts until the next Play;
+// the parent is never written to, even when a transition throws.
+class DuelState::ChildBuffer {
+ public:
+  DuelState& Play(const DuelState& parent, Action action);
+
+ private:
+  std::optional<DuelState> child_;
 };
 
 class DuelGame final : public Game {

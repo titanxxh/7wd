@@ -211,6 +211,17 @@ class S2Test(unittest.TestCase):
             for key, value in summarize(games, 3).items():
                 self.assertEqual(row[key], value)
 
+            serial = Path(tmp) / "serial.jsonl.gz"
+            evaluate(os.environ["DUEL_AI_RUNNER"], actor, "Random", 1,
+                     roots=3, games_path=serial)
+            with gzip.open(serial, "rt") as stream:
+                reference = [json.loads(line) for line in stream]
+            for actual, expected in zip(games, reference, strict=True):
+                self.assertEqual(
+                    {k: v for k, v in actual.items() if not k.endswith("_ns")},
+                    {k: v for k, v in expected.items() if not k.endswith("_ns")},
+                )
+
     def test_s2_records_milestone_separately_from_rolling_reference(self):
         model, _ = initialize(Schedule(), "cpu")
         tuned = tuned_opponent("s1")

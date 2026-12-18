@@ -123,12 +123,21 @@ struct ProjectedPlacement {
   std::int8_t owner = -1;
   MaterialFlags flags = 0;
 
-  friend bool operator<(const ProjectedPlacement& left,
-                        const ProjectedPlacement& right) {
-    return std::tie(left.zone, left.owner, left.position, left.flags,
-                    left.material) <
-           std::tie(right.zone, right.owner, right.position, right.flags,
-                    right.material);
+  // Unsigned order of this key is the public projection order
+  // (zone, owner, position, flags, material), including negative owners.
+  static std::uint64_t Pack(const MaterialPlacement& p, std::uint16_t material) {
+    const MaterialFlags visible = material ? p.flags : p.flags & kPublicMaterialFlags;
+    return (static_cast<std::uint64_t>(p.zone) << 56) |
+           (static_cast<std::uint64_t>(p.owner + 128) << 48) |
+           (static_cast<std::uint64_t>(p.position + 32768) << 32) |
+           (static_cast<std::uint64_t>(visible) << 16) | material;
+  }
+
+  static ProjectedPlacement Unpack(std::uint64_t key) {
+    return {static_cast<std::uint16_t>(key), static_cast<Zone>(key >> 56),
+            static_cast<std::int16_t>(static_cast<int>((key >> 32) & 65535) - 32768),
+            static_cast<std::int8_t>(static_cast<int>((key >> 48) & 255) - 128),
+            static_cast<MaterialFlags>(key >> 16)};
   }
 };
 
@@ -5228,28 +5237,15 @@ void ValidateTransitionData(const DuelStateData& data) {
 #endif
 }
 
-std::vector<ProjectedPlacement> ProjectPlacements(const DuelStateData& data,
-                                                  Player player) {
-  std::vector<ProjectedPlacement> projected;
-  projected.reserve(data.materials.size());
-  const std::uint8_t player_bit = KnownToPlayer(player);
-  for (std::size_t index = 0; index < data.materials.size(); ++index) {
-    const MaterialPlacement& placement = data.materials[index];
-    MaterialFlags visible_flags = placement.flags & kPublicMaterialFlags;
-    if ((placement.known_to & player_bit) != 0) {
-      visible_flags |= placement.flags & ~kPublicMaterialFlags;
-    }
-    projected.push_back({
-        static_cast<std::uint16_t>(
-            (placement.known_to & player_bit) != 0 ? index + 1 : 0),
-        placement.zone,
-        placement.position,
-        placement.owner,
-        visible_flags,
-    });
+auto ProjectPlacements(const DuelStateData& data, Player player) {
+  std::array<std::uint64_t, generated::kMaterialCount> keys;
+  const std::uint8_t bit = KnownToPlayer(player);
+  for (std::size_t i = 0; i < data.materials.size(); ++i) {
+    const auto& p = data.materials[i];
+    keys[i] = ProjectedPlacement::Pack(p, (p.known_to & bit) ? i + 1 : 0);
   }
-  std::sort(projected.begin(), projected.end());
-  return projected;
+  std::sort(keys.begin(), keys.end());
+  return keys;
 }
 
 Json NodeJson(const NodeFrame& node) {
@@ -5323,8 +5319,8 @@ Json RefereePlayersJson(const DuelStateData& data) {
 
 Json PlayerViewJson(const DuelStateData& data, Player player) {
   Json materials = Json::array();
-  for (const ProjectedPlacement& placement :
-       ProjectPlacements(data, player)) {
+  for (const auto key : ProjectPlacements(data, player)) {
+    const auto placement = ProjectedPlacement::Unpack(key);
     materials.push_back(Json::array(
         {placement.material, static_cast<int>(placement.zone),
          placement.position, placement.owner, placement.flags}));
@@ -5404,6 +5400,14 @@ class StableHashOutput {
 
 template <typename Output>
 void AppendInteger(Output& output, long long value) {
+  if (value >= 0 && value < 10) {
+    output.push_back(static_cast<char>('0' + value));
+    return;
+  }
+  if (value == -1) {
+    output += "-1";
+    return;
+  }
   std::array<char, 32> buffer;
   const auto [end, error] =
       std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
@@ -5435,6 +5439,26 @@ void AppendNode(Output& output, const NodeFrame& node) {
 }
 
 template <typename Output>
+void AppendEventPlacement(Output& output, const VisibleEvent& event) {
+  if (event.kind == VisibleEventKind::kMaterialDiscovered ||
+      (event.kind == VisibleEventKind::kPrivateActionOccurred &&
+       event.zone != Zone::kBox)) {
+    output.push_back('[');
+    AppendInteger(output, static_cast<int>(event.zone));
+    output.push_back(',');
+    AppendInteger(output, event.position);
+    output.push_back(',');
+    AppendInteger(output, event.owner);
+    output.push_back(',');
+    AppendInteger(output, event.flags);
+    output.push_back(']');
+  } else {
+    output += "null";
+  }
+  output.push_back(']');
+}
+
+template <typename Output>
 void AppendEvent(Output& output, const VisibleEvent& event) {
   output.push_back('[');
   AppendInteger(output, static_cast<int>(event.kind));
@@ -5462,22 +5486,7 @@ void AppendEvent(Output& output, const VisibleEvent& event) {
                             ? 0
                             : static_cast<int>(event.material) + 1);
   output.push_back(',');
-  if (event.kind == VisibleEventKind::kMaterialDiscovered ||
-      (event.kind == VisibleEventKind::kPrivateActionOccurred &&
-       event.zone != Zone::kBox)) {
-    output.push_back('[');
-    AppendInteger(output, static_cast<int>(event.zone));
-    output.push_back(',');
-    AppendInteger(output, event.position);
-    output.push_back(',');
-    AppendInteger(output, event.owner);
-    output.push_back(',');
-    AppendInteger(output, event.flags);
-    output.push_back(']');
-  } else {
-    output += "null";
-  }
-  output.push_back(']');
+  AppendEventPlacement(output, event);
 }
 
 template <typename Output>
@@ -5504,29 +5513,11 @@ void AppendRefereePlayers(Output& output,
   output.push_back(']');
 }
 
+// Shared numeric fields in the canonical player view and serialized state.
+// The latter has no viewer and includes the full pending shuffle.
 template <typename Output>
-void AppendPlayerView(Output& output, const DuelStateData& data,
-                      Player player) {
-  output += "{\"current\":";
-  AppendNode(output, data.current);
-  output += ",\"materials\":[";
-  const std::vector<ProjectedPlacement> materials =
-      ProjectPlacements(data, player);
-  for (std::size_t index = 0; index < materials.size(); ++index) {
-    if (index != 0) output.push_back(',');
-    const ProjectedPlacement& placement = materials[index];
-    output.push_back('[');
-    AppendInteger(output, placement.material);
-    output.push_back(',');
-    AppendInteger(output, static_cast<int>(placement.zone));
-    output.push_back(',');
-    AppendInteger(output, placement.position);
-    output.push_back(',');
-    AppendInteger(output, placement.owner);
-    output.push_back(',');
-    AppendInteger(output, placement.flags);
-    output.push_back(']');
-  }
+void AppendPositionFields(Output& output, const DuelStateData& data,
+                          std::optional<Player> viewer) {
   output += "],\"may_trigger_prepared_conspiracy\":";
   AppendInteger(output, data.may_trigger_prepared_conspiracy ? 1 : 0);
   output += ",\"pending\":[";
@@ -5537,6 +5528,14 @@ void AppendPlayerView(Output& output, const DuelStateData& data,
   output += "],\"pending_opponent_building_type\":";
   AppendInteger(output,
                 static_cast<int>(data.pending_opponent_building_type));
+  if (!viewer) {
+    output += ",\"pending_shuffle\":";
+    if (data.pending_shuffle) {
+      output += PendingShuffleJson(*data.pending_shuffle).dump();
+    } else {
+      output += "null";
+    }
+  }
   output += ",\"pending_turn\":";
   if (data.pending_turn) {
     output.push_back('[');
@@ -5547,8 +5546,10 @@ void AppendPlayerView(Output& output, const DuelStateData& data,
   } else {
     output += "null";
   }
-  output += ",\"player\":";
-  AppendInteger(output, player);
+  if (viewer) {
+    output += ",\"player\":";
+    AppendInteger(output, *viewer);
+  }
   output += ",\"players\":[[";
   AppendInteger(output, data.players[0].coins);
   output.push_back(',');
@@ -5559,11 +5560,15 @@ void AppendPlayerView(Output& output, const DuelStateData& data,
   AppendInteger(output, data.players[1].astarte_coins);
   output += "]],\"referee_players\":";
   AppendRefereePlayers(output, data);
-  output += ",\"schema\":";
-  AppendInteger(output, kStateFormatVersion);
-  output += ",\"schema_hash\":\"";
-  output += kObservationSchemaSha256;
-  output += "\",\"senate\":[";
+  if (viewer) {
+    output += ",\"schema\":";
+    AppendInteger(output, kStateFormatVersion);
+    output += ",\"schema_hash\":\"";
+    output += kObservationSchemaSha256;
+    output += "\",\"senate\":[";
+  } else {
+    output += ",\"senate_influence\":[";
+  }
   AppendIntegerArray(output, data.senate_influence[0]);
   output.push_back(',');
   AppendIntegerArray(output, data.senate_influence[1]);
@@ -5595,18 +5600,45 @@ void AppendPlayerView(Output& output, const DuelStateData& data,
     AppendInteger(
         output, static_cast<int>(data.tracks.military_tokens[index]));
   }
-  output += "]]}";
+  output += "]]";
 }
 
 template <typename Output>
-void AppendInformationState(Output& output, const DuelStateData& data,
-                            Player player) {
-  output += "{\"history\":[";
-  for (std::size_t index = 0;
-       index < data.visible_history[player].size(); ++index) {
+void AppendPlayerView(Output& output, const DuelStateData& data,
+                      Player player) {
+  output += "{\"current\":";
+  AppendNode(output, data.current);
+  output += ",\"materials\":[";
+  const auto materials = ProjectPlacements(data, player);
+  for (std::size_t index = 0; index < materials.size(); ++index) {
     if (index != 0) output.push_back(',');
-    AppendEvent(output, data.visible_history[player][index]);
+    const auto placement = ProjectedPlacement::Unpack(materials[index]);
+    output.push_back('[');
+    AppendInteger(output, placement.material);
+    output.push_back(',');
+    AppendInteger(output, static_cast<int>(placement.zone));
+    output.push_back(',');
+    AppendInteger(output, placement.position);
+    output.push_back(',');
+    AppendInteger(output, placement.owner);
+    output.push_back(',');
+    AppendInteger(output, placement.flags);
+    output.push_back(']');
   }
+  AppendPositionFields(output, data, player);
+  output.push_back('}');
+}
+
+template <typename Output>
+void AppendHistoryEvent(Output& output, std::size_t index,
+                        const VisibleEvent& event) {
+  if (index != 0) output.push_back(',');
+  AppendEvent(output, event);
+}
+
+template <typename Output>
+void AppendInformationSuffix(Output& output, const DuelStateData& data,
+                             Player player) {
   output += "],\"observation\":";
   AppendPlayerView(output, data, player);
   output += ",\"player\":";
@@ -5622,14 +5654,43 @@ std::string CanonicalInformationStateString(
     const DuelStateData& data, Player player) {
   std::string output;
   output.reserve(16384);
-  AppendInformationState(output, data, player);
+  output += "{\"history\":[";
+  const auto& events = data.visible_history[player];
+  for (std::size_t i = 0; i < events.size(); ++i) {
+    AppendHistoryEvent(output, i, events[i]);
+  }
+  AppendInformationSuffix(output, data, player);
   return output;
 }
 
 std::uint64_t CanonicalInformationStateHash(
     const DuelStateData& data, Player player) {
+  // Sibling worlds share long prefixes of the acting player's history.
+  // Reuse only the accumulator immediately after the last identical event.
+  struct Prefix {
+    VisibleEvent event;
+    StableHashOutput after;
+  };
+  static thread_local std::array<std::vector<Prefix>, 2> prefixes;
+  auto& prefix = prefixes[player];
+  const auto& events = data.visible_history[player];
+  std::size_t same = 0;
+  while (same < prefix.size() && same < events.size() &&
+         prefix[same].event == events[same]) {
+    ++same;
+  }
+  prefix.resize(same);
   StableHashOutput output;
-  AppendInformationState(output, data, player);
+  if (same) {
+    output = prefix.back().after;
+  } else {
+    output += "{\"history\":[";
+  }
+  for (std::size_t i = same; i < events.size(); ++i) {
+    AppendHistoryEvent(output, i, events[i]);
+    prefix.push_back({events[i], output});
+  }
+  AppendInformationSuffix(output, data, player);
   return output.value();
 }
 
@@ -5650,10 +5711,9 @@ std::string ReferenceInformationStateString(
 }
 #endif
 
-void WriteObservationTensor(const DuelStateData& data, Player player,
+void WriteObservationHeader(const DuelStateData& data, Player player,
                             absl::Span<float> values) {
-  SPIEL_CHECK_EQ(values.size(), kObservationTensorSize);
-  std::fill(values.begin(), values.end(), 0.0f);
+  SPIEL_CHECK_EQ(values.size(), kObservationHeaderWidth);
   std::size_t offset = 0;
   values[offset++] = 1;
   values[offset++] = kStateFormatVersion;
@@ -5702,9 +5762,15 @@ void WriteObservationTensor(const DuelStateData& data, Player player,
     }
   }
   SPIEL_CHECK_EQ(offset, kObservationHeaderWidth);
+}
 
-  for (const ProjectedPlacement& placement :
-       ProjectPlacements(data, player)) {
+void WriteObservationTensor(const DuelStateData& data, Player player,
+                            absl::Span<float> values) {
+  SPIEL_CHECK_EQ(values.size(), kObservationTensorSize);
+  WriteObservationHeader(data, player, values.subspan(0, kObservationHeaderWidth));
+  std::size_t offset = kObservationHeaderWidth;
+  for (const auto key : ProjectPlacements(data, player)) {
+    const auto placement = ProjectedPlacement::Unpack(key);
     values[offset++] = 1;
     values[offset++] = placement.material;
     values[offset++] = static_cast<int>(placement.zone) + 1;
@@ -6448,17 +6514,20 @@ Player DuelState::CurrentPlayer() const {
 }
 
 std::vector<Action> DuelState::LegalActions() const {
+  return LegalActionList();
+}
+
+const std::vector<Action>& DuelState::LegalActionList() const {
   if (legal_action_cache_valid_) return legal_actions_cache_;
-  std::vector<Action> actions = ComputeLegalActions();
+  legal_actions_cache_ = ComputeLegalActions();
   legal_action_cache_.reset();
-  for (Action action : actions) {
+  for (Action action : legal_actions_cache_) {
     SPIEL_CHECK_GE(action, 0);
     SPIEL_CHECK_LT(action, kNumDistinctActions);
     legal_action_cache_.set(action);
   }
-  legal_actions_cache_ = actions;
   legal_action_cache_valid_ = true;
-  return actions;
+  return legal_actions_cache_;
 }
 
 std::vector<Action> DuelState::ComputeLegalActions() const {
@@ -7000,6 +7069,21 @@ std::vector<Action> DuelState::ComputeLegalActions() const {
     const int built_wonders = rules::BuiltWonderCount(data_);
     const std::vector<MaterialIndex> conspiracies =
         UnpreparedConspiracyCandidates(data_, player);
+    const rules::PaymentTable prices(data_, player);
+    const auto coins = SpendableCoins(data_, player);
+    std::vector<std::int16_t> affordable_wonders;
+    if (built_wonders < 7) {
+      for (std::int16_t id = 1; id <= generated::kWonders.size(); ++id) {
+        const auto wonder = Material(MaterialKind::kWonder, id);
+        const auto& placement = data_.materials[wonder];
+        if (placement.zone == Zone::kPlayerArea &&
+            placement.owner == player &&
+            !HasFlag(placement, MaterialFlag::kConstructed) &&
+            coins >= prices.Quote(wonder).coin_cost) {
+          affordable_wonders.push_back(id);
+        }
+      }
+    }
     for (MaterialIndex material :
          rules::AvailableDraftBuildings(data_, data_.tracks.age)) {
       const MaterialPlacement& placement = data_.materials[material];
@@ -7019,32 +7103,13 @@ std::vector<Action> DuelState::ComputeLegalActions() const {
             generated::ActionKind::kPrepareConspiracy,
             {ref->id, conspiracy_ref->id}));
       }
-      const rules::PaymentPlan building_payment =
-          rules::MinimumPayment(data_, player, material);
-      if (SpendableCoins(data_, player) >= building_payment.coin_cost) {
+      if (coins >= prices.Quote(material).coin_cost) {
         actions.push_back(EncodePlayerAction(
             generated::ActionKind::kConstructBuilding, {ref->id}));
       }
-      if (built_wonders >= 7) continue;
-      for (std::int16_t wonder_id = 1;
-           wonder_id <=
-           static_cast<std::int16_t>(generated::kWonders.size());
-           ++wonder_id) {
-        const MaterialIndex wonder =
-            Material(MaterialKind::kWonder, wonder_id);
-        const MaterialPlacement& wonder_placement = data_.materials[wonder];
-        if (wonder_placement.zone != Zone::kPlayerArea ||
-            wonder_placement.owner != player ||
-            HasFlag(wonder_placement, MaterialFlag::kConstructed)) {
-          continue;
-        }
-        const rules::PaymentPlan wonder_payment =
-            rules::MinimumPayment(data_, player, wonder);
-        if (SpendableCoins(data_, player) >= wonder_payment.coin_cost) {
-          actions.push_back(EncodePlayerAction(
-              generated::ActionKind::kConstructWonder,
-              {ref->id, wonder_id}));
-        }
+      for (std::int16_t wonder_id : affordable_wonders) {
+        actions.push_back(EncodePlayerAction(
+            generated::ActionKind::kConstructWonder, {ref->id, wonder_id}));
       }
     }
     std::sort(actions.begin(), actions.end());
@@ -7176,6 +7241,75 @@ std::string DuelState::Serialize() const {
   return root.dump();
 }
 
+// Belief IDs are hashes of the exact Serialize() wire bytes. Feed those
+// bytes straight to the hash, without building a JSON tree per search node.
+std::uint64_t DuelState::SerializedHash(std::string_view prefix) const {
+  StableHashOutput output;
+  output += prefix;
+  output += "{\"action_registry_hash\":\"";
+  output += kGameActionRegistrySha256;
+  output += "\",\"chance_scope_registry_hash\":\"";
+  output += kChanceScopeRegistrySha256;
+  output += "\",\"data\":{\"chance_invocation_counters\":";
+  AppendIntegerArray(output, data_.chance_invocation_counters);
+  output += ",\"current\":";
+  AppendNode(output, data_.current);
+  output += ",\"materials\":[";
+  bool first = true;
+  for (const MaterialPlacement& placement : data_.materials) {
+    if (!first) output.push_back(',');
+    first = false;
+    AppendIntegerArray(output, std::array<int, 5>{
+        static_cast<int>(placement.zone), placement.position,
+        placement.owner, placement.known_to, placement.flags});
+  }
+  AppendPositionFields(output, data_, std::nullopt);
+  output += ",\"visible_history\":[";
+  for (Player player = 0; player < 2; ++player) {
+    if (player) output.push_back(',');
+    output.push_back('[');
+    first = true;
+    for (const VisibleEvent& event : data_.visible_history[player]) {
+      if (!first) output.push_back(',');
+      first = false;
+      output.push_back('[');
+      AppendInteger(output, static_cast<int>(event.kind));
+      output.push_back(',');
+      AppendInteger(output, event.actor);
+      output.push_back(',');
+      AppendInteger(output, event.action);
+      output.push_back(',');
+      AppendInteger(output, event.material);
+      output.push_back(',');
+      AppendEventPlacement(output, event);
+    }
+    output.push_back(']');
+  }
+  output += "]},\"format\":";
+  AppendInteger(output, kStateFormatVersion);
+  output += ",\"material_schema_hash\":\"";
+  output += generated::kMaterialSha256;
+  output += "\",\"move_number\":";
+  AppendInteger(output, move_number_);
+  output += ",\"open_spiel_history\":[";
+  first = true;
+  for (const auto& entry : history_) {
+    if (!first) output.push_back(',');
+    first = false;
+    AppendIntegerArray(output, std::array<Action, 2>{entry.player, entry.action});
+  }
+  output += "],\"state_schema_hash\":\"";
+  output += kStateSchemaSha256;
+  output += "\"}";
+#if !defined(NDEBUG) || defined(DUEL_ENABLE_INVARIANT_CHECKS)
+  StableHashOutput reference;
+  reference += prefix;
+  reference += Serialize();
+  SPIEL_CHECK_EQ(output.value(), reference.value());
+#endif
+  return output.value();
+}
+
 std::string DuelState::ObservationString(Player player) const {
   CheckPlayer(player);
   return PlayerViewJson(data_, player).dump();
@@ -7219,6 +7353,40 @@ void DuelState::InformationStateTensor(Player player,
   }
 }
 
+// Belief generation copies the acting player's events exactly. Compare the
+// complete events and header, then the same projected multiset as the tensor.
+// Cancel equal entries at the same index before sorting the remaining keys.
+bool DuelState::MatchesInformation(const DuelState& other, Player viewer) const {
+  CheckPlayer(viewer);
+  if (data_.visible_history[viewer] != other.data_.visible_history[viewer]) {
+    return false;
+  }
+  std::array<float, kObservationHeaderWidth> a, b;
+  WriteObservationHeader(data_, viewer, absl::MakeSpan(a));
+  WriteObservationHeader(other.data_, viewer, absl::MakeSpan(b));
+  if (a != b) return false;
+  const auto bit = KnownToPlayer(viewer);
+  std::array<std::uint64_t, generated::kMaterialCount> left, right;
+  std::size_t n = 0;
+  for (std::size_t i = 0; i < data_.materials.size(); ++i) {
+    const auto& p = data_.materials[i];
+    const auto& q = other.data_.materials[i];
+    const auto x = ProjectedPlacement::Pack(p, (p.known_to & bit) ? i + 1 : 0);
+    const auto y = ProjectedPlacement::Pack(q, (q.known_to & bit) ? i + 1 : 0);
+    if (x == y) continue;
+    left[n] = x;
+    right[n++] = y;
+  }
+  std::sort(left.begin(), left.begin() + n);
+  std::sort(right.begin(), right.begin() + n);
+  const bool same = std::equal(left.begin(), left.begin() + n, right.begin());
+#if !defined(NDEBUG) || defined(DUEL_ENABLE_INVARIANT_CHECKS)
+  SPIEL_CHECK_EQ(same, InformationStateHashTensor(viewer) ==
+                           other.InformationStateHashTensor(viewer));
+#endif
+  return same;
+}
+
 std::vector<float> DuelState::InformationStateHashTensor(
     Player player) const {
   CheckPlayer(player);
@@ -7239,11 +7407,57 @@ std::vector<float> DuelState::InformationStateHashTensor(
   return values;
 }
 
+DuelState::DuelState(const DuelState& parent, Action action)
+    : State(parent),
+      data_(parent.data_),
+      chance_ledger_enabled_(parent.chance_ledger_enabled_),
+      chance_ledger_(parent.chance_ledger_) {
+  ApplyChildAction(parent, action);
+}
+
+DuelState& DuelState::ChildBuffer::Play(const DuelState& parent, Action action) {
+  if (!child_ || child_->game_ != parent.game_) {
+    return child_.emplace(parent, action);
+  }
+  auto& child = *child_;
+  SPIEL_CHECK_NE(&child, &parent);
+  // Copy assignment preserves the expanded capacities of both event logs,
+  // the pending stack and the OpenSpiel history across sibling actions.
+  child.data_ = parent.data_;
+  child.history_ = parent.history_;
+  child.move_number_ = parent.move_number_;
+  child.chance_ledger_enabled_ = parent.chance_ledger_enabled_;
+  child.chance_ledger_ = parent.chance_ledger_;
+  child.InvalidateLegalActions();
+  child.ApplyChildAction(parent, action);
+  return child;
+}
+
+void DuelState::ApplyChildAction(const DuelState& parent, Action action) {
+  if (IsChanceNode()) {
+    ApplyAction(action);
+    return;
+  }
+  parent.CheckLegalAction(action);
+  const Player player = CurrentPlayer();
+  ApplyPlayerAction(data_, action);
+  // Match State::ApplyAction, including the pre-transition actor.
+  history_.push_back({player, action});
+  ++move_number_;
+}
+
+void DuelState::CheckLegalAction(Action action) const {
+  if (legal_action_cache_valid_) {
+    SPIEL_CHECK_TRUE(action >= 0 && action < kNumDistinctActions &&
+                     legal_action_cache_.test(action));
+  } else {
+    const std::vector<Action> legal = ComputeLegalActions();
+    SPIEL_CHECK_TRUE(std::binary_search(legal.begin(), legal.end(), action));
+  }
+}
+
 void DuelState::DoApplyAction(Action action) {
-  const bool had_cached_legal_actions = legal_action_cache_valid_;
-  const bool cached_action_is_legal =
-      action >= 0 && action < kNumDistinctActions &&
-      legal_action_cache_.test(action);
+  if (data_.current.kind != NodeKind::kChance) CheckLegalAction(action);
   InvalidateLegalActions();
   if (data_.current.kind == NodeKind::kChance) {
     SPIEL_CHECK_TRUE(data_.pending_shuffle.has_value());
@@ -7288,26 +7502,26 @@ void DuelState::DoApplyAction(Action action) {
     }
     return;
   }
-  if (had_cached_legal_actions) {
-    SPIEL_CHECK_TRUE(cached_action_is_legal);
-  } else {
-    const std::vector<Action> legal = ComputeLegalActions();
-    SPIEL_CHECK_TRUE(std::binary_search(legal.begin(), legal.end(), action));
-  }
+  DuelStateData next = data_;
+  ApplyPlayerAction(next, action);
+  data_ = std::move(next);
+}
+
+void DuelState::ApplyPlayerAction(DuelStateData& next, Action action) {
   if (data_.current.kind == NodeKind::kChoosePaymentPlan) {
     const std::optional<generated::Resource> ignored_cost =
         DecodePaymentAction(action);
     SPIEL_CHECK_TRUE(ignored_cost.has_value());
-    DuelStateData next = data_;
     ApplyPaymentChoice(next, action, *ignored_cost);
     ValidateTransitionData(next);
-    data_ = std::move(next);
     return;
   }
   const generated::CanonicalAction* canonical =
       generated::DecodeAction(action);
   SPIEL_CHECK_TRUE(canonical != nullptr);
-  DuelStateData next = data_;
+  const Player actor = next.current.actor;
+  const MaterialIndex enki = Material(MaterialKind::kDivinity, 1);
+  const MaterialPlacement old_enki = next.materials[enki];
   std::optional<ChanceScope> runtime_shuffle;
   switch (next.current.kind) {
     case NodeKind::kSelectWonder:
@@ -7440,8 +7654,6 @@ void DuelState::DoApplyAction(Action action) {
     default:
       SpielFatalError("Invalid 7 Wonders Duel player node");
   }
-  const MaterialIndex enki = Material(MaterialKind::kDivinity, 1);
-  const MaterialPlacement& old_enki = data_.materials[enki];
   const MaterialPlacement& new_enki = next.materials[enki];
   const bool enki_became_public =
       (old_enki.known_to != kKnownToBoth ||
@@ -7466,7 +7678,7 @@ void DuelState::DoApplyAction(Action action) {
     staged.data_ = std::move(next);
     const Player owner = staged.data_.pending_turn.has_value()
                              ? staged.data_.pending_turn->actor
-                             : data_.current.actor;
+                             : actor;
     CheckPlayer(owner);
     const NodeFrame continuation = staged.data_.current;
     const TerminalResult continuation_terminal = staged.data_.terminal;
@@ -7474,12 +7686,11 @@ void DuelState::DoApplyAction(Action action) {
                         ProgressBoxCandidates(staged.data_), continuation,
                         continuation_terminal, owner);
     ValidateTransitionData(staged.data_);
-    data_ = std::move(staged.data_);
+    next = std::move(staged.data_);
     chance_ledger_ = std::move(staged.chance_ledger_);
     return;
   }
   ValidateTransitionData(next);
-  data_ = std::move(next);
 }
 
 void DuelState::InvalidateLegalActions() {

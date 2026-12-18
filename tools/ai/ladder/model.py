@@ -1,5 +1,8 @@
 """Masked actor, critic and training-only targets for the ladder."""
 
+import platform
+from functools import lru_cache
+
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -11,6 +14,28 @@ ACTIONS = 4512
 MASKED_LOGIT = -1e9
 WIDTH = 512
 MARGIN_BINS = 45
+DGX_TORCH = "2.10.0a0+b558c986e8.nv25.11"
+
+
+def compact_cpu_policy():
+    # The reduction order depends on the BLAS implementation. Only use the
+    # path verified on the pinned, single-threaded DGX runtime.
+    return (platform.machine() == "aarch64" and torch.get_num_threads() == 1
+            and torch.__version__ == DGX_TORCH)
+
+
+def gb10_runtime(device):
+    return (device.type == "cuda" and torch.__version__ == DGX_TORCH
+            and torch.version.cuda == "13.0" and not torch.is_autocast_enabled("cuda")
+            and torch.backends.cuda.matmul.fp32_precision == "ieee"
+            and torch.cuda.get_device_name(device) == "NVIDIA GB10")
+
+
+@lru_cache(maxsize=None)
+def capture_stream(device):
+    # CUDA caches allocations per stream. Reusing the side stream across
+    # actors and PPO updates prevents a new pool of scratch buffers each time.
+    return torch.cuda.Stream(device=device)
 
 
 class Block(nn.Module):
@@ -55,10 +80,24 @@ class ActorCritic(nn.Module):
         logits, value = self._heads(hidden, legal)
         return logits, value, self.outcome(hidden), self.margin(hidden)
 
-    def legal_heads(self, hidden, ids):
+    def project_rows(self, hidden, actions):
+        # A one-column linear switches to GEMV with a different reduction.
+        # Duplicate that column and discard it to keep GEMM's FP32 order.
+        selected = actions.expand(2) if actions.numel() == 1 else actions
+        weight = self.policy.weight.index_select(0, selected)
+        bias = self.policy.bias.index_select(0, selected)
+        return F.linear(hidden, weight, bias)[:, :actions.numel()]
+
+    def legal_heads(self, hidden, ids, compact=False):
         # Materialize a softmax over legal actions only. A padding entry of
         # -1 is never sampled and never contributes a gradient.
-        logits = self.policy(hidden).gather(1, ids.clamp_min(0)).float()
+        indices = ids.clamp_min(0)
+        if compact:
+            actions, columns = torch.unique(indices, return_inverse=True)
+            logits = self.project_rows(hidden, actions).gather(1, columns)
+        else:
+            logits = self.policy(hidden).gather(1, indices)
+        logits = logits.float()
         values = self.value(hidden).float().squeeze(-1).tanh()
         return logits.masked_fill(ids < 0, self.masked_logit), values
 

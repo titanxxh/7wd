@@ -189,6 +189,7 @@ class TrainingTest(unittest.TestCase):
         with Pool(model, 2) as pool:
             first, _ = pool.collect(model, 400, 24, 2, snapshots, batch=6)
             second, _ = pool.collect(model, 400, 24, 2, snapshots, batch=6)
+            following, _ = pool.collect(model, 424, 24, 2, snapshots, batch=6)
             self.assertEqual(
                 [m.episode.transcript() for m in first],
                 [m.episode.transcript() for m in second],
@@ -235,6 +236,19 @@ class TrainingTest(unittest.TestCase):
             self.assertEqual(verified["counts"]["actions"] + verified["counts"]["chance"],
                              sum(len(r[1]) for r in records))
             self.assertEqual(sum(sum(w.values()) for w in verified["by_result"]["greedy"].values()), 4)
+            save_games(following, root / "episodes/00002.jsonl")
+            added = sum(len(m.episode.decisions) for m in following)
+            next_row = dict(update=2, first_seed=424, games=24, train_games=48, history=[0],
+                            train_decisions=decisions + added, ppo={"decisions": added},
+                            pool=summarize(following))
+            log.write_text(json.dumps(row) + "\n" + json.dumps(next_row) + "\n")
+            self.assertEqual(audit(root, 1, 2, config, jobs=2), audit(root, 1, 2, config))
+            next_row["first_seed"] += 1
+            log.write_text(json.dumps(row) + "\n" + json.dumps(next_row) + "\n")
+            with self.assertRaisesRegex(ValueError, "incorrect seed"):
+                audit(root, 1, 2, config, jobs=2)
+            with self.assertRaisesRegex(ValueError, "worker"):
+                audit(root, 1, 1, config, jobs=0)
             stats["history"]["games"] += 1
             log.write_text(json.dumps(row) + "\n")
             with self.assertRaisesRegex(ValueError, "incorrect history result"):

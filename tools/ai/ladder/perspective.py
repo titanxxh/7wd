@@ -1,5 +1,7 @@
 """Seat-relative scaling of the existing 1,236-value observation prefix."""
 
+from typing import Optional
+
 import torch
 from torch import nn
 
@@ -29,7 +31,7 @@ class Perspective(nn.Module):
         self.register_buffer("scale", scales)
         self.register_buffer("slots", torch.arange(1, 184))
 
-    def forward(self, information):
+    def forward(self, information, order: Optional[torch.Tensor] = None):
         # Each row describes the acting player's prefix. No history, hidden
         # identity, terminal label or referee data is needed to order the rows.
         side = (information[:, 2].long() - 1).clamp(0, 1)
@@ -44,12 +46,6 @@ class Perspective(nn.Module):
 
         cards = information[:, 138:1236].reshape(-1, 183, 6)
         ids = cards[:, :, 1].long()
-        # Assign anonymous rows to unused slots in public projection order.
-        # The slot itself conveys no identity when the known bit is zero.
-        occupied = ids.new_zeros((ids.size(0), 184)).scatter_(1, ids, 1)[:, 1:]
-        free = (self.slots + 183 * occupied).sort(1).values
-        hidden_rank = (ids == 0).long().cumsum(1) - 1
-        index = torch.where(ids == 0, free.gather(1, hidden_rank.clamp_min(0)), ids)
         owner = cards[:, :, 4]
         relative = torch.where(owner > 1, (5 - 2 * owner) * sign, 0.0)
         position = cards[:, :, 3]
@@ -63,9 +59,19 @@ class Perspective(nn.Module):
             relative,
             torch.log1p(cards[:, :, 5]) * 0.4,
         ), dim=2)
-        ordered = torch.zeros_like(features).scatter_(
-            1, (index - 1).unsqueeze(2).expand_as(features), features
-        )
+        if order is None:
+            # Assign anonymous rows to unused slots in public projection order.
+            # The slot itself conveys no identity when the known bit is zero.
+            occupied = ids.new_zeros((ids.size(0), 184)).scatter_(1, ids, 1)[:, 1:]
+            free = (self.slots + 183 * occupied).sort(1).values
+            hidden_rank = (ids == 0).long().cumsum(1) - 1
+            index = torch.where(ids == 0, free.gather(1, hidden_rank.clamp_min(0)), ids)
+            ordered = torch.zeros_like(features).scatter_(
+                1, (index - 1).unsqueeze(2).expand_as(features), features
+            )
+        else:
+            # Native rollout batches already know the inverse permutation.
+            ordered = features.gather(1, order.unsqueeze(2).expand_as(features))
         return torch.cat((header, ordered.flatten(1)), dim=1)
 
 
@@ -77,3 +83,14 @@ class Learner(nn.Module):
 
     def forward(self, information, legal):
         return self.policy(self.inputs(information), legal)
+
+    @torch.jit.export
+    def ladder_cpu_logits(self, information, legal):
+        # The paired runner evaluates one acting seat. Keep the full masked
+        # output contract, including the original value head.
+        hidden = self.policy.trunk(self.inputs(information))
+        actions = torch.nonzero(legal[0]).flatten()
+        selected = self.policy.project_rows(hidden, actions)
+        logits = torch.full_like(legal, self.policy.masked_logit, dtype=hidden.dtype)
+        logits.index_copy_(1, actions, selected)
+        return logits, self.policy.value(hidden).squeeze(-1).tanh()

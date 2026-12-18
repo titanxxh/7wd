@@ -19,6 +19,37 @@ struct PaymentPlan {
   friend bool operator==(const PaymentPlan&, const PaymentPlan&) = default;
 };
 
+struct PaymentQuote {
+  int coin_cost;
+  bool chain_free;
+  friend bool operator==(const PaymentQuote&, const PaymentQuote&) = default;
+};
+
+// Reuse one production/price scan across all cards at a decision boundary.
+// The referenced state must remain unchanged while quoting.
+class PaymentTable {
+ public:
+  PaymentTable(const DuelStateData& data, Player player);
+  PaymentQuote Quote(MaterialIndex target) const {
+    return Search(target, nullptr);
+  }
+  std::vector<PaymentPlan> Plans(MaterialIndex target) const;
+
+ private:
+  PaymentQuote Search(MaterialIndex target,
+                      std::vector<PaymentPlan>* plans) const;
+
+  static constexpr auto kResources =
+      static_cast<std::size_t>(generated::Resource::kCount);
+  const DuelStateData& data_;
+  Player player_;
+  std::array<int, kResources> production_{};
+  std::array<int, kResources> prices_{};
+  std::array<std::uint16_t,
+             generated::kWonders.size() + generated::kBuildings.size()> masks_{};
+  std::size_t source_count_ = 0;
+};
+
 std::vector<PaymentPlan> MinimumPaymentPlans(const DuelStateData& data,
                                              Player player,
                                              MaterialIndex target);

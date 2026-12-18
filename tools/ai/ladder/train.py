@@ -12,10 +12,10 @@ import torch
 from . import DEFAULT_RUN, S2_RUN
 from .__main__ import emit
 from .opponents import TunedGreedy, tuned_opponent
-from .optimization import optimize, summarize, verify_sample
+from .optimization import TrainingFeatures, optimize, summarize, verify_sample
 from .perspective import Learner
 from .progress import S2_REVIEW_GAMES, Milestone, assess, s1_milestone
-from .rollouts import Features, Pool
+from .rollouts import Pool
 
 
 @dataclass(frozen=True)
@@ -205,10 +205,10 @@ def train(directory, board, runner, jobs, schedule, *, device="cuda", pilot=Fals
             rate = schedule.rate(done)
             for group in optimizer.param_groups:
                 group["lr"] = rate
-            cache = Features()
+            cache = TrainingFeatures()
             matches, timing = pool.collect(
                 model, schedule.first_game + done, n, one_step, snapshots, cache=cache,
-                tuned=schedule.tuned,
+                tuned=schedule.tuned, on_neural_ready=cache.prepare,
             )
             save_games(matches, directory / "episodes" / f"{update:05}.jsonl")
             checked = verify_sample(matches, all_games=pilot and n <= 128)

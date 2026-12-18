@@ -6,11 +6,11 @@ import os
 import subprocess
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
+from .model import compact_cpu_policy
 from .opponents import BOTS, BOT_HASHES, TunedGreedy
 
 
@@ -103,32 +103,29 @@ def evaluate(runner, candidate, opponent, jobs, *, roots=ROOTS, games_path=None)
         *_policy_args("opponent", opponent),
     ]
 
-    def batch(offset):
-        count = min(batch_size, roots - offset)
-        result = subprocess.run(
-            [*command, "--root-start", str(FIRST_ROOT + offset), "--root-count", str(count)],
-            check=True,
-            stdout=subprocess.PIPE,
-            env={**os.environ, "DUEL_BOT_SERIAL": "1"} if jobs > 1 else None,
-        )
-        report = json.loads(result.stdout)
-        if (
-            report["evaluation_set"] != DOMAIN
-            or report["root_count"] != count
-            or report["root_start"] != FIRST_ROOT + offset
-        ):
-            raise ValueError("runner returned the wrong Development batch")
-        for side, policy in (("candidate", candidate), ("opponent", opponent)):
-            expected = bot_hash(policy)
-            if expected is not None and report[f"{side}_policy_hash"] != expected:
-                raise ValueError(f"unexpected {policy} policy hash")
-        return report["games"]
-
+    if compact_cpu_policy():
+        command += ["--ladder-compact-cpu", "true"]
     start = time.perf_counter()
-    batch_size = max(1, (roots + jobs * 2 - 1) // (jobs * 2))
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        batches = pool.map(batch, range(0, roots, batch_size))
-        games = [game for group in batches for game in group]
+    # One runner keeps policies resident and balances complete seat pairs.
+    result = subprocess.run(
+        [*command, "--root-start", str(FIRST_ROOT), "--root-count", str(roots),
+         "--ladder-jobs", str(min(jobs, roots))],
+        check=True,
+        stdout=subprocess.PIPE,
+        env={**os.environ, "DUEL_BOT_SERIAL": "1"} if jobs > 1 else None,
+    )
+    report = json.loads(result.stdout)
+    if (
+        report["evaluation_set"] != DOMAIN
+        or report["root_count"] != roots
+        or report["root_start"] != FIRST_ROOT
+    ):
+        raise ValueError("runner returned the wrong Development batch")
+    for side, policy in (("candidate", candidate), ("opponent", opponent)):
+        expected = bot_hash(policy)
+        if expected is not None and report[f"{side}_policy_hash"] != expected:
+            raise ValueError(f"unexpected {policy} policy hash")
+    games = report["games"]
     result = summarize(games, roots)
     result.update(
         candidate=str(candidate),

@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 
 #include <nlohmann/json.hpp>
@@ -87,6 +88,45 @@ void CheckCounterfactualBelief(
 
   Check(left_worlds.size() == game::kBeliefWorldLimit);
   Check(canonical_world.size() == 1);
+  const auto projection = sampler.Project(*left, pair.viewer);
+  Check(projection == sampler.Project(*right, pair.viewer));
+  Check(game::DuelBeliefSampler::SameKnowledge(*left, *right, pair.viewer));
+  for (int viewer : {0, 1}) {
+    if (left->InformationStateString(viewer) != right->InformationStateString(viewer)) {
+      Check(!game::DuelBeliefSampler::SameKnowledge(*left, *right, viewer));
+    }
+  }
+  const std::string original = left->Serialize();
+  game::DuelState::ChildBuffer children;
+  for (open_spiel::Action action : left->LegalActions()) {
+    const auto& branch = children.Play(*left, action);
+    const auto child = left->Child(action);
+    Check(branch.Serialize() == child->Serialize());
+    Check(branch.FullHistory() == child->FullHistory());
+    Check(branch.MoveNumber() == child->MoveNumber());
+    Check(branch.LegalActions() == child->LegalActions());
+    // Siblings share a history prefix and can diverge at their last event.
+    for (int viewer : {0, 1}) {
+      Check(game::KnowledgeHash(branch, viewer) ==
+            protocol::StableBytesHash(child->InformationStateString(viewer)));
+      Check(!game::DuelBeliefSampler::SameKnowledge(*left, branch, viewer));
+    }
+  }
+  open_spiel::SetErrorHandler(
+      [](const std::string& message) { throw std::runtime_error(message); });
+  CheckThrows([&] {
+    children.Play(*left, open_spiel::kInvalidAction);
+  });
+  open_spiel::SetErrorHandler([](const std::string&) { std::abort(); });
+  Check(left->Serialize() == original);
+  const auto next = right->LegalActions().front();
+  Check(children.Play(*right, next).Serialize() == right->Child(next)->Serialize());
+  const auto canonical = sampler.CanonicalWorld(*left, projection);
+  Check(canonical->Serialize() == canonical_world.front().state->Serialize());
+  Check(canonical->Serialize() ==
+        sampler.CanonicalWorld(*right, sampler.Project(*right, pair.viewer))->Serialize());
+  Check(game::DuelBeliefSampler::WorldId(*canonical) ==
+        canonical_world.front().id);
   Check(std::any_of(
       left_worlds.begin(), left_worlds.end(),
       [&](const game::WeightedWorld& world) {
@@ -107,6 +147,8 @@ void CheckCounterfactualBelief(
     Check(world.weight == repeated_worlds[index].weight);
     Check(world.weight == right_worlds[index].weight);
     const std::string serialized = world.state->Serialize();
+    Check(world.id == protocol::StableBytesHash(
+                          "duel-belief-world-v3\n" + serialized));
     const std::unique_ptr<open_spiel::State> restored =
         game->DeserializeState(serialized);
     Check(restored != nullptr);
@@ -391,8 +433,21 @@ int main() {
   const auto& duel_initial =
       dynamic_cast<const game::DuelState&>(*initial);
 
+  game::DuelState::ChildBuffer opening;
+  for (const auto& [action, probability] : duel_initial.ChanceOutcomes()) {
+    const auto& branch = opening.Play(duel_initial, action);
+    auto reference = duel_initial.Child(action);
+    Check(branch.Serialize() == reference->Serialize());
+    Check(branch.FullHistory() == reference->FullHistory());
+    Check(branch.MoveNumber() == reference->MoveNumber());
+  }
   Check(game::KnowledgeHash(duel_initial, 0) ==
         game::KnowledgeHash(duel_initial, 0));
+  CheckThrows([&] {
+    game::DuelBeliefSampler().Project(duel_initial, 0);
+  });
+  Check(game::DuelBeliefSampler::WorldId(duel_initial) ==
+        protocol::StableBytesHash("duel-belief-world-v3\n" + duel_initial.Serialize()));
   Check(game::KnowledgeHash(duel_initial, 0) ==
         protocol::StableBytesHash(
             duel_initial.InformationStateString(0)));

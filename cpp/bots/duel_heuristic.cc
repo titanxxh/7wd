@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <numeric>
@@ -94,34 +95,6 @@ bool DecreeInPlay(const DuelStateData& data, std::int16_t id) {
          Zone::kBoard;
 }
 
-struct PaymentOutlook {
-  std::vector<rules::PaymentPlan> plans;
-  double affordability = 0;
-  double average = 0;
-};
-
-PaymentOutlook BuildPaymentOutlook(
-    const DuelStateData& data, Player player,
-    const std::vector<MaterialIndex>& available) {
-  PaymentOutlook result;
-  result.plans.reserve(available.size());
-  int affordable = 0;
-  double total = 0;
-  for (MaterialIndex material : available) {
-    rules::PaymentPlan plan =
-        rules::MinimumPayment(data, player, material);
-    total += plan.coin_cost;
-    if (plan.coin_cost <= data.players[player].coins) ++affordable;
-    result.plans.push_back(std::move(plan));
-  }
-  if (!available.empty()) {
-    result.affordability =
-        static_cast<double>(affordable) / available.size();
-    result.average = total / available.size();
-  }
-  return result;
-}
-
 int ChoiceResourceCount(std::uint16_t mask) {
   int count = 0;
   for (std::size_t resource =
@@ -134,11 +107,93 @@ int ChoiceResourceCount(std::uint16_t mask) {
   return count;
 }
 
-double EconomyStrength(
+double BuildingCardValue(const DuelStateData& data, Player player,
+                         MaterialIndex material,
+                         const rules::PaymentQuote& payment) {
+  const std::optional<MaterialRef> ref = ToMaterialRef(material);
+  if (!ref || ref->kind != MaterialKind::kBuilding) return 0;
+  const generated::BuildingData& building =
+      generated::kBuildings[ref->id - 1];
+  double value = 1.8 * building.item.victory_points +
+                 3.5 * building.item.military +
+                 0.3 * building.item.coins +
+                 (building.item.scientific_symbol > 0 ? 5.0 : 0.0);
+  for (std::size_t resource =
+           static_cast<std::size_t>(generated::Resource::kClay);
+       resource <
+       static_cast<std::size_t>(generated::Resource::kCount);
+       ++resource) {
+    value += 2.0 * building.resources.values[resource];
+    if (building.fixed_price_resources.values[resource] > 0) {
+      value += 1.5;
+    }
+  }
+  value +=
+      0.8 * ChoiceResourceCount(building.item.resource_choice_mask);
+  if (building.subtype == generated::BuildingSubtype::kPolitician) {
+    value += 4;
+  }
+  if (building.subtype == generated::BuildingSubtype::kConspirator) {
+    value += 3;
+  }
+  if (payment.chain_free) value += 2;
+  value -= 0.35 * payment.coin_cost;
+  if (payment.coin_cost > data.players[player].coins) value -= 6;
+  return value;
+}
+
+struct PaymentOutlook {
+  double card_access = 0;
+  double affordability = 0;
+  double average = 0;
+};
+
+PaymentOutlook BuildPaymentOutlook(
     const DuelStateData& data, Player player,
-    const PaymentOutlook& payments) {
-  const std::array<int, 5> resources =
-      rules::ProducedResources(data, player);
+    const std::vector<MaterialIndex>& available) {
+  PaymentOutlook result;
+  if (available.empty()) return result;
+  const rules::PaymentTable prices(data, player);
+  double best = 0;
+  double total_value = 0;
+  int affordable = 0;
+  double total = 0;
+  for (MaterialIndex material : available) {
+    const auto plan = prices.Quote(material);
+    total += plan.coin_cost;
+    if (plan.coin_cost <= data.players[player].coins) ++affordable;
+    if (data.current.actor == player) {
+      const double value = BuildingCardValue(data, player, material, plan);
+      best = std::max(best, value);
+      total_value += value;
+    }
+  }
+  result.affordability = static_cast<double>(affordable) / available.size();
+  result.average = total / available.size();
+  result.card_access =
+      best + 0.25 * total_value / available.size() +
+      0.4 * std::min<std::size_t>(available.size(), 5);
+  return result;
+}
+
+struct CityResources {
+  std::array<int, 5> production;
+  std::array<int, 5> fixed_prices;
+};
+
+// The production and fixed-price terms are shared by every unbuilt wonder.
+double EconomyStrength(const DuelStateData& data, Player player,
+                       const PaymentOutlook& payments, CityResources& city) {
+  static const auto links = [] {
+    std::array<int, generated::kBuildings.size() + 1> result{};
+    for (const auto& building : generated::kBuildings) {
+      if (building.linked_building > 0) ++result.at(building.linked_building);
+    }
+    return result;
+  }();
+  city.production = rules::ProducedResources(data, player);
+  city.fixed_prices.fill(100);
+  const auto& resources = city.production;
   double value =
       0.7 * std::log1p(std::max(0, data.players[player].coins)) +
       2.0 * std::accumulate(resources.begin(), resources.end(), 0);
@@ -159,15 +214,15 @@ double EconomyStrength(
       const int fixed_price =
           building.fixed_price_resources.values[resource];
       if (fixed_price > 0) {
+        auto& price = city.fixed_prices[resource - 1];
+        price = std::min(price, fixed_price);
         value += 1.5 * std::max(1, 3 - fixed_price);
       }
     }
     value +=
         0.6 * ChoiceResourceCount(building.item.resource_choice_mask);
-    for (const generated::BuildingData& target :
-         generated::kBuildings) {
-      if (target.linked_building == id) value += 0.35;
-    }
+    // Preserve the evaluation order, including repeated floating-point adds.
+    for (int n = 0; n < links[id]; ++n) value += 0.35;
   }
   for (std::int16_t id = 1;
        id <= static_cast<std::int16_t>(generated::kWonders.size());
@@ -231,7 +286,7 @@ std::array<int, 8> ScientificSymbolCounts(
   return counts;
 }
 
-double ScienceStrength(const DuelStateData& data, Player player) {
+double ScienceStrength(const DuelStateData& data, Player player, int distinct) {
   const std::array<int, 8> counts =
       ScientificSymbolCounts(data, player);
   int pairs = 0;
@@ -247,7 +302,7 @@ double ScienceStrength(const DuelStateData& data, Player player) {
     progress_value +=
         1.0 + 0.2 * generated::kProgressTokens[id - 1].victory_points;
   }
-  return 4.0 * rules::DistinctScientificSymbols(data, player) +
+  return 4.0 * distinct +
          1.5 * pairs + progress_value;
 }
 
@@ -378,46 +433,24 @@ double WonderPotential(const generated::WonderData& wonder) {
   return value;
 }
 
-int EstimatedWonderCost(const DuelStateData& data, Player player,
+int EstimatedWonderCost(const CityResources& city,
+                        const CityResources& opponent,
                         const generated::WonderData& wonder) {
-  const std::array<int, 5> production =
-      rules::ProducedResources(data, player);
-  const std::array<int, 5> opponent_production =
-      rules::ProducedResources(data, 1 - player);
-  std::array<int, 5> fixed_prices;
-  fixed_prices.fill(100);
-  for (std::int16_t id = 1;
-       id <= static_cast<std::int16_t>(generated::kBuildings.size());
-       ++id) {
-    if (!ConstructedBy(
-            data, Material(MaterialKind::kBuilding, id), player)) {
-      continue;
-    }
-    const generated::BuildingData& building =
-        generated::kBuildings[id - 1];
-    for (std::size_t resource = 0; resource < 5; ++resource) {
-      const int fixed =
-          building.fixed_price_resources.values[resource + 1];
-      if (fixed > 0) {
-        fixed_prices[resource] =
-            std::min(fixed_prices[resource], fixed);
-      }
-    }
-  }
   int cost = wonder.item.cost[generated::Resource::kCoin];
   for (std::size_t resource = 0; resource < 5; ++resource) {
     const int shortage = std::max(
         0, static_cast<int>(wonder.item.cost.values[resource + 1]) -
-               production[resource]);
+               city.production[resource]);
     const int price =
-        std::min(fixed_prices[resource],
-                 2 + opponent_production[resource]);
+        std::min(city.fixed_prices[resource],
+                 2 + opponent.production[resource]);
     cost += shortage * price;
   }
   return cost;
 }
 
-double WonderValue(const DuelStateData& data, Player player) {
+double WonderValue(const DuelStateData& data, Player player,
+                   const std::array<CityResources, 2>& cities) {
   double value = 0;
   for (std::int16_t id = 1; id <= 16; ++id) {
     const MaterialIndex material = Material(MaterialKind::kWonder, id);
@@ -434,66 +467,13 @@ double WonderValue(const DuelStateData& data, Player player) {
                          wonder.item.resource_choice_mask);
       if (id == 15) value += 2;
     } else {
-      const int cost = EstimatedWonderCost(data, player, wonder);
+      const int cost = EstimatedWonderCost(cities[player], cities[1 - player], wonder);
       const double affordability =
           cost <= data.players[player].coins ? 1.0 : 0.35;
       value += affordability * WonderPotential(wonder);
     }
   }
   return value;
-}
-
-double BuildingCardValue(const DuelStateData& data, Player player,
-                         MaterialIndex material,
-                         const rules::PaymentPlan& payment) {
-  const std::optional<MaterialRef> ref = ToMaterialRef(material);
-  if (!ref || ref->kind != MaterialKind::kBuilding) return 0;
-  const generated::BuildingData& building =
-      generated::kBuildings[ref->id - 1];
-  double value = 1.8 * building.item.victory_points +
-                 3.5 * building.item.military +
-                 0.3 * building.item.coins +
-                 (building.item.scientific_symbol > 0 ? 5.0 : 0.0);
-  for (std::size_t resource =
-           static_cast<std::size_t>(generated::Resource::kClay);
-       resource <
-       static_cast<std::size_t>(generated::Resource::kCount);
-       ++resource) {
-    value += 2.0 * building.resources.values[resource];
-    if (building.fixed_price_resources.values[resource] > 0) {
-      value += 1.5;
-    }
-  }
-  value +=
-      0.8 * ChoiceResourceCount(building.item.resource_choice_mask);
-  if (building.subtype == generated::BuildingSubtype::kPolitician) {
-    value += 4;
-  }
-  if (building.subtype == generated::BuildingSubtype::kConspirator) {
-    value += 3;
-  }
-  if (payment.chain_free) value += 2;
-  value -= 0.35 * payment.coin_cost;
-  if (payment.coin_cost > data.players[player].coins) value -= 6;
-  return value;
-}
-
-double CardAccessStrength(
-    const DuelStateData& data, Player player,
-    const std::vector<MaterialIndex>& available,
-    const PaymentOutlook& payments) {
-  if (available.empty()) return 0;
-  double best = 0;
-  double total = 0;
-  for (std::size_t index = 0; index < available.size(); ++index) {
-    const double value =
-        BuildingCardValue(data, player, available[index],
-                          payments.plans[index]);
-    best = std::max(best, value);
-    total += value;
-  }
-  return best + 0.25 * total / available.size() +
-         0.4 * std::min<std::size_t>(available.size(), 5);
 }
 
 double ThreatProgress(int progress, int victory) {
@@ -531,7 +511,8 @@ double MinervaValueForPlayerZero(const DuelStateData& data) {
          (4.0 + 4.0 * proximity);
 }
 
-EvaluationBreakdown PlayerZeroValue(const DuelStateData& data) {
+EvaluationBreakdown PlayerZeroValue(
+    const DuelStateData& data, const std::vector<MaterialIndex>& available) {
   EvaluationBreakdown value;
   if (data.terminal.reason != TerminalReason::kNone &&
       data.terminal.reason != TerminalReason::kDraw) {
@@ -553,17 +534,14 @@ EvaluationBreakdown PlayerZeroValue(const DuelStateData& data) {
           ThreatProgress(chambers0, 6) -
           ThreatProgress(chambers1, 6));
 
-  const std::vector<MaterialIndex> available =
-      rules::AvailableDraftBuildings(data, data.tracks.age);
   const PaymentOutlook payments0 =
       BuildPaymentOutlook(data, 0, available);
   const PaymentOutlook payments1 =
       BuildPaymentOutlook(data, 1, available);
-  value.economy =
-      40 * ClampUnit(
-               (EconomyStrength(data, 0, payments0) -
-                EconomyStrength(data, 1, payments1)) /
-               20.0);
+  std::array<CityResources, 2> cities;
+  const double economy0 = EconomyStrength(data, 0, payments0, cities[0]);
+  const double economy1 = EconomyStrength(data, 1, payments1, cities[1]);
+  value.economy = 40 * ClampUnit((economy0 - economy1) / 20.0);
 
   const double military_position =
       static_cast<double>(conflict) / 9.0;
@@ -574,8 +552,8 @@ EvaluationBreakdown PlayerZeroValue(const DuelStateData& data) {
       MinervaValueForPlayerZero(data);
   value.science =
       90 * ClampUnit(
-               (ScienceStrength(data, 0) -
-                ScienceStrength(data, 1)) /
+               (ScienceStrength(data, 0, science0) -
+                ScienceStrength(data, 1, science1)) /
                30.0);
   value.politics =
       90 * ClampUnit(
@@ -595,8 +573,8 @@ EvaluationBreakdown PlayerZeroValue(const DuelStateData& data) {
                10.0);
   value.wonders =
       55 * ClampUnit(
-               (WonderValue(data, 0) -
-                WonderValue(data, 1)) /
+               (WonderValue(data, 0, cities) -
+                WonderValue(data, 1, cities)) /
                20.0);
 
   if (data.current.actor == 0) {
@@ -605,19 +583,87 @@ EvaluationBreakdown PlayerZeroValue(const DuelStateData& data) {
     value.tempo = -12;
   }
   if (data.current.actor == 0) {
-    value.card_access =
-        2.5 * CardAccessStrength(
-                  data, 0, available, payments0);
+    value.card_access = 2.5 * payments0.card_access;
   } else if (data.current.actor == 1) {
-    value.card_access =
-        -2.5 * CardAccessStrength(
-                   data, 1, available, payments1);
+    value.card_access = -2.5 * payments1.card_access;
   }
   value.victory_points =
       30 * ClampUnit(
                static_cast<double>(rules::CivilianScore(data, 0) -
                                    rules::CivilianScore(data, 1)) /
                50.0);
+  return value;
+}
+
+// Different hidden decks often lead to exactly the same leaf evaluation.
+// The evaluator reads the draft through the ordered available set only.
+// Keep every owned placement and public track. Unowned face-down board
+// cards are inert here: only controlled decrees and face-up gods contribute.
+// HasImmediateWinPotential runs separately and still sees the complete world.
+struct ScorePosition {
+  Player actor;
+  decltype(DuelStateData::players) players;
+  decltype(DuelStateData::senate_influence) influence;
+  decltype(DuelStateData::senate_reserve) reserve;
+  GlobalTracks tracks;
+  TerminalResult terminal;
+  std::array<std::uint64_t, generated::kMaterialCount> materials;
+
+  bool operator==(const ScorePosition&) const = default;
+};
+
+EvaluationBreakdown ScoreLeaf(const DuelStateData& data) {
+  const auto available = rules::AvailableDraftBuildings(data, data.tracks.age);
+  ScorePosition key{data.current.actor, data.players, data.senate_influence,
+                    data.senate_reserve, data.tracks, data.terminal, {}};
+  for (std::size_t i = 0; i < data.materials.size(); ++i) {
+    const auto& p = data.materials[i];
+    if (p.owner < 0) {
+      if (p.zone != Zone::kBoard && p.zone != Zone::kPantheon) continue;
+      if (!HasFlag(p, MaterialFlag::kFaceUp)) continue;
+    }
+    key.materials[i] = 1 | (static_cast<std::uint64_t>(p.zone) << 1) |
+                       (static_cast<std::uint64_t>(p.owner + 1) << 8) |
+                       (static_cast<std::uint64_t>(p.position + 32768) << 16) |
+                       (static_cast<std::uint64_t>(p.flags) << 32) |
+                       (static_cast<std::uint64_t>(p.known_to) << 48);
+  }
+  static_assert(static_cast<int>(Zone::kCount) <= 64);
+  for (auto material : available) key.materials[material] |= 1ULL << 7;
+
+  std::uint64_t hash = data.players[0].coins + 37ULL * data.players[1].coins;
+  // Use independent chains for the slot hint. Equality still checks the
+  // entire key, including positions with identical flags.
+  std::uint64_t odd = 0;
+  for (std::size_t i = 0; i + 1 < key.materials.size(); i += 2) {
+    hash = (hash ^ key.materials[i]) * 0x100000001B3ULL;
+    odd = (odd ^ key.materials[i + 1]) * 0x100000001B3ULL;
+  }
+  hash ^= std::rotl(odd, 27) ^ key.materials.back();
+  for (const auto& row : key.influence) {
+    for (auto n : row) hash = (hash ^ n) * 0x100000001B3ULL;
+  }
+  struct Entry {
+    ScorePosition key;
+    EvaluationBreakdown value;
+  };
+  static thread_local std::vector<std::optional<Entry>> cache(256);
+  hash ^= hash >> 32;
+  hash ^= hash >> 16;
+  hash ^= hash >> 8;
+  auto& slot = cache[hash % cache.size()];
+  if (slot && slot->key == key) {
+#if !defined(NDEBUG) || defined(DUEL_ENABLE_INVARIANT_CHECKS)
+    using Bytes = std::array<std::uint64_t, 12>;
+    if (std::bit_cast<Bytes>(slot->value) !=
+        std::bit_cast<Bytes>(PlayerZeroValue(data, available))) {
+      throw std::logic_error("inconsistent cached leaf evaluation");
+    }
+#endif
+    return slot->value;
+  }
+  const auto value = PlayerZeroValue(data, available);
+  slot.emplace(Entry{key, value});
   return value;
 }
 
@@ -659,7 +705,7 @@ EvaluationBreakdown DuelHeuristic::EvaluateState(
   if (player != 0 && player != 1) {
     throw std::invalid_argument("duel heuristic player must be zero or one");
   }
-  EvaluationBreakdown value = PlayerZeroValue(state.data_);
+  EvaluationBreakdown value = ScoreLeaf(state.data_);
   if (weights_) {
     const auto& w = *weights_;
     value.immediate_threat *= w[0];

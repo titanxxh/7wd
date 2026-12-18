@@ -81,8 +81,11 @@ rules::PaymentPlan Quote(const testing::DuelFixtureBuilder& builder,
                          duel::MaterialRef target,
                          open_spiel::Player player = 0) {
   const auto state = builder.Build();
-  return rules::MinimumPayment(testing::DuelFixtureBuilder::Data(*state),
-                               player, Index(target));
+  const auto& data = testing::DuelFixtureBuilder::Data(*state);
+  const auto plan = rules::MinimumPayment(data, player, Index(target));
+  Check(rules::PaymentTable(data, player).Quote(Index(target)) ==
+        rules::PaymentQuote{plan.coin_cost, plan.chain_free});
+  return plan;
 }
 
 std::vector<rules::PaymentPlan> QuotePlans(

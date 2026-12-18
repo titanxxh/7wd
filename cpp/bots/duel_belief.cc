@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "cpp/evaluation/protocol.h"
+#include "cpp/game/duel_rules.h"
 #include "cpp/generated/action_registry.h"
 #include "cpp/generated/material_data.h"
 
@@ -98,12 +99,6 @@ std::size_t UniquePlacementPermutations(
     begin = end;
   }
   return result;
-}
-
-std::uint64_t WorldId(const DuelState& state) {
-  std::string bytes = "duel-belief-world-v3\n";
-  bytes += state.Serialize();
-  return ::duel::evaluation::StableBytesHash(bytes);
 }
 
 std::optional<Action> EncodeAction(
@@ -346,6 +341,34 @@ std::uint8_t CanonicalUnknownKnowledge(
   return kKnownToNone;
 }
 
+// Group order is part of the belief RNG contract. Only the unknown members
+// change from one position to the next.
+const std::vector<std::vector<MaterialIndex>>& MaterialGroups() {
+  static const auto groups = [] {
+    std::map<GroupKey, std::vector<MaterialIndex>> ordered;
+    for (MaterialIndex i = 0; i < generated::kMaterialCount; ++i) {
+      ordered[MaterialGroup(i)].push_back(i);
+    }
+    std::vector<std::vector<MaterialIndex>> result;
+    for (auto& [key, members] : ordered) result.push_back(std::move(members));
+    return result;
+  }();
+  return groups;
+}
+
+void PrepareCounters(DuelStateData& data) {
+  data.chance_invocation_counters.fill(0);
+  std::fill_n(data.chance_invocation_counters.begin(), kSetupChanceScopeCount, 1);
+}
+
+void CheckDecision(const DuelState& state, Player viewer) {
+  if (state.IsTerminal() || state.IsChanceNode() ||
+      state.CurrentPlayer() != viewer) {
+    throw std::invalid_argument(
+        "belief sampling requires the acting player's decision node");
+  }
+}
+
 }
 
 std::uint64_t KnowledgeHash(const DuelState& state, Player viewer) {
@@ -360,57 +383,138 @@ std::uint64_t KnowledgeHash(const DuelState& state, Player viewer) {
   return state.knowledge_hash_cache_[viewer];
 }
 
+bool DuelBeliefSampler::SameKnowledge(const DuelState& left,
+                                      const DuelState& right, Player viewer) {
+  // The canonical string additionally carries the exact coin counts and
+  // referee totals. Tensor equality alone is not a sufficient key.
+  const auto& a = left.data_;
+  const auto& b = right.data_;
+  if (a.players != b.players || !left.MatchesInformation(right, viewer)) {
+    return false;
+  }
+  for (Player p = 0; p < 2; ++p) {
+    if (rules::ScoreCategories(a, p) != rules::ScoreCategories(b, p) ||
+        rules::ProducedResources(a, p) != rules::ProducedResources(b, p) ||
+        rules::DistinctScientificSymbols(a, p) !=
+            rules::DistinctScientificSymbols(b, p)) {
+      return false;
+    }
+  }
+#if !defined(NDEBUG) || defined(DUEL_ENABLE_INVARIANT_CHECKS)
+  SPIEL_CHECK_EQ(left.InformationStateString(viewer),
+                 right.InformationStateString(viewer));
+#endif
+  return true;
+}
+
+std::uint64_t DuelBeliefSampler::WorldId(const DuelState& state) {
+  return state.SerializedHash("duel-belief-world-v3\n");
+}
+
+std::size_t DuelBeliefSampler::Projection::Bucket() const {
+  // Only a slot hint. All fields, including both players' public resources,
+  // pending effects and the viewer's complete history, are compared on hits.
+  std::uint64_t hash = data_.visible_history[data_.current.actor].size();
+  for (const auto& p : data_.materials) {
+    hash = (hash ^ (static_cast<std::uint64_t>(p.zone) |
+                    (static_cast<std::uint64_t>(p.owner + 1) << 8) |
+                    (static_cast<std::uint64_t>(p.position + 32768) << 16) |
+                    (static_cast<std::uint64_t>(p.flags) << 32))) *
+           0x100000001B3ULL;
+  }
+  for (const auto& row : data_.senate_influence) {
+    for (auto n : row) hash = (hash ^ n) * 0x100000001B3ULL;
+  }
+  return ::duel::evaluation::SplitMix64(
+      hash ^ static_cast<std::uint64_t>(data_.current.kind));
+}
+
+DuelBeliefSampler::Projection DuelBeliefSampler::Project(
+    const DuelState& state, Player viewer) const {
+  CheckDecision(state, viewer);
+  Projection projection(state.data_);
+  auto& data = projection.data_;
+  data.visible_history[1 - viewer].clear();
+  PrepareCounters(data);
+  // Attempt zero and the first exact permutation both assign the sorted
+  // unknown placements to materials in ascending registry order.
+  std::array<MaterialIndex, generated::kMaterialCount> unknown;
+  std::array<MaterialPlacement, generated::kMaterialCount> placements;
+  const auto bit = KnownToPlayer(viewer);
+  for (const auto& group : MaterialGroups()) {
+    std::size_t n = 0;
+    for (MaterialIndex index : group) {
+      const auto& placement = data.materials[index];
+      if (placement.known_to & bit) continue;
+      unknown[n] = index;
+      placements[n] = placement;
+      placements[n++].known_to = CanonicalUnknownKnowledge(data, viewer, placement);
+    }
+    std::sort(placements.begin(), placements.begin() + n, PlacementLess);
+    for (std::size_t i = 0; i < n; ++i) data.materials[unknown[i]] = placements[i];
+  }
+  return projection;
+}
+
+std::unique_ptr<DuelState> DuelBeliefSampler::CanonicalWorld(
+    const DuelState& state, const Projection& projection) const {
+  const Player viewer = projection.data_.current.actor;
+  CheckDecision(state, viewer);
+  DuelStateData data = projection.data_;
+  data.visible_history[1 - viewer] = OpponentHistory(data, viewer);
+  auto world = std::unique_ptr<DuelState>(
+      new DuelState(state.GetGame(), std::move(data), {}, 0));
+  if (world->CurrentPlayer() != viewer ||
+      world->LegalActionList() != state.LegalActionList() ||
+      !world->MatchesInformation(state, viewer)) {
+    throw std::runtime_error(
+        "canonical belief changed the acting player's information set");
+  }
+  if (state.knowledge_hash_cache_valid_.test(viewer)) {
+    world->knowledge_hash_cache_[viewer] = state.knowledge_hash_cache_[viewer];
+    world->knowledge_hash_cache_valid_.set(viewer);
+  }
+  return world;
+}
+
 std::vector<WeightedWorld> DuelBeliefSampler::Sample(
     const DuelState& state, Player viewer,
     std::size_t world_limit) const {
-  if (state.IsTerminal() || state.IsChanceNode() ||
-      state.CurrentPlayer() != viewer) {
-    throw std::invalid_argument(
-        "belief sampling requires the acting player's decision node");
-  }
+  CheckDecision(state, viewer);
   if (world_limit == 0 || world_limit > kBeliefWorldLimit) {
     throw std::invalid_argument("belief world limit is out of range");
   }
 
-  const std::vector<float> information_tensor =
-      state.InformationStateHashTensor(viewer);
-  const std::vector<Action> legal_actions = state.LegalActions();
-  std::uint64_t knowledge_hash;
-  if (state.knowledge_hash_cache_valid_.test(viewer)) {
-    knowledge_hash = state.knowledge_hash_cache_[viewer];
-  } else {
-    knowledge_hash = state.InformationStateCanonicalHash(viewer);
-    state.knowledge_hash_cache_[viewer] = knowledge_hash;
-    state.knowledge_hash_cache_valid_.set(viewer);
+  if (world_limit == 1) {
+    auto world = CanonicalWorld(state, Project(state, viewer));
+    const auto id = WorldId(*world);
+    std::vector<WeightedWorld> result;
+    result.push_back({std::move(world), 1.0, id});
+    return result;
   }
+  const auto& legal_actions = state.LegalActionList();
+  const auto knowledge_hash = KnowledgeHash(state, viewer);
   DuelStateData canonical = state.data_;
-  canonical.chance_invocation_counters.fill(0);
-  for (std::size_t scope = 0; scope < kSetupChanceScopeCount; ++scope) {
-    canonical.chance_invocation_counters[scope] = 1;
-  }
-
-  std::map<GroupKey, UnknownGroup> groups;
-  const std::uint8_t viewer_bit = KnownToPlayer(viewer);
-  for (MaterialIndex material = 0;
-       material < canonical.materials.size(); ++material) {
-    MaterialPlacement& placement = canonical.materials[material];
-    if ((placement.known_to & viewer_bit) != 0) continue;
-    placement.known_to =
-        CanonicalUnknownKnowledge(canonical, viewer, placement);
-    UnknownGroup& group = groups[MaterialGroup(material)];
-    group.materials.push_back(material);
-    group.placements.push_back(placement);
-  }
-  for (auto& [key, group] : groups) {
-    static_cast<void>(key);
-    std::sort(group.materials.begin(), group.materials.end());
-    std::sort(group.placements.begin(), group.placements.end(),
-              PlacementLess);
+  PrepareCounters(canonical);
+  std::vector<UnknownGroup> groups;
+  groups.reserve(MaterialGroups().size());
+  const auto bit = KnownToPlayer(viewer);
+  for (const auto& members : MaterialGroups()) {
+    UnknownGroup group;
+    for (MaterialIndex index : members) {
+      MaterialPlacement& placement = canonical.materials[index];
+      if (placement.known_to & bit) continue;
+      placement.known_to = CanonicalUnknownKnowledge(canonical, viewer, placement);
+      group.materials.push_back(index);
+      group.placements.push_back(placement);
+    }
+    if (group.materials.empty()) continue;
+    std::sort(group.placements.begin(), group.placements.end(), PlacementLess);
+    groups.push_back(std::move(group));
   }
   const std::size_t count_cap = world_limit + 1;
   std::size_t compatible_world_count = 1;
-  for (const auto& [key, group] : groups) {
-    static_cast<void>(key);
+  for (const auto& group : groups) {
     compatible_world_count = CappedProduct(
         compatible_world_count,
         UniquePlacementPermutations(group.placements, count_cap),
@@ -425,8 +529,8 @@ std::vector<WeightedWorld> DuelBeliefSampler::Sample(
     auto world = std::unique_ptr<DuelState>(
         new DuelState(state.GetGame(), std::move(data), {}, 0));
     if (world->CurrentPlayer() != viewer ||
-        world->LegalActions() != legal_actions ||
-        world->InformationStateHashTensor(viewer) != information_tensor) {
+        world->LegalActionList() != legal_actions ||
+        !world->MatchesInformation(state, viewer)) {
       throw std::runtime_error(
           "belief world changed the acting player's information set");
     }
@@ -439,19 +543,14 @@ std::vector<WeightedWorld> DuelBeliefSampler::Sample(
   };
 
   if (compatible_world_count <= world_limit) {
-    std::vector<const UnknownGroup*> ordered_groups;
-    for (const auto& [key, group] : groups) {
-      static_cast<void>(key);
-      ordered_groups.push_back(&group);
-    }
     DuelStateData data = canonical;
     const std::function<void(std::size_t)> enumerate =
         [&](std::size_t group_index) {
-          if (group_index == ordered_groups.size()) {
+          if (group_index == groups.size()) {
             append_world(data);
             return;
           }
-          const UnknownGroup& group = *ordered_groups[group_index];
+          const UnknownGroup& group = groups[group_index];
           std::vector<MaterialPlacement> placements = group.placements;
           do {
             for (std::size_t index = 0;
@@ -468,8 +567,7 @@ std::vector<WeightedWorld> DuelBeliefSampler::Sample(
          attempt < 4096 && worlds.size() < world_limit; ++attempt) {
       DuelStateData data = canonical;
       std::uint64_t group_index = 0;
-      for (const auto& [key, group] : groups) {
-        static_cast<void>(key);
+      for (const auto& group : groups) {
         std::vector<MaterialPlacement> placements = group.placements;
         if (attempt != 0) {
           ShufflePlacements(
