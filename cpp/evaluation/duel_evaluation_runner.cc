@@ -1747,6 +1747,13 @@ int RunServe(const std::map<std::string, std::string>& arguments) {
   std::optional<Policy> policy;
   try {
     policy.emplace(LoadPolicy(arguments, "policy"));
+    // Logits actors are served with the ladder's masked-logits sampling and
+    // its exported CPU method, so one input selects the same legal action.
+    if (arguments.contains("policy-logits") &&
+        !policy->EnableLadderCpuLogits()) {
+      throw std::runtime_error(
+          "TorchScript logits policy lacks ladder_cpu_logits");
+    }
   } catch (const std::exception& error) {
     std::cout << WorkerFailure(nullptr, "policy_unavailable", error.what()).dump()
               << '\n';
@@ -1784,6 +1791,239 @@ int RunServe(const std::map<std::string, std::string>& arguments) {
     std::cout.flush();
   }
   return 0;
+}
+
+// Check-only: plays ladder games exactly as PlayGame does, records every
+// chance outcome as the local serve chance tape, and at each policy decision
+// asks a separate serve instance (Rebuild + Decide) for its action. The two
+// must agree on every decision. When serve answers a construction with its
+// Decree payment in one response (as the local table commits it), the payment
+// is compared with the ladder's own choice at the payment node that follows.
+// Only Development roots are accepted, so this check cannot open held-out or
+// sealed evaluation roots.
+Json CheckServeParity(const std::map<std::string, std::string>& arguments) {
+  const std::uint64_t root_start =
+      ParseUint64(Required(arguments, "root-start"), "root start");
+  const std::uint64_t root_count =
+      ParseUint64(Required(arguments, "root-count"), "root count");
+  if (root_count > 64 ||
+      !protocol::IsRootRangeInDomain(protocol::EvaluationSet::kDevelopment,
+                                     root_start, root_count)) {
+    throw std::invalid_argument(
+        "serve parity accepts at most 64 Development roots");
+  }
+  Policy ladder = LoadPolicy(arguments, "policy");
+  Policy served = LoadPolicy(arguments, "policy");
+  Policy opponent = LoadPolicy(arguments, "opponent");
+  ValidatePolicyDomain(ladder, protocol::EvaluationSet::kDevelopment);
+  ValidatePolicyDomain(opponent, protocol::EvaluationSet::kDevelopment);
+  if (arguments.contains("policy-logits")) {
+    if (!ladder.EnableLadderCpuLogits() || !served.EnableLadderCpuLogits()) {
+      throw std::runtime_error("TorchScript logits policy lacks ladder_cpu_logits");
+    }
+  }
+  const auto game_instance = open_spiel::LoadGame("seven_wonders_duel");
+  std::size_t compared = 0;
+  std::size_t payment_decisions = 0;
+  Json games = Json::array();
+  for (std::uint64_t root_seed = root_start;
+       root_seed < root_start + root_count; ++root_seed) {
+    for (int candidate_seat = 0; candidate_seat < 2; ++candidate_seat) {
+      std::unique_ptr<open_spiel::State> state =
+          game_instance->NewInitialState();
+      std::array<std::uint64_t, 2> decision_indices{{0, 0}};
+      PolicyTiming ladder_timing = ladder.NewTiming();
+      PolicyTiming opponent_timing = opponent.NewTiming();
+      std::optional<std::uint64_t> ladder_trace = ladder.NewTrace();
+      std::optional<std::uint64_t> opponent_trace = opponent.NewTrace();
+      ladder.BeginGame(root_seed);
+      opponent.BeginGame(root_seed);
+      Json transcript = Json::array();
+      Json history = Json::array();
+      Json tape = Json::array();
+      Json open_event = nullptr;
+      std::vector<game::MaterialIndex> remaining;
+      std::size_t game_compared = 0;
+      std::size_t game_payments = 0;
+      // The payment serve returned with its construction, still to be
+      // compared with the ladder at the next candidate decision.
+      std::optional<open_spiel::Action> served_payment;
+      const auto require_no_pending_payment = [&served_payment]() {
+        if (served_payment) {
+          throw std::runtime_error(
+              "serve batched a payment that is not the candidate's next decision");
+        }
+      };
+      const auto material_id = [](game::MaterialIndex index) {
+        const auto ref = game::ToMaterialRef(index);
+        if (!ref) throw std::runtime_error("chance material is out of range");
+        return static_cast<int>(ref->id);
+      };
+      while (!state->IsTerminal()) {
+        const int player = state->CurrentPlayer();
+        open_spiel::Action action;
+        if (state->IsChanceNode()) {
+          require_no_pending_payment();
+          const auto& duel_state =
+              dynamic_cast<const game::DuelState&>(*state);
+          const auto descriptor = duel_state.CurrentChanceDescriptor();
+          if (!descriptor) {
+            throw std::runtime_error("chance node has no semantic descriptor");
+          }
+          std::vector<std::pair<open_spiel::Action, double>> outcomes =
+              state->ChanceOutcomes();
+          std::sort(outcomes.begin(), outcomes.end());
+          std::vector<double> probabilities;
+          for (const auto& [outcome, probability] : outcomes) {
+            probabilities.push_back(probability);
+          }
+          const double unit = protocol::UnitInterval(protocol::ChanceWord(
+              root_seed, static_cast<std::uint32_t>(descriptor->scope),
+              descriptor->invocation_index, descriptor->sorted_material_ids));
+          action = outcomes[protocol::SampleIndex(probabilities, unit)].first;
+          if (action < 0 || static_cast<std::size_t>(action) >=
+                                descriptor->sorted_material_ids.size()) {
+            throw std::runtime_error("chance action is not a material index");
+          }
+          if (open_event.is_null()) {
+            const std::size_t scope =
+                static_cast<std::size_t>(descriptor->scope);
+            const auto& definition = game::ChanceScopeRegistry()[scope];
+            const game::MaterialKind kind =
+                game::ToMaterialRef(descriptor->sorted_material_ids.front())->kind;
+            Json candidates = Json::array();
+            for (game::MaterialIndex index : descriptor->sorted_material_ids) {
+              if (game::ToMaterialRef(index)->kind != kind) {
+                throw std::runtime_error("chance candidates mix material kinds");
+              }
+              candidates.push_back(material_id(index));
+            }
+            open_event = {
+                {"operation", "shuffle"},
+                {"semantic_scope_id", scope},
+                {"invocation_index", descriptor->invocation_index},
+                {"scope",
+                 {{"deck", definition.deck},
+                  {"location", definition.location},
+                  {"reason", definition.reason}}},
+                {"candidates", std::move(candidates)},
+                {"outcome", Json::array()},
+            };
+            remaining = descriptor->sorted_material_ids;
+          } else if (open_event.at("semantic_scope_id") !=
+                         static_cast<std::size_t>(descriptor->scope) ||
+                     open_event.at("invocation_index") !=
+                         descriptor->invocation_index ||
+                     remaining != descriptor->sorted_material_ids) {
+            throw std::runtime_error("chance shuffle ended early");
+          }
+          const game::MaterialIndex picked =
+              descriptor->sorted_material_ids[action];
+          open_event["outcome"].push_back(material_id(picked));
+          remaining.erase(
+              std::find(remaining.begin(), remaining.end(), picked));
+          if (remaining.size() == 1) {
+            open_event["outcome"].push_back(material_id(remaining.front()));
+            tape.push_back(std::move(open_event));
+            open_event = nullptr;
+            remaining.clear();
+          }
+        } else {
+          if (!open_event.is_null()) {
+            throw std::runtime_error("player node inside a chance shuffle");
+          }
+          if (player == candidate_seat && served_payment) {
+            action = ladder.Choose(*state, player, root_seed,
+                                   decision_indices[player]++, ladder_timing,
+                                   ladder_trace);
+            if (action != *served_payment) {
+              return {
+                  {"ok", false},
+                  {"root_seed", root_seed},
+                  {"candidate_seat", candidate_seat},
+                  {"history_size", history.size()},
+                  {"ladder_payment_action", action},
+                  {"served_payment_action", *served_payment},
+              };
+            }
+            served_payment.reset();
+            ++payment_decisions;
+            ++game_payments;
+            ++compared;
+            ++game_compared;
+          } else if (player == candidate_seat) {
+            const Json request = {
+                {"request_id", "parity"},
+                {"game_action_registry_version",
+                 game::kGameActionRegistryVersion},
+                {"game_action_registry_sha256",
+                 game::kGameActionRegistrySha256},
+                {"chance_scope_registry_version",
+                 game::kChanceScopeRegistryVersion},
+                {"chance_scope_registry_sha256",
+                 game::kChanceScopeRegistrySha256},
+                {"root_seed", root_seed},
+                {"ai_seat", static_cast<std::uint64_t>(candidate_seat)},
+                {"decision_index", decision_indices[player]},
+                {"chance_tape", tape},
+                {"history", history},
+            };
+            const Json response = Decide(request, served, game_instance);
+            action = ladder.Choose(*state, player, root_seed,
+                                   decision_indices[player]++, ladder_timing,
+                                   ladder_trace);
+            if (response.at("action_id") != action) {
+              return {
+                  {"ok", false},
+                  {"root_seed", root_seed},
+                  {"candidate_seat", candidate_seat},
+                  {"history_size", history.size()},
+                  {"ladder_action", action},
+                  {"served", response},
+              };
+            }
+            const Json& action_ids = response.at("action_ids");
+            if (action_ids.size() == 2) {
+              served_payment = action_ids.at(1).get<open_spiel::Action>();
+            } else if (action_ids.size() != 1) {
+              throw std::runtime_error("serve returned an unexpected action count");
+            }
+            ++compared;
+            ++game_compared;
+          } else {
+            require_no_pending_payment();
+            action = opponent.Choose(*state, player, root_seed,
+                                     decision_indices[player]++,
+                                     opponent_timing, opponent_trace);
+          }
+          history.push_back(state->ActionToString(player, action));
+        }
+        transcript.push_back(Json::array({player, action}));
+        state->ApplyAction(action);
+      }
+      require_no_pending_payment();
+      ladder.EndGame();
+      opponent.EndGame();
+      games.push_back({
+          {"root_seed", root_seed},
+          {"candidate_seat", candidate_seat},
+          {"compared_decisions", game_compared},
+          {"atomic_payment_decisions", game_payments},
+          {"returns", state->Returns()},
+          {"transcript", std::move(transcript)},
+      });
+    }
+  }
+  return {
+      {"ok", true},
+      {"policy_id", std::to_string(ladder.id())},
+      {"policy_hash", ladder.hash()},
+      {"policy_kind", ladder.kind()},
+      {"opponent_token", opponent.token()},
+      {"compared_decisions", compared},
+      {"atomic_payment_decisions", payment_decisions},
+      {"games", std::move(games)},
+  };
 }
 
 Json CheckInformationBoundary(
@@ -1847,6 +2087,9 @@ Json CheckInformationBoundary(
 Json CheckAtomicPayment(
     const std::map<std::string, std::string>& arguments) {
   Policy policy = LoadPolicy(arguments, "policy");
+  if (arguments.contains("policy-logits") && !policy.EnableLadderCpuLogits()) {
+    throw std::runtime_error("TorchScript logits policy lacks ladder_cpu_logits");
+  }
   const auto game_instance = open_spiel::LoadGame("seven_wonders_duel");
   game::GlobalTracks tracks;
   tracks.age = 2;
@@ -1877,17 +2120,43 @@ Json CheckAtomicPayment(
                     {game::Zone::kBoard, 11, -1,
                      game::kKnownToBoth, face_up});
   std::unique_ptr<game::DuelState> state = builder.Build();
+  // ChooseWorkerDecision advances the state it is given, so the ladder below
+  // starts from an untouched copy of the same position.
+  std::unique_ptr<open_spiel::State> ladder_state = state->Clone();
   WorkerDecision decision = ChooseWorkerDecision(*state, policy, 0, 7, 0);
   if (decision.canonical_actions.size() != 2) {
     throw std::runtime_error("fixture policy did not choose atomic payment: " +
                              decision.canonical_actions.dump());
   }
+  // A separate ladder instance samples the same two decisions the way a
+  // ladder game does: the construction at decision 0, then the payment at the
+  // payment node that follows, at decision 1.
+  Policy ladder = LoadPolicy(arguments, "policy");
+  if (arguments.contains("policy-logits") && !ladder.EnableLadderCpuLogits()) {
+    throw std::runtime_error("TorchScript logits policy lacks ladder_cpu_logits");
+  }
+  PolicyTiming ladder_timing = ladder.NewTiming();
+  std::optional<std::uint64_t> ladder_trace = ladder.NewTrace();
+  ladder.BeginGame(7);
+  const open_spiel::Action construction =
+      ladder.Choose(*ladder_state, 0, 7, 0, ladder_timing, ladder_trace);
+  ladder_state->ApplyAction(construction);
+  if (ladder_state->IsChanceNode() || ladder_state->CurrentPlayer() != 0) {
+    throw std::runtime_error("ladder construction is not followed by a payment choice");
+  }
+  const open_spiel::Action payment =
+      ladder.Choose(*ladder_state, 0, 7, 1, ladder_timing, ladder_trace);
+  ladder.EndGame();
+  const Json ladder_action_ids = Json::array({construction, payment});
+  const bool ladder_agrees = decision.action_ids == ladder_action_ids;
   return {
-      {"ok", true},
+      {"ok", ladder_agrees},
       {"policy_id", std::to_string(policy.id())},
       {"policy_hash", policy.hash()},
       {"action_ids", std::move(decision.action_ids)},
       {"canonical_actions", std::move(decision.canonical_actions)},
+      {"ladder_action_ids", ladder_action_ids},
+      {"ladder_agrees", ladder_agrees},
   };
 }
 
@@ -2409,9 +2678,17 @@ int main(int argc, char** argv) {
     if (mode && *mode == "serve") {
       CheckArgumentNames(
           arguments,
-          {"mode", "policy", "policy-bundle", "policy-id",
+          {"mode", "policy", "policy-logits", "policy-bundle", "policy-id",
            "policy-hash"});
       return RunServe(arguments);
+    }
+    if (mode && *mode == "serve-parity") {
+      CheckArgumentNames(
+          arguments,
+          {"mode", "policy", "policy-logits", "policy-id", "policy-hash",
+           "opponent", "opponent-id", "root-start", "root-count"});
+      std::cout << CheckServeParity(arguments).dump() << '\n';
+      return 0;
     }
     if (mode && *mode == "information-boundary") {
       CheckArgumentNames(
@@ -2424,7 +2701,7 @@ int main(int argc, char** argv) {
     if (mode && *mode == "atomic-payment") {
       CheckArgumentNames(
           arguments,
-          {"mode", "policy", "policy-bundle", "policy-id",
+          {"mode", "policy", "policy-logits", "policy-bundle", "policy-id",
            "policy-hash"});
       std::cout << CheckAtomicPayment(arguments).dump() << '\n';
       return 0;
