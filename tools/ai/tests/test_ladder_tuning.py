@@ -8,8 +8,11 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from tools.ai.ladder.__main__ import main as ladder_main
-from tools.ai.ladder.evaluation import evaluate
-from tools.ai.ladder.opponents import BOT_HASHES, MODULES, TunedGreedy, rule_groups, tuned_opponent
+from tools.ai.ladder.evaluation import _policy_args, bot_hash, evaluate
+from tools.ai.ladder.opponents import (
+    BOTS, BOT_HASHES, MODULES, REFERENCE_BOTS, REFERENCE_HASHES, TunedGreedy, rule_groups,
+    tuned_opponent,
+)
 from tools.ai.ladder.tune import (
     CMA, FIRST_DEAL, SELECTION_DEAL, opponents, play_pair, policy, save, score_champion, search,
 )
@@ -35,6 +38,32 @@ class WeightTest(unittest.TestCase):
             self.assertEqual([c.args[2] for c in match.call_args_list], [
                 "Random", "Greedy", "OneStep", tuned_opponent("s1"), Path("previous.ts"),
             ])
+
+    def test_reference_bots_are_opt_in_and_outside_the_rule_baselines(self):
+        self.assertEqual(REFERENCE_BOTS, {"Strategist": "strategist:v1"})
+        self.assertEqual(REFERENCE_HASHES, {"Strategist": "e9431cdb2b4dbcca"})
+        self.assertFalse(set(REFERENCE_BOTS) & set(BOTS))
+        self.assertFalse(set(REFERENCE_HASHES.values()) & set(BOT_HASHES.values()))
+        self.assertEqual(bot_hash("Strategist"), "e9431cdb2b4dbcca")
+        self.assertEqual(_policy_args("opponent", "Strategist"), ["--opponent", "strategist:v1"])
+        self.assertEqual(_policy_args("candidate", "Strategist"),
+                         ["--candidate", "strategist:v1"])
+        expected = {(): ["Random", "Greedy", "OneStep", Path("previous.ts")],
+                    ("--reference", "Strategist"):
+                        ["Random", "Greedy", "OneStep", "Strategist", Path("previous.ts")]}
+        for extra, opponents in expected.items():
+            with TemporaryDirectory() as tmp, patch("tools.ai.ladder.__main__.match") as match:
+                args = ["ladder", "--output", tmp, "evaluate", "milestone.ts", *extra,
+                        "--previous", "previous.ts"]
+                with patch("sys.argv", args):
+                    ladder_main()
+                self.assertEqual([c.args[2] for c in match.call_args_list], opponents)
+        with TemporaryDirectory() as tmp, patch("tools.ai.ladder.__main__.match") as match, \
+                patch("sys.argv", ["ladder", "--output", tmp, "evaluate", "milestone.ts",
+                                   "--reference", "OneStep"]), \
+                patch("sys.stderr"), self.assertRaises(SystemExit):
+            ladder_main()
+        match.assert_not_called()
 
     def test_exact_tokens_stable_ids_and_corruption(self):
         unit = TunedGreedy()
@@ -75,6 +104,17 @@ class WeightTest(unittest.TestCase):
         self.assertEqual(versus["opponent_bot_hash"], BOT_HASHES["Greedy"])
         self.assertEqual(versus["score"], 0.5)
         self.assertEqual(reverse["score"], 0.5)
+        self.assertEqual(versus["terminals"], reverse["terminals"])
+
+    @unittest.skipUnless(os.environ.get("DUEL_AI_RUNNER"), "requires built runner")
+    def test_runner_hashes_and_seat_swaps_for_the_strategist_reference(self):
+        runner = os.environ["DUEL_AI_RUNNER"]
+        with patch.dict(os.environ, DUEL_BOT_SERIAL="1"):
+            versus = evaluate(runner, "Strategist", "Greedy", 1, roots=1)
+            reverse = evaluate(runner, "Greedy", "Strategist", 1, roots=1)
+        self.assertEqual(versus["candidate_bot_hash"], REFERENCE_HASHES["Strategist"])
+        self.assertEqual(reverse["opponent_bot_hash"], REFERENCE_HASHES["Strategist"])
+        self.assertEqual(versus["score"] + reverse["score"], 1)
         self.assertEqual(versus["terminals"], reverse["terminals"])
 
 

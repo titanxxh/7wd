@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .evaluation import evaluate
-from .opponents import BOTS, tuned_opponent
+from .opponents import BOTS, REFERENCE_BOTS, tuned_opponent
 
 
 def emit(path, row):
@@ -40,7 +40,7 @@ def baselines(args):
 
 
 def run_evaluation(args):
-    for opponent in [*BOTS, args.tuned, args.previous]:
+    for opponent in [*BOTS, args.tuned, *args.reference, args.previous]:
         if opponent:
             match(args, args.candidate, opponent)
 
@@ -150,6 +150,9 @@ def main():
     evaluation.add_argument("candidate", type=Path)
     evaluation.add_argument("--previous", type=Path)
     evaluation.add_argument("--tuned", type=tuned_opponent, metavar="s1|PATH")
+    evaluation.add_argument("--reference", action="append", default=[],
+                            choices=sorted(REFERENCE_BOTS),
+                            help="also play an opt-in reference bot (repeatable)")
     evaluation.set_defaults(run=run_evaluation)
     for name, run, games in (("benchmark", benchmark, 2048), ("dry-run", dry_run, 128)):
         command = commands.add_parser(name)

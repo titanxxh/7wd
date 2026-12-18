@@ -101,6 +101,27 @@ class LadderExecutionTest(unittest.TestCase):
                 self.assert_same_episodes([m.episode for m in actual],
                                           [m.episode for m in reference])
 
+    def test_native_strategist_opponent_matches_its_python_bot(self):
+        model, _ = initialize(Schedule(), "cpu")
+        matches = play_matches(model, range(244, 246), "strategist")
+        game = pyspiel.load_game("seven_wonders_duel")
+        bots = [pyspiel.load_bot("duel_strategist", game, seat) for seat in (0, 1)]
+        self.assertEqual([m.learner for m in matches], [0, 1])
+        for match in matches:
+            episode = match.episode
+            self.assertEqual(match.opponent, "strategist")
+            verify(episode, match.learner)
+            state = game.new_initial_state()
+            for action in episode.history:
+                if not state.is_chance_node() and state.current_player() != match.learner:
+                    self.assertEqual(bots[state.current_player()].step(state), action)
+                state.apply_action(action)
+            record = [episode.seed, episode.history, episode.returns, episode.reason,
+                      episode.difference, match.learner, "strategist", None]
+            self.assertEqual(replay(record), replay(record, native=True))
+            with self.assertRaisesRegex(ValueError, "roles"):
+                replay([*record[:5], 1 - match.learner, *record[6:]])
+
     def test_audit_replays_every_chance_and_rejects_truncated_or_illegal_moves(self):
         model, _ = initialize(Schedule(), "cpu")
         episode = play_matches(model, [1320])[0].episode

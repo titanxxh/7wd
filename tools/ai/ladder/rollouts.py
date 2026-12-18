@@ -207,7 +207,7 @@ def _start(game, seeds, opponent, history=None, snapshot=None):
         bots = [pyspiel.load_bot("duel_tuned_greedy", game, p, {"token": opponent.token})
                 for p in (0, 1)]
         opponent = "tuned_greedy"
-    elif opponent in ("greedy", "one_step"):
+    elif opponent in ("greedy", "one_step", "strategist"):
         bots = [pyspiel.load_bot("duel_" + opponent, game, p) for p in (0, 1)]
     elif opponent == "history":
         if history is None or snapshot is None:

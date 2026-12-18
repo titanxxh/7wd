@@ -13,7 +13,8 @@ from .selfplay import REASONS, terminal
 
 def replay(record, actions=False, *, native=False):
     seed, history, rewards, reason, margin, learner, opponent, snapshot = record
-    if opponent not in ("greedy", "one_step", "tuned_greedy", "history", "self") or (
+    if opponent not in ("greedy", "one_step", "strategist", "tuned_greedy", "history",
+                        "self") or (
         learner != (None if opponent == "self" else seed % 2)
         or (snapshot is not None) != (opponent == "history")
     ):

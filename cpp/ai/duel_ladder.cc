@@ -155,7 +155,8 @@ class Batch {
         auto* bot = owners_[seat].cast<Bot*>();
         if (!dynamic_cast<GreedyBot*>(bot) &&
             !dynamic_cast<TunedGreedyBot*>(bot) &&
-            !dynamic_cast<OneStepBot*>(bot)) {
+            !dynamic_cast<OneStepBot*>(bot) &&
+            !dynamic_cast<StrategistBot*>(bot)) {
           throw std::invalid_argument("expected a native ladder bot");
         }
         bots_[seat] = bot;

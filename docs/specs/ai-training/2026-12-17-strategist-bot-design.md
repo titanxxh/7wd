@@ -167,6 +167,14 @@ Anubis 拆奇迹再造、Zeus 撕牌、Turn of Events。Ra 和 Extortion 能偷�
 - canonical bytes 含评估版本 `strategist-eval:v6`、搜索语义、belief、规划 chance 与
   state/action/material/wonder 合同哈希。缓存键用独立的评估标识
   （`search-evaluator\nstrategist-eval:v6` 的哈希）。没有参数，也没有倍率 token。
+- 天梯：作为单独的参考对手接入，不进 `BOTS`、`BOT_HASHES`、`BASELINES`、
+  `rule_groups` 或任何阶段门槛。`opponents.REFERENCE_BOTS` 把名字 `Strategist` 映射到
+  `strategist:v1`，`REFERENCE_HASHES` 固定其策略哈希 `e9431cdb2b4dbcca`，
+  `evaluation.evaluate` 按名字接受它作为候选或对手并校验哈希；
+  `python -m tools.ai.ladder evaluate CANDIDATE --reference Strategist` 只在显式要求时
+  加这一场（排在 `--tuned` 之后、`--previous` 之前）。原生对局批次
+  （`cpp/ai/duel_ladder.cc`）接受 `StrategistBot`，`rollouts` 与 `replay` 接受对手名
+  `strategist`，训练默认的对手组合不变。
 
 ## 验收
 
@@ -179,7 +187,10 @@ Anubis 拆奇迹再造、Zeus 撕牌、Turn of Events。Ra 和 Extortion 能偷�
    Greedy/OneStep 且固定、方法论方向（议院、一时代先手、速胜威胁、科学出路、开牌
    按安全牌精确搜索（共压暗牌的安全牌、翻开的牌放出下一排的明牌）、Astarte 金币；翻转能力：最后一个最宝贵且递减、双方各一个抵消、神学/请神/Anubis/Ra/法令 16/Turn of Events 计入、Property Fraud 只在第一排有明牌时计入、供品只抵一次且可叠加并按最优分配、Ra 按叠加供品判断请得起、Isis 抵消、Ra 受名额约束；开牌之争：两张安全牌共压暗牌即定、只有一方请得起的神不共享、按各自金币精确对抗、联动奇迹翻开的牌自己先挑且争夺继续（一个联动夺走没有联动一方的开牌权，双方各一个时翻完无人开牌，多出的只按持有量计）、被套住的一方拿安全牌等一回合、等待时用安全牌准备 Turn of Events 或 Property Fraud、Curia Julia（包括 Isis 造它）立刻触发未准备的 Turn of Events、翻出的供品与 Zeus 弃掉的暗牌上的供品归行动方、拿完最后一张安全牌后被套住的一方不能建非联动奇迹（Poliorcetics 失金也就不会发生）、Turn of Events 的弃牌立刻翻牌由同一人先挑、最后一个奇迹名额（及对手用神抵消）、第七个奇迹作废的奇迹在 Anubis 腾出名额后也不能再造、Isis 造联动奇迹不交回合、Turn of Events 的触发窗口、手段带来的金币（6 号神、Astarte）、没被套住的一方抢先用 Isis、Turn of Events 的弃牌让 Isis 必须造奇迹、Ra 拿走对手的联动奇迹、Anubis 拆自己的联动奇迹再造、Zeus 撕安全牌不翻转、Zeus 逐张都试（撕后主线长度相同的目标结果不同）、Isis 造的奇迹带来的金币、Hades 与 Zeus 改变弃牌堆从而改变 Isis、Economy 的交易费归对手、可选资源奇迹降低后续奇迹价格、Baal 拿走对手的棕灰牌降低奇迹价格（包括排在第五张的灰牌）、法令 16 下阴谋家价格随争夺中已建议员递增（有 progress 11 时免费）、Poliorcetics 下神与奇迹的盾牌失金、Property Fraud 建走被压着的第一排明牌改变谁开牌；二时代先手选择权：落后/领先 ±4、持平按翻转能力推演谁拿最后一张 ±3（含 Turn of Events 现在或以后弃一或两张、未准备的 Turn of Events、Property Fraud 只在马上能触发且目标不带盾时计入、阴谋结算中的节点、Property Fraud 的建造节点、排在别的节点后面的弃牌、Curia Julia 立刻触发未准备的 Turn of Events、等待付款方案的建造、仍开着的触发窗口）、选择节点保留 ±4）；pyspiel 注册与拒绝参数；`Step` 与 `StepVerbose` 选同一步（两个座位）；只差隐藏信息的
    两个世界决策相同；串行模式下 OneStep 先搜同一局面后，Strategist 的结果与新线程上从空缓存
-   开始的结果一致（覆盖控制期续走的线程内缓存）。
+   开始的结果一致（覆盖控制期续走的线程内缓存）。天梯：参考对手不进规则 bot 表、
+   命令行只在 `--reference` 时加场、哈希固定、runner 交换座位得分互补；原生批次里
+   Strategist 对手的每一步与 pyspiel 单独调用的结果相同，记录可按 Python 与原生两种方式
+   重放。
 
 ## 评测
 

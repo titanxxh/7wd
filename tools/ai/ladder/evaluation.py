@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from .model import compact_cpu_policy
-from .opponents import BOTS, BOT_HASHES, TunedGreedy
+from .opponents import BOTS, BOT_HASHES, REFERENCE_BOTS, REFERENCE_HASHES, TunedGreedy
 
 
 FIRST_ROOT = 202612160000
@@ -79,7 +79,9 @@ def summarize(games, root_count):
 
 
 def bot_hash(name):
-    return name.policy_hash if isinstance(name, TunedGreedy) else BOT_HASHES.get(name)
+    if isinstance(name, TunedGreedy):
+        return name.policy_hash
+    return BOT_HASHES.get(name, REFERENCE_HASHES.get(name))
 
 
 def _policy_args(side, name):
@@ -87,6 +89,8 @@ def _policy_args(side, name):
         return [f"--{side}", name.token]
     if name in BOTS:
         return [f"--{side}", BOTS[name]]
+    if name in REFERENCE_BOTS:
+        return [f"--{side}", REFERENCE_BOTS[name]]
     # Reserve stable sampling streams for current and previous TorchScript policies.
     policy_id = 2026121601 if side == "candidate" else 2026121602
     return [f"--{side}-logits", str(Path(name).resolve()), f"--{side}-id", str(policy_id)]
