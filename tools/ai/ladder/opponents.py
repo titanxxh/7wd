@@ -14,7 +14,7 @@ BOT_HASHES = {
 # Stronger opt-in references. They are never part of BOTS, the archived
 # baselines or any stage gate; select them by name where a caller asks.
 REFERENCE_BOTS = {"Strategist": "strategist:v1"}
-REFERENCE_HASHES = {"Strategist": "e9431cdb2b4dbcca"}
+REFERENCE_HASHES = {"Strategist": "82d144ee5cc3fbdc"}
 MODULES = (
     "immediate_threat", "economy", "military", "science", "politics", "pantheon",
     "conspiracy", "wonders", "tempo", "card_access", "victory_points",
