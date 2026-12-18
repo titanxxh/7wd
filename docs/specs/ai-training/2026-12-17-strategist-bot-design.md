@@ -149,13 +149,17 @@ Anubis 拆奇迹再造、Zeus 撕牌、Turn of Events。Ra 和 Extortion 能偷�
 对手回应之后的局面，选择已经做完，±4 不再出现在叶子上；第一项仍在选择节点上记
 −4。这是视野问题，不改评估。
 
-实现只基于已提交的 HEAD（66768b4）：搜索框架是仓库现有的 OneStep，评估函数全部是
-本文的手写规则，没有任何自动调参或外部调好的权重。为此把 `SearchContext` 的评估改为
-`DuelEvaluator` 接口指针（`duel_heuristic.h`，默认仍指向原 `DuelHeuristic`），并让
-OneStep 的全部子上下文继承它。进程级共享缓存（立即胜检查、Greedy 选择、控制期续走）
-的键在评估器标识非零时混入该标识，所以 Strategist 与 Greedy/OneStep 在同一进程里不会
-共用缓存，而默认评估器的键保持原样。`GreedyBot`、`OneStepBot` 的策略标识不变，纯 HEAD
-二进制与新二进制在同一批对局上的动作序列与双方 verbose trace hash 逐字节一致（见[评测](#评测)）。
+实现基于 develop（bc94265，S2 的执行加速与 Agora 法令金币修正之后）：搜索框架是仓库
+现有的 OneStep，评估函数全部是本文的手写规则，没有任何自动调参或外部调好的权重。
+`SearchContext` 的评估是 `DuelEvaluator` 接口指针（`duel_heuristic.h`，默认指向不带
+倍率的 `DuelHeuristic`），OneStep 的全部子上下文继承它和它的缓存标识 `weights_id`
+（默认 0；TunedGreedy 用自己的策略标识，Strategist 用自己的评估标识）。所有搜索缓存的
+键都含 `weights_id`：进程级共享缓存（立即胜检查、Greedy 选择）、`DUEL_BOT_SERIAL=1`
+下的线程内槽位，以及控制期续走的线程内投影表，所以 Strategist 与 Greedy/OneStep 在
+同一进程、同一线程里都不会共用缓存，默认评估器的键保持原样。`StrategistBot::Step`
+与 OneStep 一样只做选择、不生成 verbose 记录。`GreedyBot`、`OneStepBot` 的策略标识
+不变，纯 develop 二进制与新二进制在同一批对局上的动作序列与双方 verbose trace hash
+逐字节一致（见[评测](#评测)）。
 
 ## 接口与标识
 
@@ -170,10 +174,12 @@ OneStep 的全部子上下文继承它。进程级共享缓存（立即胜检查
    和 OneStep 得分率的 95% 配对 bootstrap 区间下界大于 0.5，且两个座位都至少 0.5。
 2. 迭代只使用 `tune` 根域（31408 起 128 对），不读取 Development、Validation
    或 Test 的结果来改参数。
-3. Greedy、OneStep 的策略标识与对局逐字节不变（对照纯 HEAD 二进制）。
+3. Greedy、OneStep 的策略标识与对局逐字节不变（对照纯 develop 二进制）。
 4. 单测：确定性、拒绝 chance/终局节点、评估对称（含终局与多个时代）、标识不同于
    Greedy/OneStep 且固定、方法论方向（议院、一时代先手、速胜威胁、科学出路、开牌
-   按安全牌精确搜索（共压暗牌的安全牌、翻开的牌放出下一排的明牌）、Astarte 金币；翻转能力：最后一个最宝贵且递减、双方各一个抵消、神学/请神/Anubis/Ra/法令 16/Turn of Events 计入、Property Fraud 只在第一排有明牌时计入、供品只抵一次且可叠加并按最优分配、Ra 按叠加供品判断请得起、Isis 抵消、Ra 受名额约束；开牌之争：两张安全牌共压暗牌即定、只有一方请得起的神不共享、按各自金币精确对抗、联动奇迹翻开的牌自己先挑且争夺继续（一个联动夺走没有联动一方的开牌权，双方各一个时翻完无人开牌，多出的只按持有量计）、被套住的一方拿安全牌等一回合、等待时用安全牌准备 Turn of Events 或 Property Fraud、Curia Julia（包括 Isis 造它）立刻触发未准备的 Turn of Events、翻出的供品与 Zeus 弃掉的暗牌上的供品归行动方、拿完最后一张安全牌后被套住的一方不能建非联动奇迹（Poliorcetics 失金也就不会发生）、Turn of Events 的弃牌立刻翻牌由同一人先挑、最后一个奇迹名额（及对手用神抵消）、第七个奇迹作废的奇迹在 Anubis 腾出名额后也不能再造、Isis 造联动奇迹不交回合、Turn of Events 的触发窗口、手段带来的金币（6 号神、Astarte）、没被套住的一方抢先用 Isis、Turn of Events 的弃牌让 Isis 必须造奇迹、Ra 拿走对手的联动奇迹、Anubis 拆自己的联动奇迹再造、Zeus 撕安全牌不翻转、Zeus 逐张都试（撕后主线长度相同的目标结果不同）、Isis 造的奇迹带来的金币、Hades 与 Zeus 改变弃牌堆从而改变 Isis、Economy 的交易费归对手、可选资源奇迹降低后续奇迹价格、Baal 拿走对手的棕灰牌降低奇迹价格（包括排在第五张的灰牌）、法令 16 下阴谋家价格随争夺中已建议员递增（有 progress 11 时免费）、Poliorcetics 下神与奇迹的盾牌失金、Property Fraud 建走被压着的第一排明牌改变谁开牌；二时代先手选择权：落后/领先 ±4、持平按翻转能力推演谁拿最后一张 ±3（含 Turn of Events 现在或以后弃一或两张、未准备的 Turn of Events、Property Fraud 只在马上能触发且目标不带盾时计入、阴谋结算中的节点、Property Fraud 的建造节点、排在别的节点后面的弃牌、Curia Julia 立刻触发未准备的 Turn of Events、等待付款方案的建造、仍开着的触发窗口）、选择节点保留 ±4）；pyspiel 注册与拒绝参数。
+   按安全牌精确搜索（共压暗牌的安全牌、翻开的牌放出下一排的明牌）、Astarte 金币；翻转能力：最后一个最宝贵且递减、双方各一个抵消、神学/请神/Anubis/Ra/法令 16/Turn of Events 计入、Property Fraud 只在第一排有明牌时计入、供品只抵一次且可叠加并按最优分配、Ra 按叠加供品判断请得起、Isis 抵消、Ra 受名额约束；开牌之争：两张安全牌共压暗牌即定、只有一方请得起的神不共享、按各自金币精确对抗、联动奇迹翻开的牌自己先挑且争夺继续（一个联动夺走没有联动一方的开牌权，双方各一个时翻完无人开牌，多出的只按持有量计）、被套住的一方拿安全牌等一回合、等待时用安全牌准备 Turn of Events 或 Property Fraud、Curia Julia（包括 Isis 造它）立刻触发未准备的 Turn of Events、翻出的供品与 Zeus 弃掉的暗牌上的供品归行动方、拿完最后一张安全牌后被套住的一方不能建非联动奇迹（Poliorcetics 失金也就不会发生）、Turn of Events 的弃牌立刻翻牌由同一人先挑、最后一个奇迹名额（及对手用神抵消）、第七个奇迹作废的奇迹在 Anubis 腾出名额后也不能再造、Isis 造联动奇迹不交回合、Turn of Events 的触发窗口、手段带来的金币（6 号神、Astarte）、没被套住的一方抢先用 Isis、Turn of Events 的弃牌让 Isis 必须造奇迹、Ra 拿走对手的联动奇迹、Anubis 拆自己的联动奇迹再造、Zeus 撕安全牌不翻转、Zeus 逐张都试（撕后主线长度相同的目标结果不同）、Isis 造的奇迹带来的金币、Hades 与 Zeus 改变弃牌堆从而改变 Isis、Economy 的交易费归对手、可选资源奇迹降低后续奇迹价格、Baal 拿走对手的棕灰牌降低奇迹价格（包括排在第五张的灰牌）、法令 16 下阴谋家价格随争夺中已建议员递增（有 progress 11 时免费）、Poliorcetics 下神与奇迹的盾牌失金、Property Fraud 建走被压着的第一排明牌改变谁开牌；二时代先手选择权：落后/领先 ±4、持平按翻转能力推演谁拿最后一张 ±3（含 Turn of Events 现在或以后弃一或两张、未准备的 Turn of Events、Property Fraud 只在马上能触发且目标不带盾时计入、阴谋结算中的节点、Property Fraud 的建造节点、排在别的节点后面的弃牌、Curia Julia 立刻触发未准备的 Turn of Events、等待付款方案的建造、仍开着的触发窗口）、选择节点保留 ±4）；pyspiel 注册与拒绝参数；`Step` 与 `StepVerbose` 选同一步（两个座位）；只差隐藏信息的
+   两个世界决策相同；串行模式下 OneStep 先搜同一局面后，Strategist 的结果与新线程上从空缓存
+   开始的结果一致（覆盖控制期续走的线程内缓存）。
 
 ## 评测
 

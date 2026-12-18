@@ -19,7 +19,7 @@ class RegistrationTest(unittest.TestCase):
                         *(token.replace("1000", v, 1) for v in ("0", "+1", "01", "-1", "8001", "nan"))):
             with self.subTest(token=invalid), self.assertRaises(ValueError):
                 pyspiel.load_bot(name, game, 0, {"token": invalid})
-        for fixed in ("duel_greedy", "duel_one_step"):
+        for fixed in ("duel_greedy", "duel_one_step", "duel_strategist"):
             with self.assertRaises(ValueError):
                 pyspiel.load_bot(fixed, game, 0, {"token": token})
 

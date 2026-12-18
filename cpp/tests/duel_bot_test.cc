@@ -3813,6 +3813,45 @@ void CheckStrategistCacheIsolation(
   Check(PredictedResponses(one_step_second.second) !=
         PredictedResponses(strategist_first.second));
   Check(strategist.StepAllActionsVerbose(*second) == strategist_first);
+
+  // Serial bots keep every search cache on the calling thread: OneStep
+  // searches a fresh state there first, and the Strategist must still match
+  // its own search of the same state on a new thread, whose thread-local
+  // caches start empty.
+  // The fixture worlds reach Greedy continuations inside control periods.
+  const auto serial_states = [&] {
+    std::vector<std::unique_ptr<duel::DuelState>> states;
+    states.push_back(fresh(0, {10, 15, 19, 23, 3}));
+    for (const testing::DuelSubgameFixture& fixture :
+         {testing::BuildAgeThreeHiddenBuildingFixture(game),
+          testing::BuildPrivateConspiracyFixture(game),
+          testing::BuildPantheonPrivateSelectionFixture(game),
+          testing::BuildAgoraSenateEndgameFixture(game)}) {
+      states.push_back(testing::ReplayFixtureWorld(
+          game, fixture.counterfactuals.front().provenance[0]));
+    }
+    return states;
+  };
+  const std::vector<std::unique_ptr<duel::DuelState>> serial =
+      serial_states();
+  const std::vector<std::unique_ptr<duel::DuelState>> clean =
+      serial_states();
+  for (std::size_t index = 0; index < serial.size(); ++index) {
+    Check(setenv("DUEL_BOT_SERIAL", "1", 1) == 0);
+    static_cast<void>(one_step.StepAllActionsVerbose(*serial[index]));
+    const auto strategist_serial =
+        strategist.StepAllActionsVerbose(*serial[index]);
+    const open_spiel::Action strategist_step =
+        strategist.Step(*serial[index]);
+    Check(unsetenv("DUEL_BOT_SERIAL") == 0);
+    Check(strategist_step == strategist_serial.first);
+    std::pair<open_spiel::Action, std::string> reference;
+    std::thread([&] {
+      duel::StrategistBot fresh_bot;
+      reference = fresh_bot.StepAllActionsVerbose(*clean[index]);
+    }).join();
+    Check(reference == strategist_serial);
+  }
 }
 
 int main(int argc, char **argv) {
@@ -4163,6 +4202,9 @@ int main(int argc, char **argv) {
   Check(scaled_bot.Step(*second_seat) ==
         scaled_bot.StepVerbose(*second_seat).first);
   Check(one_step.Step(*second_seat) == one_step.StepVerbose(*second_seat).first);
+  duel::StrategistBot seat_strategist;
+  Check(seat_strategist.Step(*second_seat) ==
+        seat_strategist.StepVerbose(*second_seat).first);
 
   auto one_step_builder = TurnBuilder(game, 0, 1);
   one_step_builder
@@ -4783,6 +4825,9 @@ int main(int argc, char **argv) {
             one_step.StepVerbose(*hidden_right));
       Check(one_step.StepAllActionsVerbose(*hidden_left) ==
             one_step.StepAllActionsVerbose(*hidden_right));
+      duel::StrategistBot hidden_strategist;
+      Check(hidden_strategist.StepAllActionsVerbose(*hidden_left) ==
+            hidden_strategist.StepAllActionsVerbose(*hidden_right));
     }
   }
 
