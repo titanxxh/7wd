@@ -1,6 +1,7 @@
 """Training-only terminal targets for the S2 checkpoint trials."""
 
 import math
+import random
 import shutil
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import pyspiel
 import torch
 
 from tools.ai.ladder import optimization, progress, selfplay, train
@@ -34,6 +36,47 @@ def match(seed, reason, returns, difference, seats=(0, 0, 1), learner=None):
 
 
 class TerminalLabelsTest(unittest.TestCase):
+    def test_swap_gives_both_seats_science_and_an_unscored_draw(self):
+        # S3b training deal. Rebuild all chance events from S2's deal stream.
+        moves = iter([
+            3, 8, 4, 9, 6, 15, 34, 36, 35, 22, 1419, 182, 101, 2325,
+            3822, 1873, 334, 1916, 551, 2276, 2293, 4403, 1913, 18, 183, 31, 25, 33,
+            20, 1887, 184, 21, 1882, 37, 19, 120, 374, 40, 32, 23, 118, 17,
+            53, 1663, 51, 54, 45, 153, 1958, 2104, 152, 138, 56, 48, 1982, 2078,
+            2261, 2019, 1806, 154, 52, 1659, 49, 103, 2326, 2340, 2344, 57, 99, 2326,
+            2338, 2344, 41, 189, 149, 876, 1788, 1974, 2153, 137, 43, 2740, 100, 2326,
+            2335, 2343, 55, 3585, 16, 3809, 3820, 3839, 3828, 76, 3812, 976, 1676, 70,
+            193, 173, 168, 71, 1170, 3734, 171, 2029, 2225, 69, 1666, 187, 67, 3814,
+            4305,
+        ])
+        game = match(2026124885785, 5, [0, 0], 11, seats=(0, 1))
+        ep = game.episode
+        rng = random.Random(ep.seed)
+        state = pyspiel.load_game("seven_wonders_duel").new_initial_state()
+        while not state.is_terminal():
+            action = rng.choice(state.chance_outcomes())[0] if state.is_chance_node() else next(moves)
+            self.assertIn(action, state.legal_actions())
+            state.apply_action(action)
+        self.assertIsNone(next(moves, None))
+        self.assertEqual(selfplay.terminal(state), ([0, 0], 5, 11))
+        ep.history = state.history()
+        for heads, draw in ((TerminalHeads(), 4), (TerminalHeads(True, True), 8)):
+            self.assertEqual(selfplay.terminal_labels(ep, heads), ((draw, draw), (11, -11), False))
+            with self.assertRaises(ValueError):
+                selfplay.terminal_labels(replace(ep, difference=-11), heads)
+        model, adam = train.initialize(train.Schedule(), "cpu", heads=TerminalHeads(True, True))
+        batch, _ = optimization.tensors([game], model)
+        self.assertEqual(batch[-1].tolist(), [False, False])
+        with torch.no_grad():
+            for layer in (model.policy.policy, model.policy.value):
+                layer.weight.zero_()
+                layer.bias.zero_()
+        stats = optimization.optimize(model, adam, [game], 115, epochs=1)
+        self.assertEqual(stats["margin"], 0)
+        self.assertEqual(stats["margin_valid_rows"], 0)
+        self.assertEqual(stats["margin_valid_fraction"], 0)
+        self.assertIsNone(stats["margin_valid_ce"])
+
     def test_both_winners_each_reason_and_draw_by_decision_seat(self):
         games = []
         outcomes, original, margins, valid = [], [], [], []

@@ -1,6 +1,8 @@
 """Training targets derived from finished games only, never policy inputs."""
 
+import json
 import math
+import random
 from typing import NamedTuple
 
 import torch
@@ -8,7 +10,6 @@ import torch
 
 # DuelState::TerminalReason values in state format 11.
 REASONS = (None, "military", "science", "political", "civilian", "draw")
-SCORING_REASONS = (4, 5)
 
 
 class TerminalHeads(NamedTuple):
@@ -22,6 +23,31 @@ class TerminalHeads(NamedTuple):
         return tuple(f"{r}_{result}" for r in REASONS[1:5] for result in ("win", "loss")) + ("draw",)
 
 
+def _scoring_draw(episode):
+    # A swap can give both players their sixth symbol simultaneously. The
+    # engine also calls this a draw, but the displayed scores need not tie.
+    if not episode.history:
+        if episode.difference:
+            raise ValueError("inconsistent scoring draw")
+        return True
+    import pyspiel
+    from .rollouts import _ladder
+
+    state = pyspiel.load_game("seven_wonders_duel").new_initial_state()
+    _ladder.replay(state, episode.history, random.Random(episode.seed)._randbelow)
+    if not state.is_terminal() or state.returns() != [0, 0]:
+        raise ValueError("inconsistent draw history")
+    view = json.loads(state.observation_string(0))
+    left, right = players = view["referee_players"]
+    if view["terminal"][0] != 5 or left["score_total"] - right["score_total"] != episode.difference:
+        raise ValueError("inconsistent draw labels")
+    if all(p["science_symbols"] >= 6 for p in players):
+        return False
+    if episode.difference:
+        raise ValueError("inconsistent scoring draw")
+    return True
+
+
 def terminal_labels(episode, heads, learner=None):
     """Return outcome and signed score by seat, plus eligibility for the margin loss."""
     reason, returns, score = episode.reason, tuple(episode.returns), episode.difference
@@ -29,9 +55,11 @@ def terminal_labels(episode, heads, learner=None):
         raise ValueError("unknown terminal reason")
     if type(score) is not int:
         raise ValueError("expected an integer score difference")
+    scoring = reason == 4
     if reason == 5:
-        if returns != (0, 0) or score != 0:
-            raise ValueError("inconsistent scoring draw")
+        if returns != (0, 0):
+            raise ValueError("inconsistent draw returns")
+        scoring = _scoring_draw(episode)
     elif returns not in ((-1, 1), (1, -1)) or (reason == 4 and score * returns[0] < 0):
         raise ValueError("inconsistent terminal returns")
     if learner is not None and (type(learner) is not int or learner not in (0, 1)):
@@ -45,7 +73,7 @@ def terminal_labels(episode, heads, learner=None):
         outcomes = tuple(2 * (reason - 1) + int(r < 0) for r in returns)
     else:
         outcomes = (reason - 1, reason - 1)
-    return outcomes, (score, -score), reason in SCORING_REASONS
+    return outcomes, (score, -score), scoring
 
 
 def reason_probabilities(logits):

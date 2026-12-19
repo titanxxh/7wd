@@ -181,8 +181,8 @@ def verify_tree(root, row, network):
 class NetworkCheck:
     """Compare the recorded compact GPU rows with both full-mask exports."""
 
-    def __init__(self, device):
-        self.exports = [torch.jit.load(str(FROZEN / ACTOR), map_location=where).eval()
+    def __init__(self, device, actor=FROZEN / ACTOR):
+        self.exports = [torch.jit.load(str(actor), map_location=where).eval()
                         for where in dict.fromkeys(["cpu", str(device)])]
         self.inputs = []
         self.max_error = [0., 0.]
@@ -299,10 +299,10 @@ def replay(game, rowset, policies, network, probes, counts, all_roots=False):
     counts["games"] += 1
 
 
-def audit(directory, deals, policies, network, *, all_roots=False):
+def audit(directory, deals, policies, network, *, all_roots=False, actor=DIGEST, version=VERSION):
     start = time.monotonic()
     run = json.loads((directory / "run.json").read_text())
-    check(run["actor"] == DIGEST and run["version"] == VERSION
+    check(run["actor"] == actor and run["version"] == version
           and run["policies"] == list(policies) and run["games"] == len(deals)
           and run["trajectory_sha256"] == sha256(directory / "games.jsonl")
           and run["timing_sha256"] == sha256(directory / "timing.jsonl"),

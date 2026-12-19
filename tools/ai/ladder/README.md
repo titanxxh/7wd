@@ -370,3 +370,62 @@ sha256sum --quiet -c artifacts/restart-s1/milestone.sha256 artifacts/restart-s2/
   `audit.json` 记录独立重放、抽检和轨迹摘要。每组评测另存 `paired.json`。
 - `diagnosis/` 保留旧题来源哈希、每次实走、逐题统计和主比较的收尾机会。
   每题的 32 次重复共享开局，两面共用策略随机字。诊断结束即停，S3b 另行评审。
+
+## S3b 搜索训练与纯 PPO 对照
+
+按[训练方案](../../../docs/specs/ai-training/2026-12-16-restart-fast-selfplay-ladder.md#s3b-搜索训练与纯-ppo-对照)
+从只读 704 分出两组。首轮已在评审点停止，详见[运行记录](../../../docs/reports/ai-training/restart-log.md#s3b-搜索训练与纯-ppo-对照)。
+在保留首轮产物的机器上，只读核验用下面的命令。耗时取决于磁盘读取速度。
+
+```sh
+(cd artifacts/restart-s3/s3b && sha256sum --quiet -c evidence.sha256)
+```
+
+以下是新运行的完整顺序。先核对 S1、S2 里程碑和 S3a 证据。沿用上文的 Release 构建、
+DGX 容器与独立输出目录。小试目录须为新路径，正式两组使用同一份小试证明。
+
+```sh
+export DUEL_DGX_OUTPUT_DIR="$PWD/artifacts/restart-s3"
+export DUEL_DGX_CPUSET=0-3,5-13,15-19
+dgx=tools/ai/run_ladder_dgx.sh
+pilot=/out/s3b/checks/pilot-03
+"$dgx" python -B -m tools.ai.ladder.s3b pilot --pilot "$pilot"
+"$dgx" python -B -m tools.ai.ladder.s3b audit --pilot "$pilot" --jobs 2
+```
+
+小试分别检查两组从第一批恢复后，第二批的逐局轨迹、权重和 Adam 是否与连续运行一致。
+完整测试通过且机器空闲后按下面顺序执行。一组达到终点并正常退出后再启动下一组。
+
+```sh
+"$dgx" python -B -m tools.ai.ladder.s3b search --pilot "$pilot"
+"$dgx" python -B -m tools.ai.ladder.s3b ppo --pilot "$pilot"
+"$dgx" python -B -m tools.ai.ladder.s3b lock
+"$dgx" python -B -m tools.ai.ladder.s3b speed
+```
+
+- 输出位于 `$DUEL_DGX_OUTPUT_DIR/s3b`。训练时创建其中的空文件 `pause` 可在完整批次
+  边界暂停。协调好空档后移走该文件，重新执行相应组的命令即可续跑。不要重建小试。
+- 每组的五位数字目录是完整更新。轨迹、模型、优化器和每十六次追加的历史快照写完后
+  一起发布。异常中断的 `.pending-*` 保留现场，不计入进度。若检测到外部负载平均超过
+  4 核，保留 `.loaded-*` 并停止。空闲后重跑同一批，核对轨迹、权重和 Adam 再计时。
+- `review/locked.json` 记录搜索组终点、纯 PPO 等局数和等时间终点及跨过预算的时差。
+  `speed` 单独复测搜索组终点的双边搜索吞吐。此后不用独占机器，复核与评测可按负载调低
+  `--jobs`。重放失败先检查原始分片，保留失败记录，不继续判定。
+- `speed` 和 `transfer` 会新建各自的输出目录。下方命令会写复核结果，勿对已归档的
+  首轮目录重复执行。首轮锁定后补齐了断点校验对 `terminal_heads.py` 的覆盖，修正了
+  可选分差头的统计和批量采样接口对错误参数的处理。原运行保留当时的源码清单，
+  旧断点与新训练代码不混用。
+
+```sh
+"$dgx" python -B -m tools.ai.ladder.s3b verify-speed
+"$dgx" python -B -m tools.ai.ladder.s3b audit --jobs 12
+"$dgx" python -B -m tools.ai.ladder.s3b evaluate --jobs 18
+"$dgx" python -B -m tools.ai.ladder.s3b review --jobs 12
+"$dgx" python -B -m tools.ai.ladder.s3b transfer --jobs 12
+```
+
+`audit` 独立重放训练轨迹并核对搜索目标和实际送入优化器的各列。`review` 逐局复算
+Development 动作、统计和配对差值，逐题计算裸网络概率，结果在 `review/result.json`。
+`transfer` 从独立发牌取 512 局，只比较最后一批的教师、监督分布和学生，不更新权重。
+它的两个防守指标只统计至少有一种安全弃法和一种可被对手按所定义的短路线取胜的弃法，
+且弃牌后直接交给对方决策的局面。这里的安全仅针对指定短路线。

@@ -11,7 +11,7 @@ import torch
 from .model import advantages, capture_stream, gb10_runtime, objective
 from .rollouts import Features, _ladder, feature_buffer
 from .selfplay import REASONS, verify
-from .terminal_heads import SCORING_REASONS, margin_metrics, terminal_labels
+from .terminal_heads import margin_metrics, terminal_labels
 
 
 def summarize(matches):
@@ -255,7 +255,9 @@ def optimize(model, optimizer, matches, seed, epochs=4, minibatch=4096, cache=No
     ):
         raise ValueError("non-finite optimizer result")
     if model.policy.terminal_heads.scoring_margin:
-        valid = sum(len(m.episode.decisions) for m in matches if m.episode.reason in SCORING_REASONS)
+        # Use exactly the mask seen by the loss. A simultaneous science draw
+        # shares the terminal reason with a scored draw.
+        valid = int(batch[-1].sum().item())
         means.update(margin_metrics(means["margin"], valid, count))
     return {
         **diagnostics, "decisions": count, "max_ratio_error": maximum.item(), **means,

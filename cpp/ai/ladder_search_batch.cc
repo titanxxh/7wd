@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <barrier>
+#include <bit>
 #include <chrono>
 #include <exception>
 #include <functional>
@@ -135,7 +136,67 @@ Json Record(const ladder::Decision& d, bool enabled) {
   return row;
 }
 
-enum class Mode { kBare, kSearch, kStrategist };
+// Keep real-game sampling separate from the information-set search. Neither
+// the deal stream nor the final labels are accessible to a simulation.
+struct Training {
+  struct Example {
+    explicit Example(const DuelState& state, const ladder::Decision& d)
+        : observation(kObservationTensorSize), seat(d.root.player),
+          legal(d.root.legal), logits(d.root.logits), target(d.target),
+          visits(d.root.visits), win(!d.wins.empty()) {
+      state.ObservationTensor(seat, {observation.data(), observation.size()});
+    }
+
+    std::vector<float> observation;
+    Player seat;
+    std::vector<Action> legal;
+    ladder::Scores logits, target;
+    std::vector<int> visits;
+    bool win;
+  };
+
+  Training(std::string bytes, const std::string& token)
+      : bytes(std::move(bytes)), name(token) {
+    if (token == "greedy") {
+      bot = std::make_unique<GreedyBot>();
+    } else if (token == "one_step") {
+      bot = std::make_unique<OneStepBot>();
+    } else if (token.starts_with(kTunedGreedyPrefix)) {
+      bot = std::make_unique<TunedGreedyBot>(token);
+      name = "tuned_greedy";
+    } else if (token != "self" && token != "history") {
+      throw std::invalid_argument("unknown S3b opponent");
+    }
+  }
+
+  // Python Random(seed).randbytes(4 * n) stores consecutive getrandbits(32)
+  // draws little-endian. Use exactly the high bits and rejection of
+  // _randbelow, including its draw for a one-element chance outcome.
+  Action Chance(const DuelState& state) {
+    const auto outcomes = state.ChanceOutcomes();
+    const auto n = outcomes.size();
+    if (!n || n > UINT32_MAX) throw std::logic_error("invalid chance node");
+    for (;;) {
+      if (offset + 4 > bytes.size()) {
+        throw std::runtime_error("exhausted real chance stream");
+      }
+      std::uint32_t word = 0;
+      for (int i = 0; i < 4; ++i) {
+        word |= std::uint32_t{static_cast<unsigned char>(bytes[offset++])} << (8 * i);
+      }
+      const auto slot = word >> (32 - std::bit_width(n));
+      if (slot < n) return outcomes[slot].first;
+    }
+  }
+
+  std::string bytes, name;
+  std::size_t offset = 0;
+  std::unique_ptr<Bot> bot;
+  std::vector<Example> examples;
+  int difference = 0;
+};
+
+enum class Mode { kBare, kSearch, kStrategist, kRule };
 
 Mode ParseMode(const std::string& mode) {
   if (mode == "bare") return Mode::kBare;
@@ -179,6 +240,9 @@ struct Lane {
       const auto& d = search->Result();
       const auto start = Clock::now();
       const auto row = Record(d, mode == Mode::kSearch);
+      if (training && mode == Mode::kSearch) {
+        training->examples.emplace_back(state, d);
+      }
       write_ns += Elapsed(start);
       Save(row);
       if (!d.trials.empty()) saved.at(d.root.player) = true;
@@ -189,15 +253,16 @@ struct Lane {
     }
     while (!state.IsTerminal()) {
       if (state.IsChanceNode()) {
-        Play(ladder::RealChance(state, seed));
+        Play(training ? training->Chance(state) : ladder::RealChance(state, seed));
         continue;
       }
       const Player p = state.CurrentPlayer();
       begin = Clock::now();
       mode = p == seat ? candidate : opponent;
-      if (mode == Mode::kStrategist) {
-        const auto a = bot.Step(state);
-        Save({{"player", p}, {"action", a}, {"kind", "strategist"},
+      if (mode == Mode::kStrategist || mode == Mode::kRule) {
+        const auto a = training ? training->bot->Step(state) : bot.Step(state);
+        Save({{"player", p}, {"action", a},
+              {"kind", training ? training->name : "strategist"},
               {"legal", state.LegalActionList()}});
         if (single) return;
         Play(a);
@@ -225,6 +290,11 @@ struct Lane {
           scores[1 - seat].at("score_total").get<int>();
       game["winner"] = state.Terminal().winner;
       game["terminal_reason"] = Reason(state.Terminal().reason);
+      if (training) {
+        training->difference = scores[0].at("score_total").get<int>() -
+                               scores[1].at("score_total").get<int>();
+        game["opponent"] = training->name;
+      }
     }
     const auto header = game.dump();
     output = header.substr(0, header.size() - 1) + ",\"rows\":[" +
@@ -238,6 +308,7 @@ struct Lane {
   bool single, audit;
   ladder::Metrics metrics;
   std::unique_ptr<ladder::Search> search;
+  std::unique_ptr<Training> training;
   StrategistBot bot;
   std::array<bool, 2> saved{};
   std::vector<std::pair<Player, Action>> transcript;
@@ -264,6 +335,82 @@ class SearchBatch {
           ParseMode(candidate), ParseMode(opponent), single, audit);
       active_.push_back(&lane);
     }
+  }
+
+  void Train(const std::vector<std::string>& chance,
+             const std::vector<std::string>& opponents) {
+    if (width_ || active_.empty() || lanes_.front().training ||
+        lanes_.front().single || lanes_.front().candidate != Mode::kSearch ||
+        opponents.size() != lanes_.size() || chance.size() != lanes_.size()) {
+      throw std::invalid_argument("invalid training lanes");
+    }
+    // A malformed token can throw during bot construction. Publish the
+    // configuration only after every lane has passed validation.
+    std::vector<std::unique_ptr<Training>> prepared;
+    prepared.reserve(lanes_.size());
+    for (std::size_t i = 0; i < lanes_.size(); ++i) {
+      const auto& l = lanes_[i];
+      if (l.seed % 2 != l.seat || !l.state.History().empty()) {
+        throw std::invalid_argument("wrong training seat or initial state");
+      }
+      prepared.push_back(std::make_unique<Training>(chance[i], opponents[i]));
+    }
+    for (std::size_t i = 0; i < lanes_.size(); ++i) {
+      auto& l = lanes_[i];
+      l.training = std::move(prepared[i]);
+      l.opponent = l.training->bot ? Mode::kRule :
+                   opponents[i] == "self" ? Mode::kSearch : Mode::kBare;
+    }
+  }
+
+  // Only the real historical player's root is evaluated by its snapshot.
+  // All leaves in a learner's search use the same frozen current network.
+  std::vector<int> Historical() const {
+    std::vector<int> rows;
+    for (int i = 0; i < active_.size(); ++i) {
+      if (active_[i]->mode == Mode::kBare) rows.push_back(i);
+    }
+    return rows;
+  }
+
+  py::tuple Examples() const {
+    if (!active_.empty() || !lanes_.front().training) {
+      throw std::logic_error("unfinished or non-training batch");
+    }
+    py::ssize_t count = 0, width = 0;
+    for (const auto& l : lanes_) {
+      count += l.training->examples.size();
+      for (const auto& e : l.training->examples) {
+        width = std::max(width, py::ssize_t(e.legal.size()));
+      }
+    }
+    Floats obs({count, py::ssize_t(kObservationTensorSize)});
+    Ids ids({count, width}), labels({count, py::ssize_t(6)});
+    Floats logits({count, width}), target({count, width}), visits({count, width});
+    std::fill_n(ids.mutable_data(), ids.size(), -1);
+    for (Floats* matrix : {&logits, &target, &visits}) {
+      std::fill_n(matrix->mutable_data(), matrix->size(), 0);
+    }
+    py::ssize_t i = 0;
+    for (const auto& l : lanes_) {
+      const auto returns = l.state.Returns();
+      for (const auto& e : l.training->examples) {
+        std::copy(e.observation.begin(), e.observation.end(), obs.mutable_data(i));
+        std::copy(e.legal.begin(), e.legal.end(), ids.mutable_data(i));
+        std::copy(e.logits.begin(), e.logits.end(), logits.mutable_data(i));
+        std::copy(e.target.begin(), e.target.end(), target.mutable_data(i));
+        std::copy(e.visits.begin(), e.visits.end(), visits.mutable_data(i));
+        auto* label = labels.mutable_data(i);
+        label[0] = l.seed;
+        label[1] = e.seat;
+        label[2] = static_cast<int>(returns[e.seat]);
+        label[3] = static_cast<int>(l.state.Terminal().reason);
+        label[4] = (1 - 2 * e.seat) * l.training->difference;
+        label[5] = e.win;
+        ++i;
+      }
+    }
+    return py::make_tuple(obs, ids, logits, target, visits, labels);
   }
 
   py::object Step(py::object prediction) {
@@ -390,6 +537,9 @@ void RegisterLadderSearch(py::module_& module) {
       .def(py::init<py::list, const std::vector<std::uint64_t>&,
                     const std::vector<Player>&, const std::string&,
                     const std::string&, int, bool, bool>())
+      .def("train", &SearchBatch::Train)
+      .def("historical", &SearchBatch::Historical)
+      .def("examples", &SearchBatch::Examples)
       .def("step", &SearchBatch::Step)
       .def("finish", &SearchBatch::Finish);
   module.def("strategist_hash", [] { return std::string(StrategistPolicyHash()); });

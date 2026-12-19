@@ -81,7 +81,7 @@ class Runner:
                              (policy, policy), single=True)
         return [json.loads(line)["rows"][0] for line in raw]
 
-    def play(self, directory, deals, width, policies, *, audit=False):
+    def play(self, directory, deals, width, policies, *, audit=False, actor=DIGEST, version=VERSION):
         """Time from state initialization through the final device and disk sync."""
         check(deals and width >= 1, "empty batch")
         directory.mkdir(parents=True, exist_ok=False)
@@ -124,7 +124,7 @@ class Runner:
         total_rows = sum(k * n for k, n in widths.items())
         check(times["queued_rows"] == total_rows, "missing inference queue timing")
         report = {
-            "version": VERSION, "actor": DIGEST, "policies": policies,
+            "version": version, "actor": actor, "policies": policies,
             "strategist": STRATEGIST if "strategist" in policies else None,
             "audit": audit, "games": len(deals), "jobs": self.jobs,
             "width": width, "widths": dict(widths),
