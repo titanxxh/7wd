@@ -39,6 +39,7 @@ target_sources(
   pyspiel
   PRIVATE
     cpp/ai/duel_ladder.cc
+    cpp/ai/ladder_viewer.cc
     cpp/ai/ladder_search.cc
     cpp/ai/political_reply.cc
     cpp/ai/ladder_search_batch.cc

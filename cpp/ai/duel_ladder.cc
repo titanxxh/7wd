@@ -271,6 +271,7 @@ class Batch {
 
 PYBIND11_MODULE(_duel_ladder, module) {
   RegisterLadderSearch(module);
+  RegisterViewerRules(module);
   module.def("replay", &Replay);
   module.def("pack_actions", &PackActions);
   py::class_<Batch>(module, "Batch")

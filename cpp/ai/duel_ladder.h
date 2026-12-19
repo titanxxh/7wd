@@ -12,6 +12,7 @@
 namespace open_spiel::seven_wonders_duel {
 
 void RegisterLadderSearch(pybind11::module_& module);
+void RegisterViewerRules(pybind11::module_& module);
 
 // Assign the unknown cards to the first unused slots in projection order.
 // Read identities only from the acting player's already-redacted tensor.
