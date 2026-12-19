@@ -10,6 +10,7 @@
 #include <exception>
 #include <future>
 #include <iomanip>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -293,12 +294,21 @@ bool CanStartImmediateWin(const DuelState& state, Action action) {
   return true;
 }
 
+// A Strategist control period does not stop at its own player's
+// start-player choice: the greedy continuation makes that choice and play
+// goes on. Every other bot's control period stops there.
+bool ContinuesThroughOwnStartChoice(const SearchContext& context) {
+  return dynamic_cast<const StrategistEvaluator*>(context.evaluator) !=
+         nullptr;
+}
+
 void ResolveControlPeriod(DuelState& state, Player player,
                           Action root_action, std::uint64_t world_id,
                           std::uint64_t knowledge_hash,
                           std::uint64_t remaining_depth,
                           SearchContext& context) {
   ScopedThreatSuppression suppression(context);
+  const bool through_start_choice = ContinuesThroughOwnStartChoice(context);
   for (std::uint64_t depth = 0; depth < remaining_depth; ++depth) {
     if (state.IsTerminal()) return;
     Action action;
@@ -307,7 +317,7 @@ void ResolveControlPeriod(DuelState& state, Player player,
           state, knowledge_hash, root_action, world_id, depth);
     } else {
       if (state.CurrentPlayer() != player ||
-          IsStartPlayerDecision(state)) {
+          (IsStartPlayerDecision(state) && !through_start_choice)) {
         return;
       }
       const auto& legal = state.LegalActionList();
@@ -2512,19 +2522,38 @@ std::pair<Action, std::string> DescribeOneStepDecision(
   return {best_action, detail.dump()};
 }
 
+// The Strategist's end-of-age search: with at most this many cards left in
+// Age I or in Age III, every root action is searched to the end of the age
+// in this many belief worlds, within this many nodes in all.
+constexpr int kEndOfAgeCardsAgeOne = 6;
+constexpr int kEndOfAgeCardsAgeThree = 6;
+constexpr std::size_t kEndOfAgeWorlds = 8;
+constexpr std::uint64_t kEndOfAgeNodeCap = 60000;
+
 std::string StrategistCanonicalBytes() {
+  // The end-of-age lines below spell out these values.
+  static_assert(kEndOfAgeCardsAgeOne == 6 && kEndOfAgeCardsAgeThree == 6 &&
+                kEndOfAgeWorlds == 8 && kEndOfAgeNodeCap == 60000);
   return std::string(
              "strategist:v1\n"
              "search=one-step-root-plus-response-v1\n"
              "evaluator=") +
          std::string(StrategistEvaluator::kVersion) +
          "\nroot-belief-worlds=16\nroot-actions=all\n"
+         "control-period=through-own-start-choice\n"
          "response=canonical-world-greedy-rollout-v1\n"
          "response-evaluator=same\n"
          "response-belief-worlds=1\n"
          "response-second-order-threats=0\n"
          "response-control-period=complete\n"
          "continuation=canonical-node-greedy-v1\n"
+         "end-of-age-search=alpha-beta-v1\n"
+         "end-of-age-cards-left=age-1:6,age-3:6\n"
+         "end-of-age-belief-worlds=8\n"
+         "end-of-age-node-cap=60000\n"
+         "end-of-age-branching=turns-and-conspiracy-triggers\n"
+         "end-of-age-chance=mix64-single-sample-v1\n"
+         "end-of-age-override=within-best-tactical-rank\n"
          "planning-chance=splitmix64-v1\n"
          "belief=conditioned-determinization-v2\n"
          "state=" +
@@ -2548,6 +2577,246 @@ SearchContext StrategistContext(const StrategistEvaluator& evaluator) {
   context.evaluator = &evaluator;
   context.weights_id = weights_id;
   return context;
+}
+
+// End-of-age alpha-beta search for the Strategist. Near the end of Age I or
+// Age III, every root action is searched to the end of the age (terminal,
+// the next age, or the start-player choice) in kEndOfAgeWorlds belief
+// worlds. Both players branch at their turns and at conspiracy triggers;
+// other sub-decisions are played greedily by the actor's own evaluation;
+// chance is one deterministic sample per path. Leaves are the Strategist's
+// total for the root player. Over the node cap the one-step choice stands.
+//
+// The chance salts (here and in SearchToEndOfAge) and the settle guard are
+// part of the policy: they fix which outcome each path samples and how far
+// a sub-decision chain is settled. Changing any of them changes play and
+// needs new end-of-age-chance or end-of-age-search tags in
+// StrategistCanonicalBytes.
+struct EndOfAgeSearch {
+  // Sub-decision and chance steps settled before a node is searched.
+  static constexpr int kSettleGuard = 400;
+
+  const StrategistEvaluator* evaluator = nullptr;
+  Player root = 0;
+  int root_age = 1;
+  std::uint64_t nodes = 0;
+  std::uint64_t cap = 0;
+  bool aborted = false;
+
+  // The SplitMix64 finalizer.
+  static std::uint64_t Mix(std::uint64_t x) {
+    x += 0x9e3779b97f4a7c15ULL;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+  }
+  static bool IsBranch(NodeKind kind) {
+    return kind == NodeKind::kPlayerTurn ||
+           kind == NodeKind::kTriggerPreparedConspiracy ||
+           kind == NodeKind::kTriggerUnpreparedConspiracy;
+  }
+  double Eval(const DuelState& state, Player player) const {
+    return evaluator->EvaluateState(state, player).Total();
+  }
+  bool Boundary(const DuelState& state) const {
+    return state.IsTerminal() || state.Age() != root_age ||
+           state.CurrentNodeKind() == NodeKind::kSelectStartPlayer;
+  }
+  // Resolves chance nodes with one outcome each, drawn from `salt`.
+  void Chance(DuelState& state, std::uint64_t salt) const {
+    int draw = 0;
+    while (!state.IsTerminal() && state.IsChanceNode()) {
+      auto outcomes = state.ChanceOutcomes();
+      std::sort(outcomes.begin(), outcomes.end());
+      const double sample = (Mix(salt ^ (0x51ULL * ++draw)) >> 11) *
+                            (1.0 / 9007199254740992.0);
+      double cumulative = 0;
+      Action outcome = outcomes.back().first;
+      for (const auto& [action, probability] : outcomes) {
+        cumulative += probability;
+        if (sample < cumulative) {
+          outcome = action;
+          break;
+        }
+      }
+      state.ApplyAction(outcome);
+    }
+  }
+  // Plays forced moves, chance and greedy sub-decisions up to a branch or
+  // the boundary.
+  void Settle(DuelState& state, std::uint64_t salt) const {
+    for (int step = 0; step < kSettleGuard; ++step) {
+      if (Boundary(state)) return;
+      if (state.IsChanceNode()) {
+        Chance(state, salt + step);
+        continue;
+      }
+      const auto& legal = state.LegalActionList();
+      if (legal.size() == 1) {
+        state.ApplyAction(legal.front());
+        continue;
+      }
+      if (IsBranch(state.CurrentNodeKind())) return;
+      const Player actor = state.CurrentPlayer();
+      Action best = legal.front();
+      double best_value = -std::numeric_limits<double>::infinity();
+      for (Action action : legal) {
+        DuelState child(state, action);
+        Chance(child, salt ^ static_cast<std::uint64_t>(action));
+        const double value = Eval(child, actor);
+        if (value > best_value + 1e-12) {
+          best_value = value;
+          best = action;
+        }
+      }
+      state.ApplyAction(best);
+    }
+  }
+  // The root player's alpha-beta value of `state`: the root player
+  // maximizes, the opponent minimizes, children in order of the mover's own
+  // evaluation.
+  double Value(DuelState& state, double alpha, double beta,
+               std::uint64_t salt) {
+    if (++nodes > cap) aborted = true;
+    Settle(state, salt);
+    if (Boundary(state) || aborted) return Eval(state, root);
+    const Player mover = state.CurrentPlayer();
+    const bool maximize = mover == root;
+    struct Child {
+      Action action;
+      double key;
+      std::unique_ptr<DuelState> state;
+    };
+    std::vector<Child> children;
+    for (Action action : state.LegalActionList()) {
+      auto child = std::make_unique<DuelState>(state, action);
+      Chance(*child,
+             salt ^ (static_cast<std::uint64_t>(action) * 0x9e37ULL));
+      const double key = Eval(*child, mover);
+      children.push_back({action, key, std::move(child)});
+    }
+    std::stable_sort(children.begin(), children.end(),
+                     [](const Child& left, const Child& right) {
+                       return left.key > right.key;
+                     });
+    double best = maximize ? -std::numeric_limits<double>::infinity()
+                           : std::numeric_limits<double>::infinity();
+    for (Child& child : children) {
+      const double value =
+          Value(*child.state, alpha, beta,
+                Mix(salt ^ static_cast<std::uint64_t>(child.action)));
+      if (maximize ? value > best : value < best) best = value;
+      if (maximize) {
+        alpha = std::max(alpha, value);
+      } else {
+        beta = std::min(beta, value);
+      }
+      if (alpha >= beta || aborted) break;
+    }
+    return best;
+  }
+};
+
+// End-of-age searches started on this thread (tests read the count), and
+// this thread's node cap: kEndOfAgeNodeCap unless a test lowers it.
+thread_local std::size_t end_of_age_searches = 0;
+thread_local std::uint64_t end_of_age_node_cap = kEndOfAgeNodeCap;
+
+// Each sorted legal action of an end-of-age search, with its total over the
+// belief worlds.
+struct EndOfAgeTotals {
+  std::vector<Action> legal;
+  std::vector<double> totals;
+};
+
+// The end-of-age search of `state`, or nothing outside its window or over
+// the node cap.
+std::optional<EndOfAgeTotals> SearchToEndOfAge(
+    const State& state, const SearchContext& context,
+    const StrategistEvaluator& evaluator) {
+  const auto* duel_state = dynamic_cast<const DuelState*>(&state);
+  if (!duel_state || state.IsTerminal() || state.IsChanceNode() ||
+      duel_state->CurrentNodeKind() != NodeKind::kPlayerTurn) {
+    return std::nullopt;
+  }
+  const int age = duel_state->Age();
+  const int limit = age == 1   ? kEndOfAgeCardsAgeOne
+                    : age == 3 ? kEndOfAgeCardsAgeThree
+                               : 0;
+  if (limit <= 0) return std::nullopt;
+  std::vector<Action> legal = state.LegalActions();
+  if (legal.size() < 2) return std::nullopt;
+  std::sort(legal.begin(), legal.end());
+  if (StrategistEvaluator::CurrentAgeCardsLeft(*duel_state) > limit) {
+    return std::nullopt;
+  }
+  ++end_of_age_searches;
+  const Player player = state.CurrentPlayer();
+  std::vector<WeightedWorld> worlds =
+      context.sampler.Sample(*duel_state, player, kEndOfAgeWorlds);
+  EndOfAgeSearch search;
+  search.evaluator = &evaluator;
+  search.root = player;
+  search.root_age = age;
+  search.cap = end_of_age_node_cap;
+  std::vector<double> totals(legal.size(), 0.0);
+  for (std::size_t world = 0; world < worlds.size(); ++world) {
+    for (std::size_t index = 0; index < legal.size(); ++index) {
+      const auto action = static_cast<std::uint64_t>(legal[index]);
+      DuelState child(*worlds[world].state, legal[index]);
+      search.Chance(child, EndOfAgeSearch::Mix(1234 + world * 7919 + action));
+      totals[index] +=
+          worlds[world].weight *
+          search.Value(child, -std::numeric_limits<double>::infinity(),
+                       std::numeric_limits<double>::infinity(),
+                       EndOfAgeSearch::Mix(99 + world * 31 + action));
+      if (search.aborted) return std::nullopt;
+    }
+  }
+  return EndOfAgeTotals{std::move(legal), std::move(totals)};
+}
+
+// The action of the best end-of-age total, the lowest of equals.
+std::optional<Action> StrategistEndOfAgeAction(
+    const State& state, const SearchContext& context,
+    const StrategistEvaluator& evaluator) {
+  const std::optional<EndOfAgeTotals> search =
+      SearchToEndOfAge(state, context, evaluator);
+  if (!search) return std::nullopt;
+  std::size_t best = 0;
+  for (std::size_t index = 1; index < search->legal.size(); ++index) {
+    if (search->totals[index] > search->totals[best] + 1e-12) best = index;
+  }
+  return search->legal[best];
+}
+
+void ApplyStrategistEndOfAge(OneStepSelection& selection, const State& state,
+                             const SearchContext& context,
+                             const StrategistEvaluator& evaluator) {
+  const std::optional<Action> action =
+      StrategistEndOfAgeAction(state, context, evaluator);
+  if (!action) return;
+  for (std::size_t i = 0; i < selection.legal.size(); ++i) {
+    if (selection.legal[i] != *action || i == selection.best_index) continue;
+    // The one-step tactical tiers (immediate win, terminal loss, allowing a
+    // forced win) stay in force: override only within the best rank.
+    if (selection.evaluations[i].evaluation.rank !=
+        selection.evaluations[selection.best_index].evaluation.rank) {
+      return;
+    }
+    selection.best_index = i;
+    return;
+  }
+}
+
+// The one-step choice, which the end-of-age search may override.
+OneStepSelection SelectStrategistDecision(
+    const State& state, const StrategistEvaluator& evaluator) {
+  const SearchContext context = StrategistContext(evaluator);
+  OneStepSelection selection =
+      SelectOneStepDecision(state, context, "StrategistBot");
+  ApplyStrategistEndOfAge(selection, state, context, evaluator);
+  return selection;
 }
 
 }  // namespace
@@ -2608,25 +2877,44 @@ std::string_view StrategistPolicyHash() {
 }
 
 Action StrategistBot::Step(const State& state) {
-  const OneStepSelection selection = SelectOneStepDecision(
-      state, StrategistContext(evaluator_), "StrategistBot");
+  const OneStepSelection selection =
+      SelectStrategistDecision(state, evaluator_);
   return selection.legal[selection.best_index];
 }
 
 std::pair<Action, std::string> StrategistBot::StepVerbose(
     const State& state) {
-  return DescribeOneStepDecision(
-      SelectOneStepDecision(state, StrategistContext(evaluator_),
-                            "StrategistBot"),
-      StrategistPolicyHash(), kStrategistResponsePolicy, false);
+  return DescribeOneStepDecision(SelectStrategistDecision(state, evaluator_),
+                                 StrategistPolicyHash(),
+                                 kStrategistResponsePolicy, false);
 }
 
 std::pair<Action, std::string> StrategistBot::StepAllActionsVerbose(
     const State& state) {
-  return DescribeOneStepDecision(
-      SelectOneStepDecision(state, StrategistContext(evaluator_),
-                            "StrategistBot"),
-      StrategistPolicyHash(), kStrategistResponsePolicy, true);
+  return DescribeOneStepDecision(SelectStrategistDecision(state, evaluator_),
+                                 StrategistPolicyHash(),
+                                 kStrategistResponsePolicy, true);
+}
+
+std::size_t StrategistEndOfAgeSearchesForTesting() {
+  return end_of_age_searches;
+}
+
+void StrategistEndOfAgeNodeCapForTesting(std::uint64_t nodes) {
+  end_of_age_node_cap = nodes == 0 ? kEndOfAgeNodeCap : nodes;
+}
+
+std::optional<std::vector<std::pair<Action, double>>>
+StrategistEndOfAgeTotalsForTesting(const State& state) {
+  const StrategistEvaluator evaluator;
+  const std::optional<EndOfAgeTotals> search =
+      SearchToEndOfAge(state, StrategistContext(evaluator), evaluator);
+  if (!search) return std::nullopt;
+  std::vector<std::pair<Action, double>> totals;
+  for (std::size_t index = 0; index < search->legal.size(); ++index) {
+    totals.emplace_back(search->legal[index], search->totals[index]);
+  }
+  return totals;
 }
 
 }

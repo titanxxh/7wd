@@ -44,8 +44,8 @@ export const tunedGreedyS1Policy = Object.freeze({
 
 export const strategistPolicy = Object.freeze({
   id: 'strategist:v1',
-  policyId: '9426391285612411868',
-  policyHash: '82d144ee5cc3fbdc',
+  policyId: '6063967658392226130',
+  policyHash: '54278a74ffed0952',
 });
 
 // ISMCTS L0–L3 are not offered: their development stopped on 2026-07-25
@@ -106,7 +106,7 @@ export const policyCatalog = Object.freeze({
   'greedy:v1': { label: 'Greedy', timeoutMs: fastTimeoutMs },
   [tunedGreedyS1Policy.id]: { label: 'TunedGreedy (S1)', timeoutMs: fastTimeoutMs },
   'one_step:v1': { label: 'OneStep', timeoutMs: fastTimeoutMs },
-  'strategist:v1': { label: 'Strategist v8', timeoutMs: searchTimeoutMs },
+  'strategist:v1': { label: 'Strategist v9', timeoutMs: searchTimeoutMs },
   's2-602': { label: 'S2 update 602', timeoutMs: fastTimeoutMs },
   's2-704': { label: 'S2 update 704', timeoutMs: fastTimeoutMs },
   'ppo-50m': { label: '50M PPO (legacy)', timeoutMs: fastTimeoutMs },

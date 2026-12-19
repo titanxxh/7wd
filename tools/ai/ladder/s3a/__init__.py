@@ -23,7 +23,7 @@ WIDTHS = (192, 384, 512)
 REFERENCE_ROOTS = 64
 JOBS = 18
 VERSION = "s3a-704-gumbel16"
-STRATEGIST = "82d144ee5cc3fbdc"
+STRATEGIST = "54278a74ffed0952"
 
 
 def check(ok, message):
@@ -58,7 +58,7 @@ def load_704(device="cuda"):
     if device.type == "cuda":
         check(gb10_runtime(device), "expected the FP32 GB10 ladder runtime")
     check(_ladder.strategist_hash() == REFERENCE_HASHES["Strategist"] == STRATEGIST,
-          "S3a requires the pinned Strategist v8")
+          "S3a requires the pinned Strategist v9")
     board = FROZEN / "scoreboard.jsonl"
     s1 = s1_milestone(DEFAULT_RUN, board)
     rows = [r for r in progress_rows(board, S2_RUN.name, "S2") if r["update"] == 704]

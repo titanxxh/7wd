@@ -56,7 +56,7 @@ is disabled, with the reason (`docker compose logs s2-704-install`).
 | Greedy | `greedy:v1` | `a35b785804e78525` |
 | TunedGreedy (S1) | `greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000` | `ea6b0696d9072230` |
 | OneStep | `one_step:v1` | `770259415840d80e` |
-| Strategist v8 | `strategist:v1` | `82d144ee5cc3fbdc` |
+| Strategist v9 | `strategist:v1` | `54278a74ffed0952` |
 | S2 update 602 | `--policy-logits` actor, policy ID `2026121601` | source checkpoint `2b848e9e…f6b`, exported actor SHA-256 from its manifest |
 | S2 update 704 | `--policy-logits` actor, policy ID `2026121601` | formal export `actor-00704.ts`, SHA-256 `3ca8d6fe…d07b` (`artifacts/restart-s2/milestone.sha256`) |
 | 50M PPO (legacy) | `PPO_POLICY_PATH` | `8b0103…f809`; disabled with the reason when the file is absent |
