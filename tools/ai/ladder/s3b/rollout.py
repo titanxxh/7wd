@@ -18,7 +18,9 @@ from .objective import combine, encode
 
 
 class Collector:
-    def __init__(self, model, jobs=JOBS):
+    def __init__(self, model, jobs=JOBS, *, teacher="search"):
+        check(teacher in ("search", "political"), "invalid learning policy")
+        self.teacher = teacher
         self.current = Runner(model, jobs)
         self.past = Runner(deepcopy(model).requires_grad_(False).eval(), jobs)
 
@@ -28,7 +30,7 @@ class Collector:
         states = [runner.game.new_initial_state() for _ in seeds]
         if history is not None:
             self.past.net.load_state_dict(history)
-        work = _ladder.SearchBatch(states, seeds, [s % 2 for s in seeds], "search", "bare",
+        work = _ladder.SearchBatch(states, seeds, [s % 2 for s in seeds], self.teacher, "bare",
                                    min(runner.jobs, len(seeds)), False, False)
         work.train([random.Random(s).randbytes(8192) for s in seeds], tokens)
         result = None
@@ -56,7 +58,7 @@ class Collector:
         return records, work.examples()
 
     @torch.no_grad()
-    def collect(self, blocks, tuned, history, file):
+    def collect(self, blocks, tuned, history, file, *, store=None):
         start = time.monotonic()
         parts = []
         digests = []
@@ -79,6 +81,8 @@ class Collector:
                 audit = time.monotonic_ns()
                 digests.append([hashlib.sha256(memoryview(x)).hexdigest() for x in arrays])
                 times["example_hash_ns"] += time.monotonic_ns() - audit
+                if store is not None:
+                    store(arrays)
                 parts.append(encode(self.current.net, arrays))
                 del records, arrays
             out.flush()

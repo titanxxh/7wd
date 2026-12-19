@@ -73,7 +73,7 @@ def bot(game, name, p):
     return pyspiel.load_bot("duel_" + name, game, p, args)
 
 
-def search_game(game, data, deal, arrays, current, history, counts, probes):
+def search_game(game, data, deal, arrays, current, history, counts, probes, *, replies=None):
     seed, learner, opponent, snapshot = deal
     seat = seed % 2
     check((data["root_seed"], data["candidate_seat"], data["opponent"], data["snapshot"])
@@ -98,8 +98,11 @@ def search_game(game, data, deal, arrays, current, history, counts, probes):
         if training or opponent == "history":
             word = Replay.policy(seed, p, 2026121601 + int(p != seat), ordinal[p], r["L"])[0]
             check(word == r["word"], "wrong search or history random key")
-            verify_root(r, training)
+            verify_root(r, training, political=training and replies is not None)
             if training:
+                if replies is not None and kind == "search":
+                    from ..political_reply.audit import check_replies
+                    check_replies(s, r, counts, replies)
                 arrays.add(s, r)
                 examples.append((p, int(kind == "win")))
                 counts[kind] += 1

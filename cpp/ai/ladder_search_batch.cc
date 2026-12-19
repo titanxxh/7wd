@@ -265,7 +265,8 @@ struct Lane {
       const auto start = Clock::now();
       const auto row = Record(d, mode != Mode::kBare,
                               Replies(mode) != ladder::ReplyMode::kOff);
-      if (training && mode == Mode::kSearch) {
+      // Only the candidate teaches. Self-play uses that mode on both seats.
+      if (training && mode == candidate) {
         training->examples.emplace_back(state, d);
       }
       write_ns += Elapsed(start);
@@ -369,7 +370,9 @@ class SearchBatch {
   void Train(const std::vector<std::string>& chance,
              const std::vector<std::string>& opponents) {
     if (width_ || active_.empty() || lanes_.front().training ||
-        lanes_.front().single || lanes_.front().candidate != Mode::kSearch ||
+        lanes_.front().single ||
+        (lanes_.front().candidate != Mode::kSearch &&
+         lanes_.front().candidate != Mode::kPolitical) ||
         opponents.size() != lanes_.size() || chance.size() != lanes_.size()) {
       throw std::invalid_argument("invalid training lanes");
     }
@@ -388,7 +391,7 @@ class SearchBatch {
       auto& l = lanes_[i];
       l.training = std::move(prepared[i]);
       l.opponent = l.training->bot ? Mode::kRule :
-                   opponents[i] == "self" ? Mode::kSearch : Mode::kBare;
+                   opponents[i] == "self" ? l.candidate : Mode::kBare;
     }
   }
 

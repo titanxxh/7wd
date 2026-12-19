@@ -480,3 +480,55 @@ python3 -B tools/ai/ladder/political_reply/archive.py
 
 `matches/result.json` 按对手单列配对得分差、终局分布和可一步兑现的科学与军事机会。
 核对结果后停在 S3b 评审点。
+
+## S3b 学生拟合，冻结教师与新发牌
+
+[学生拟合规格](../../../docs/specs/ai-training/2026-12-16-restart-fast-selfplay-ladder.md#s3b-学生拟合实验)
+固定使用 704 加 `political` 生成一次样本。教师、历史快照和正式记分表只读。
+四组均训练四个头，仅改变损失能否更新共享主干。每组从 704 的可训练副本和空 Adam
+开始，按三份相同的逐批排列配对。正式 S3b 仍停在评审点。
+
+下面是独立复现的次序。使用新的输出目录，不在已封存的目录重跑。构建目录也可通过
+`DUEL_DGX_BUILD_DIR` 独立指定。仓库已有 S1、S2 及冻结 704 的完整本地存档是前提。
+
+```bash
+set -e
+dgx=tools/ai/run_ladder_dgx.sh
+stage=tools.ai.ladder.student_fit
+export DUEL_DGX_CPUSET=0-3,5-13,15-19
+export DUEL_DGX_OUTPUT_DIR="$PWD/artifacts/restart-s3/student-fit-reproduction"
+"$dgx" build
+"$dgx" python -B -m unittest -v tools.ai.tests.test_ladder_student_fit tools.ai.tests.test_ladder_s3b.NativeTest
+"$dgx" ctest --test-dir /workspace/build --no-tests=error --parallel 4 --output-on-failure
+"$dgx" env DUEL_BOT_SERIAL=1 python -B -m unittest discover -v -s tools/ai/tests -p 'test_ladder*.py'
+"$dgx" python -B -u -m "$stage" pilot-data
+"$dgx" python -B -u -m "$stage" pilot-audit --jobs 2
+"$dgx" python -B -u -m "$stage" pilot-fit
+```
+
+`pilot-fit` 的恢复检查在新进程执行。核对全共享第一批与原优化器相同，且四组恢复
+第二批后模型、Adam、逐步损失和排列均与连续运行相同。小试数据不进入后续更新。
+发牌区间与旧训练、保留区间和旧实验完成核对后，按以下次序运行。
+
+```bash
+"$dgx" python -B -u -m "$stage" collect
+"$dgx" python -B -u -m "$stage" audit --jobs 10
+"$dgx" python -B -u -m "$stage" fit
+"$dgx" python -B -u -m "$stage" review --jobs 10
+"$dgx" python -B -u -m "$stage" verify
+```
+
+- `collect` 写入拟合 16 批、留出 4 批，每批 2,560 局。每个分片的 `games.jsonl`
+  保留实局轨迹和搜索证据，`arrays.npy` 依次存储各分组的六个 NumPy 数组，
+  `batch.json` 记录顺序、摘要和资源。按实际步号跳过机会及非学习席后，顺序对应学习行。
+- `audit` 先重放全部对局，核对教师分数和价值、学习数组与政治证明，再写
+  `data/locked.json`。跨集合的实际输入重复掩码仅供事后统计。
+- `fit` 只打开拟合分片。一次加载一批，顺序执行 12 个独立优化器。
+  每个 `students/<组别>/<重复>/<批号>/` 包含 `state.pt`、`orders.npy` 和
+  `step.json`，后者含上一步摘要。若采集或拟合意外中断，保留未完成目录，
+  确认没有数值或信息边界问题后可用同命令从已发布的完整批次继续。
+- `review` 要求全部终点锁定后才提取公开防守题并计分。查看 `review/result.json`
+  中的 `held.intervals`、`held.decision` 和两侧的 `politics`。普通决策为
+  `search`，排除与拟合输入重合的留出普通决策为 `novel`。
+  `verify` 再用完整动作掩码导出、原始样本与逐局直接重采样核验，写入
+  `review/verified.json`。重复只反映小批顺序变化。结果不能推断整局强度。
