@@ -38,8 +38,11 @@ class DuelBeliefSampler {
   Projection Project(const DuelState& state, Player viewer) const;
   // Equivalent to Sample(..., 1), without hashing an unused world ID.
   std::unique_ptr<DuelState> CanonicalWorld(
-      const DuelState& state, const Projection& projection) const;
+      const DuelState& state, Projection projection) const;
   static bool SameKnowledge(const DuelState& left, const DuelState& right,
+                            Player viewer);
+  static bool SameKnowledge(const DuelState& root,
+                            std::span<const DuelState* const> worlds,
                             Player viewer);
   static std::uint64_t WorldId(const DuelState& state);
   std::vector<WeightedWorld> Sample(const DuelState& state,

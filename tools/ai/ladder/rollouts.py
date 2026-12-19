@@ -20,6 +20,7 @@ from .selfplay import Decision, Episode, Lane
 
 
 FEATURE_BLOCK_ROWS = 8192
+DEFAULT_GRAPH_LIMIT = 64
 
 
 @dataclass
@@ -134,11 +135,12 @@ class _RolloutGraphs:
     def __init__(self):
         self.seen = defaultdict(int)
         self.graphs = {}
+        self.limit = DEFAULT_GRAPH_LIMIT
 
-    def forward(self, model, obs, ids, order):
+    def forward(self, model, obs, ids, order, *, retain_features=True):
         key = (model, len(obs))
         self.seen[key] += 1
-        if key not in self.graphs and self.seen[key] == 8 and len(self.graphs) < 64:
+        if key not in self.graphs and self.seen[key] == 8 and len(self.graphs) < self.limit:
             # Captured parameters are updated in-place at the next boundary.
             # The gather and softmax keep their original, variable widths.
             graph = torch.cuda.CUDAGraph()
@@ -160,12 +162,15 @@ class _RolloutGraphs:
                 fixed.copy_(obs)
                 fixed_order.copy_(order)
             graph.replay()
-            # Rollout features outlive the next replay.
-            encoded = encoded.clone()
+            # PPO saves these beyond the next replay. Search only consumes
+            # the scores and must not retain an alias to captured storage.
+            if retain_features:
+                encoded = encoded.clone()
         else:
             encoded, raw, values = _forward(model, obs, order)
         logits = raw.gather(1, ids.clamp_min(0)).float()
-        return encoded, logits.masked_fill(ids < 0, model.policy.masked_logit), values
+        return (encoded if retain_features else None,
+                logits.masked_fill(ids < 0, model.policy.masked_logit), values)
 
 
 def _choose(model, batch, save, device, compact, cache, overlap, graphs):

@@ -9,6 +9,7 @@
 #include <chrono>
 #include <exception>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -40,7 +41,7 @@ std::uint64_t Elapsed(Clock::time_point start) {
 // random streams, and write only their assigned rows before the barrier.
 class Workers {
  public:
-  explicit Workers(int jobs) : barrier_(jobs) {
+  explicit Workers(int jobs) : barrier_(CheckJobs(jobs)) {
     try {
       for (int i = 1; i < jobs; ++i) {
         threads_.emplace_back([this] {
@@ -66,6 +67,9 @@ class Workers {
   }
 
   void For(std::size_t size, std::function<void(std::size_t)> fn) {
+    // Independent batches can borrow this pool while another batch's CUDA
+    // response is in flight. Never run two barrier rounds concurrently.
+    std::lock_guard lock(dispatch_);
     size_ = size;
     work_ = std::move(fn);
     error_ = nullptr;
@@ -78,6 +82,11 @@ class Workers {
   }
 
  private:
+  static int CheckJobs(int jobs) {
+    if (jobs < 1 || jobs > 18) throw std::invalid_argument("invalid worker count");
+    return jobs;
+  }
+
   void Run() {
     try {
       for (;;) {
@@ -93,6 +102,7 @@ class Workers {
   }
 
   std::barrier<> barrier_;
+  std::mutex dispatch_;
   std::size_t size_ = 0;
   std::atomic<std::size_t> next_{0};
   std::function<void(std::size_t)> work_;
@@ -339,6 +349,7 @@ struct Lane {
   ladder::Metrics metrics;
   std::unique_ptr<ladder::Search> search;
   std::unique_ptr<Training> training;
+  int snapshot = -1;
   StrategistBot bot;
   std::array<bool, 2> saved{};
   std::vector<std::pair<Player, Action>> transcript;
@@ -354,7 +365,15 @@ class SearchBatch {
   SearchBatch(py::list states, const std::vector<std::uint64_t>& seeds,
               const std::vector<Player>& seats, const std::string& candidate,
               const std::string& opponent, int jobs, bool single, bool audit)
-      : workers_(CheckJobs(jobs)) {
+      : SearchBatch(states, seeds, seats, candidate, opponent,
+                    std::make_shared<Workers>(jobs), single, audit) {}
+
+  SearchBatch(py::list states, const std::vector<std::uint64_t>& seeds,
+              const std::vector<Player>& seats, const std::string& candidate,
+              const std::string& opponent, std::shared_ptr<Workers> workers,
+              bool single, bool audit)
+      : workers_(std::move(workers)) {
+    if (!workers_) throw std::invalid_argument("missing search workers");
     if (seeds.empty() || seeds.size() != seats.size() ||
         states.size() != seats.size()) {
       throw std::invalid_argument("inconsistent S3 lanes");
@@ -405,12 +424,48 @@ class SearchBatch {
     return rows;
   }
 
-  py::tuple Examples() const {
+  // This opt-in schedule changes inference shapes only for historical games.
+  // Preserve lanes_ in deal order for the transcript and the original shards.
+  void ScheduleHistory(const std::vector<int>& versions, int minimum) {
+    if (width_ || active_.empty() || minimum_ || minimum < 1 || minimum > 512 ||
+        versions.size() != lanes_.size()) {
+      throw std::invalid_argument("invalid snapshot schedule");
+    }
+    for (std::size_t i = 0; i < lanes_.size(); ++i) {
+      const auto& l = lanes_[i];
+      if (!l.training || l.training->name != "history" || versions[i] < 0) {
+        throw std::invalid_argument("expected historical training games");
+      }
+    }
+    minimum_ = minimum;
+    for (std::size_t i = 0; i < lanes_.size(); ++i) {
+      lanes_[i].snapshot = versions[i];
+      waiting_.try_emplace(versions[i]);
+    }
+  }
+
+  const std::vector<std::pair<int, int>>& Requests() const {
+    if (!minimum_ || active_.empty() || !width_) {
+      throw std::logic_error("no pending snapshot requests");
+    }
+    return requests_;
+  }
+
+  py::tuple Examples(py::ssize_t first, py::ssize_t count_games) const {
     if (!active_.empty() || !lanes_.front().training) {
       throw std::logic_error("unfinished or non-training batch");
     }
+    const auto size = static_cast<py::ssize_t>(lanes_.size());
+    if (first < 0 || first >= size) {
+      throw std::invalid_argument("invalid training shard");
+    }
+    if (count_games == -1) count_games = size - first;
+    if (count_games <= 0 || count_games > size - first) {
+      throw std::invalid_argument("invalid training shard");
+    }
     py::ssize_t count = 0, width = 0;
-    for (const auto& l : lanes_) {
+    for (auto j = first; j < first + count_games; ++j) {
+      const auto& l = lanes_[j];
       count += l.training->examples.size();
       for (const auto& e : l.training->examples) {
         width = std::max(width, py::ssize_t(e.legal.size()));
@@ -424,7 +479,8 @@ class SearchBatch {
       std::fill_n(matrix->mutable_data(), matrix->size(), 0);
     }
     py::ssize_t i = 0;
-    for (const auto& l : lanes_) {
+    for (auto j = first; j < first + count_games; ++j) {
+      const auto& l = lanes_[j];
       const auto returns = l.state.Returns();
       for (const auto& e : l.training->examples) {
         std::copy(e.observation.begin(), e.observation.end(), obs.mutable_data(i));
@@ -462,7 +518,7 @@ class SearchBatch {
       const float* data = width_ ? result.data() : nullptr;
       const auto start = Clock::now();
       py::gil_scoped_release release;
-      workers_.For(active_.size(), [&](std::size_t i) {
+      workers_->For(active_.size(), [&](std::size_t i) {
         auto& lane = *active_[i];
         lane.Advance(data ? data + i * (width_ + 1) : nullptr, width_);
         if (lane.search) {
@@ -472,6 +528,7 @@ class SearchBatch {
         }
       });
       std::erase_if(active_, [](Lane* l) { return !l->search; });
+      if (minimum_) ScheduleReady();
       advance_ns_ += Elapsed(start);
     }
     if (active_.empty()) return py::none();
@@ -495,7 +552,7 @@ class SearchBatch {
     auto* ids = legal.mutable_data();
     {
       py::gil_scoped_release release;
-      workers_.For(active_.size(), [&](std::size_t i) {
+      workers_->For(active_.size(), [&](std::size_t i) {
         const auto& state = active_[i]->search->Request();
         auto* row = x + i * kObservationTensorSize;
         state.ObservationTensor(state.CurrentPlayer(), {row, kObservationTensorSize});
@@ -542,12 +599,29 @@ class SearchBatch {
   }
 
  private:
-  static int CheckJobs(int jobs) {
-    if (jobs < 1 || jobs > 18) throw std::invalid_argument("invalid worker count");
-    return jobs;
+  void ScheduleReady() {
+    // A lane owns exactly one outstanding request. Delay only real snapshot
+    // roots, never a leaf in the learner's search (even on the other seat).
+    std::erase_if(active_, [&](Lane* l) {
+      if (l->mode != Mode::kBare) return false;
+      waiting_.at(l->snapshot).push_back(l);
+      return true;
+    });
+    requests_.clear();
+    const bool flush = active_.empty();
+    if (!flush) requests_.emplace_back(-1, active_.size());
+    for (auto& [version, pending] : waiting_) {
+      if (pending.empty() || (!flush && pending.size() < minimum_)) continue;
+      requests_.emplace_back(version, pending.size());
+      active_.insert(active_.end(), pending.begin(), pending.end());
+      pending.clear();
+    }
   }
 
-  Workers workers_;
+  std::shared_ptr<Workers> workers_;
+  std::size_t minimum_ = 0;
+  std::map<int, std::vector<Lane*>> waiting_;
+  std::vector<std::pair<int, int>> requests_;
   std::deque<Lane> lanes_;
   std::vector<Lane*> active_;
   int width_ = 0;
@@ -571,13 +645,21 @@ py::tuple LegacyWorlds(const State& state) {
 }  // namespace
 
 void RegisterLadderSearch(py::module_& module) {
+  py::class_<Workers, std::shared_ptr<Workers>>(module, "SearchWorkers")
+      .def(py::init<int>());
   py::class_<SearchBatch>(module, "SearchBatch")
       .def(py::init<py::list, const std::vector<std::uint64_t>&,
                     const std::vector<Player>&, const std::string&,
                     const std::string&, int, bool, bool>())
+      .def(py::init<py::list, const std::vector<std::uint64_t>&,
+                    const std::vector<Player>&, const std::string&,
+                    const std::string&, std::shared_ptr<Workers>, bool, bool>())
       .def("train", &SearchBatch::Train)
       .def("historical", &SearchBatch::Historical)
-      .def("examples", &SearchBatch::Examples)
+      .def("schedule_history", &SearchBatch::ScheduleHistory)
+      .def("requests", &SearchBatch::Requests)
+      .def("examples", &SearchBatch::Examples, py::arg("first") = 0,
+           py::arg("count") = -1)
       .def("step", &SearchBatch::Step)
       .def("finish", &SearchBatch::Finish);
   module.def("strategist_hash", [] { return std::string(StrategistPolicyHash()); });

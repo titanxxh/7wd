@@ -532,3 +532,41 @@ export DUEL_DGX_OUTPUT_DIR="$PWD/artifacts/restart-s3/student-fit-reproduction"
   `search`，排除与拟合输入重合的留出普通决策为 `novel`。
   `verify` 再用完整动作掩码导出、原始样本与逐局直接重采样核验，写入
   `review/verified.json`。重复只反映小批顺序变化。结果不能推断整局强度。
+
+## S3b 采集复现与测速
+
+这一入口只重放冻结 704 已用过的训练批。每批 2,560 局，`search` 对应 S3b 的第
+705 批，`political` 对应学生拟合集的第 1 批。它只读 S1、S2 和 704 的权重，
+不更新参数，不访问留出局或评测集。每次在指定输出目录下新建 `collector-<时间戳>`。
+构建完成、其他重任务结束后，在 GB10 上运行。
+
+```bash
+export DUEL_DGX_CPUSET=0-3,5-13,15-19
+export DUEL_DGX_OUTPUT_DIR="$PWD/artifacts/restart-s3/efficiency"
+dgx=tools/ai/run_ladder_dgx.sh
+"$dgx" build
+bench=tools.ai.ladder.s3b.benchmark
+"$dgx" env NUMPY_MADVISE_HUGEPAGE=0 python -B -u -m "$bench" --teacher search --repeats 5
+"$dgx" env NUMPY_MADVISE_HUGEPAGE=0 python -B -u -m "$bench" --teacher political --repeats 0
+```
+
+- `serial` 使用当前代码的同步调度和 64 个 CUDA 图。默认与 `overlap` 对照，后者
+  在一组等待 GPU 时推进另一组。两组共用最多 18 个 CPU 工作线程，保留每次推理的
+  行序和宽度。GB10 的 FP32 环境默认采用后者。只为当前网络按实际出现的批宽缓存
+  最多 512 个图，每个宽度第 8 次出现才建图。每个历史对手仍最多 64 个图。
+  `--variants overlap64 overlap` 增加只重叠、保留 64 个图的对照。
+  三种调度都要匹配旧轨迹和逐分组的六列数组摘要，任何一列不一致即停。
+- 另加 `--variants overlap64 overlap merged merged16` 可检查两种历史合批。它们按历史版本
+  分开推理，当前网络负责所有搜索叶子，单次最多 512 行。`merged16` 将各版历史请求
+  攒到 16 行，所有对局都在等待时排空尾组。改变批宽可能改变 FP32 舍入和选着，
+  这两个选项只供测速，分别记录 `matches_archive`，不可用于续接原实验。
+- 第 0 轮含首次建图，后续轮次交替正反顺序。每个 `result.json` 的 `wall_ns`
+  包含采集、数组组装、摘要、轨迹落盘和同步。`seconds` 扣除数组摘要时间，与 S3b
+  采集口径一致。CPU、CUDA 和排队计时可重叠，不相加。多调度共用进程时内存峰值
+  包含已驻留的其他缓存。`latency_ms` 和 `snapshot_latency_ms` 分别记录全体决策
+  和各历史对手的 P50、P95、P99。其他任务平均占用超过 4 核会中止测速并保留现场。
+- 上述命令仅在计时进程内关闭 NumPy 的透明大页申请，避免多个大数组分配受内存整理
+  干扰。支持 Linux PSI 时，`machine.psi_full_us` 记录这段时间的系统内存完全停顿微秒数。
+- `run.json` 保存构建、源文件、权重与归档摘要。`--repeats 0` 只做一次冷态核对。
+  采集速率不含优化、模型存档或评测。训练源码清单已包含 `s3b/dispatch.py`，
+  直接用新代码续写旧断点会触发源码一致性检查。

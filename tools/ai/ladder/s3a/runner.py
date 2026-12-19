@@ -25,25 +25,32 @@ class Runner:
         if self.cuda:
             self.events = [torch.cuda.Event(enable_timing=True) for _ in range(4)]
 
-    def forward(self, tensors, times):
-        start = time.perf_counter_ns()
+    def predict(self, tensors, events):
+        """Enqueue one prediction. Concatenate before another graph replay."""
         if self.cuda:
-            first, loaded, computed, returned = self.events
+            first, loaded, computed, _ = events
             first.record()
         x, ids, order = (torch.from_numpy(a).to(self.device, non_blocking=self.cuda)
                          for a in tensors)
         if self.cuda:
             loaded.record()
-            _, logits, values = self.graphs.forward(self.net, x, ids, order)
+            _, logits, values = self.graphs.forward(
+                self.net, x, ids, order, retain_features=False)
         else:
             pi = self.net.policy
             logits, values = pi.legal_heads(pi.trunk(self.net.inputs(x, order)), ids)
         response = torch.cat((logits, values[:, None]), dim=1)
         if self.cuda:
             computed.record()
+        return response
+
+    def forward(self, tensors, times):
+        start = time.perf_counter_ns()
+        response = self.predict(tensors, self.events if self.cuda else None)
         wait = time.perf_counter_ns()
         result = response.cpu().numpy()
         if self.cuda:
+            first, loaded, computed, returned = self.events
             returned.record()
             returned.synchronize()
             times["host_wait_ns"] += time.perf_counter_ns() - wait

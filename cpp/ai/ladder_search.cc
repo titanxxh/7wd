@@ -233,15 +233,19 @@ void CheckWorlds(const DuelState& state, std::span<const WeightedWorld> worlds,
     throw std::runtime_error("invalid world count");
   }
   long double sum = 0;
+  std::array<const DuelState*, kBeliefWorldLimit> states;
   for (std::size_t i = 0; i < worlds.size(); ++i) {
     const auto& w = worlds[i];
     if (!w.state || !std::isfinite(w.weight) || w.weight <= 0 ||
         (i && w.id <= worlds[i - 1].id) || w.state->CurrentPlayer() != p ||
-        w.state->LegalActionList() != state.LegalActionList() ||
-        !DuelBeliefSampler::SameKnowledge(state, *w.state, p)) {
+        w.state->LegalActionList() != state.LegalActionList()) {
       throw std::runtime_error("invalid search world");
     }
+    states[i] = w.state.get();
     sum += w.weight;
+  }
+  if (!DuelBeliefSampler::SameKnowledge(state, {states.data(), worlds.size()}, p)) {
+    throw std::runtime_error("invalid search world information");
   }
   if (std::abs(sum - 1.0L) > 1e-12L) {
     throw std::runtime_error("invalid search world weights");

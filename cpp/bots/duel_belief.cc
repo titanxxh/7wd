@@ -385,24 +385,39 @@ std::uint64_t KnowledgeHash(const DuelState& state, Player viewer) {
 
 bool DuelBeliefSampler::SameKnowledge(const DuelState& left,
                                       const DuelState& right, Player viewer) {
+  const DuelState* world = &right;
+  return SameKnowledge(left, {&world, 1}, viewer);
+}
+
+bool DuelBeliefSampler::SameKnowledge(const DuelState& root,
+                                      std::span<const DuelState* const> worlds,
+                                      Player viewer) {
   // The canonical string additionally carries the exact coin counts and
-  // referee totals. Tensor equality alone is not a sufficient key.
-  const auto& a = left.data_;
-  const auto& b = right.data_;
-  if (a.players != b.players || !left.MatchesInformation(right, viewer)) {
-    return false;
-  }
-  for (Player p = 0; p < 2; ++p) {
-    if (rules::ScoreCategories(a, p) != rules::ScoreCategories(b, p) ||
-        rules::ProducedResources(a, p) != rules::ProducedResources(b, p) ||
-        rules::DistinctScientificSymbols(a, p) !=
-            rules::DistinctScientificSymbols(b, p)) {
+  // referee totals. Compute the root side once, but verify every world.
+  for (const auto* world : worlds) {
+    if (!world || root.data_.players != world->data_.players ||
+        !root.MatchesInformation(*world, viewer)) {
       return false;
     }
   }
+  for (Player p = 0; p < 2; ++p) {
+    const auto scores = rules::ScoreCategories(root.data_, p);
+    const auto resources = rules::ProducedResources(root.data_, p);
+    const int symbols = rules::DistinctScientificSymbols(root.data_, p);
+    for (const auto* world : worlds) {
+      const auto& data = world->data_;
+      if (scores != rules::ScoreCategories(data, p) ||
+          resources != rules::ProducedResources(data, p) ||
+          symbols != rules::DistinctScientificSymbols(data, p)) {
+        return false;
+      }
+    }
+  }
 #if !defined(NDEBUG) || defined(DUEL_ENABLE_INVARIANT_CHECKS)
-  SPIEL_CHECK_EQ(left.InformationStateString(viewer),
-                 right.InformationStateString(viewer));
+  for (const auto* world : worlds) {
+    SPIEL_CHECK_EQ(root.InformationStateString(viewer),
+                   world->InformationStateString(viewer));
+  }
 #endif
   return true;
 }
@@ -457,10 +472,10 @@ DuelBeliefSampler::Projection DuelBeliefSampler::Project(
 }
 
 std::unique_ptr<DuelState> DuelBeliefSampler::CanonicalWorld(
-    const DuelState& state, const Projection& projection) const {
+    const DuelState& state, Projection projection) const {
   const Player viewer = projection.data_.current.actor;
   CheckDecision(state, viewer);
-  DuelStateData data = projection.data_;
+  auto& data = projection.data_;
   data.visible_history[1 - viewer] = OpponentHistory(data, viewer);
   auto world = std::unique_ptr<DuelState>(
       new DuelState(state.GetGame(), std::move(data), {}, 0));
@@ -495,6 +510,9 @@ std::vector<WeightedWorld> DuelBeliefSampler::Sample(
   const auto& legal_actions = state.LegalActionList();
   const auto knowledge_hash = KnowledgeHash(state, viewer);
   DuelStateData canonical = state.data_;
+  // Every world reconstructs this history from the viewer. Do not copy the
+  // original opponent's private events into every temporary assignment.
+  canonical.visible_history[1 - viewer].clear();
   PrepareCounters(canonical);
   std::vector<UnknownGroup> groups;
   groups.reserve(MaterialGroups().size());
@@ -522,6 +540,7 @@ std::vector<WeightedWorld> DuelBeliefSampler::Sample(
   }
 
   std::vector<WeightedWorld> worlds;
+  worlds.reserve(world_limit);
   std::set<std::uint64_t> world_ids;
   const auto append_world = [&](DuelStateData data) {
     data.visible_history[1 - viewer] =
@@ -563,12 +582,13 @@ std::vector<WeightedWorld> DuelBeliefSampler::Sample(
         };
     enumerate(0);
   } else {
+    std::vector<MaterialPlacement> placements;
     for (std::uint64_t attempt = 0;
          attempt < 4096 && worlds.size() < world_limit; ++attempt) {
       DuelStateData data = canonical;
       std::uint64_t group_index = 0;
       for (const auto& group : groups) {
-        std::vector<MaterialPlacement> placements = group.placements;
+        placements = group.placements;
         if (attempt != 0) {
           ShufflePlacements(
               placements,

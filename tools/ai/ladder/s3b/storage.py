@@ -18,7 +18,7 @@ from . import BASE, CAP, END, GAMES, LIMIT_NS, PILOT, VERSION, plan
 def identity():
     folder = Path(__file__).parent
     sources = [folder / f"{name}.py" for name in
-               ("__init__", "objective", "rollout", "storage", "train")]
+               ("__init__", "dispatch", "objective", "rollout", "storage", "train")]
     sources.extend(folder.parent / name for name in (
         "train.py", "model.py", "optimization.py", "rollouts.py", "selfplay.py", "terminal_heads.py",
         "perspective.py", "opponents.py", "gb10.py", "s3a/runner.py"))

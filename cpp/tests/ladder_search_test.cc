@@ -239,6 +239,14 @@ void Conditioned(const Game& game, Player p, d::MaterialKind kind) {
   auto changed = builder.SetCoins(p, 99).Build();
   Expect(l::SameNode(*left, *right) && !l::SameNode(*left, *changed),
          "hash bucket must retain exact coin differences");
+  // The batched check must compare even the last world to the root, with
+  // identical legal columns and the expensive JSON audit disabled.
+  Expect(changed->LegalActionList() == left->LegalActionList(),
+         "coin mutation must preserve legal actions");
+  std::swap(worlds[1].state, changed);
+  Reject(bad);
+  std::swap(worlds[1].state, changed);
+  l::CheckWorlds(*left, worlds, false);
   worlds[0].state = std::move(changed);
   Reject(bad);
   worlds[0].state = builder.SetCoins(p, 100)
