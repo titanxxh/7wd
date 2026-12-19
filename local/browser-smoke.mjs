@@ -440,6 +440,8 @@ export async function runAiFirstTurnSmoke() {
         busy: document.getElementById('game_play_area').getAttribute('aria-busy'),
         humanLabel: document.getElementById('local-seat-2').textContent,
         aiLabel: document.getElementById('local-seat-1').textContent,
+        startPlayerButtons: Object.fromEntries([...document.querySelectorAll('#select_start_player .action_button')]
+          .map(button => [button.dataset.playerId, button.querySelector('span').textContent])),
         paymentStatusConnected: document.getElementById('local-payment-status').isConnected,
         logEntries: Array.from(document.querySelectorAll('#local-game-log-entries > li'), entry => entry.textContent.trim()),
         logEmptyHidden: document.getElementById('local-game-log-empty').hidden,
@@ -460,6 +462,7 @@ export async function runAiFirstTurnSmoke() {
     assert.equal(result.busy, 'false');
     assert.match(result.humanLabel, /You/);
     assert.match(result.aiLabel, /Greedy/);
+    assert.deepEqual(result.startPlayerButtons, { 1: 'Greedy', 2: 'You' });
     assert.equal(result.paymentStatusConnected, true);
     assert.equal(result.logEntries.length, 1);
     assert.match(result.logEntries[0], /^Player 1 selected wonder /);

@@ -379,6 +379,12 @@ function updateShell(response, session, readOnly = false) {
     if (nameNode) nameNode.textContent = name;
     if (scoreNode) scoreNode.textContent = score;
     if (seatNode) seatNode.textContent = `${Number(playerId) === 1 ? 'South seat' : 'North seat'} · ${name}`;
+    // The game labels the "who begins the next Age" buttons with the BGA
+    // player names; use the same names as the player panels.
+    const startButtonLabel = document.querySelector(
+      `#select_start_player .action_button[data-player-id="${playerId}"] span`,
+    );
+    if (startButtonLabel) startButtonLabel.textContent = name;
   }
 }
 

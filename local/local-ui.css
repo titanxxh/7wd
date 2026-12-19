@@ -359,6 +359,62 @@ body#ebd-body {
   color: initial;
 }
 
+/* On BGA the platform stylesheet paints .bgabutton; the game's own CSS only
+   sizes the buttons and places their icons. Without it the action buttons
+   under the age cards render as bare blue links. Local look-alike colours:
+   blue = available, dark gray = not possible now (the game sets the cursor). */
+#game_play_area .bgabutton {
+  display: inline-block;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-family: Arial, Helvetica, sans-serif;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
+  cursor: pointer;
+}
+
+#game_play_area .bgabutton_blue {
+  border-color: #345a96;
+  color: #fff;
+  background: #4871b6;
+}
+
+#game_play_area .bgabutton_blue:hover {
+  background: #3a61a3;
+}
+
+#game_play_area .bgabutton_gray {
+  border-color: #a9a9a9;
+  color: #222;
+  background: #e4e4e4;
+}
+
+#game_play_area .bgabutton_red {
+  border-color: #9c2a22;
+  color: #fff;
+  background: #c4392f;
+}
+
+#game_play_area .bgabutton_darkgray {
+  border-color: #555;
+  color: #e8e8e8;
+  background: #747474;
+  box-shadow: none;
+}
+
+/* The game scales button text with the board (15px at full size); keep it
+   readable when the board is scaled down to fit beside the game log. */
+#game_play_area .action_button * {
+  font-size: max(12px, calc(15px * var(--scale)));
+}
+
+#game_play_area .bgabutton:focus-visible {
+  outline: 3px solid var(--local-brass-light);
+  outline-offset: 2px;
+}
+
 /* The log fills the window below the status bar (its height is measured into
    --local-bar-height) and scrolls inside, so its newest entries stay visible. */
 .local-game-log {
