@@ -2,14 +2,19 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <optional>
 #include <stdexcept>
+#include <string>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "cpp/game/duel_rules.h"
@@ -99,6 +104,9 @@ constexpr std::array<double, 16> kWonderEffect{{
     6.0,  // 16 Divine Theater: free divinity
 }};
 
+// Lasting value of every conspiracy owned, triggered or not.
+constexpr double kConspiracyHeld = 2.5;
+
 // Owned, untriggered conspiracy potential before context (video 2.3).
 constexpr std::array<double, 16> kConspiracyValue{{
     6.0,  // 1 Extortion
@@ -179,6 +187,8 @@ struct Facts {
   // Symbols on constructed buildings only (what Nisaba can copy).
   std::array<std::array<int, 8>, 2> building_symbols{};
   std::array<std::array<double, 5>, 2> production{};
+  // Printed production only (rules::ProducedResources).
+  std::array<std::array<int, 5>, 2> printed{};
   std::array<std::array<bool, 5>, 2> fixed_price{};
   std::array<int, 2> blue{};
   std::array<int, 2> senate_actions{};
@@ -254,6 +264,7 @@ Facts CollectFacts(const DuelStateData& data) {
     const std::array<int, 5> produced =
         rules::ProducedResources(data, player);
     for (int r = 0; r < 5; ++r) facts.production[player][r] = produced[r];
+    facts.printed[player] = produced;
     facts.blue[player] =
         rules::BuiltBuildingCount(data, player, BuildingType::kBlue);
     const int senate_blue =
@@ -569,20 +580,29 @@ double RouteThreat(const DuelStateData& data, const Facts& facts,
 // Economy (blog: keep money for Age II, never break resource supply).
 // ---------------------------------------------------------------------------
 
+// Coins only need to be enough: the first tier covers a typical purchase,
+// the second a wonder or a divinity on top, and a hoard beyond both is worth
+// little more than its victory points.
+constexpr int kCoinFirstTier = 7;
+constexpr int kCoinSecondTier = 8;
+
 double CoinValue(int coins, int age) {
   const double first = age == 1 ? 0.55 : age == 2 ? 0.5 : 0.2;
   const double second = age == 3 ? 0.1 : 0.3;
-  const int head = std::min(coins, 10);
-  const int middle = std::clamp(coins - 10, 0, 10);
-  const int tail = std::max(0, coins - 20);
+  const int head = std::min(coins, kCoinFirstTier);
+  const int middle = std::clamp(coins - kCoinFirstTier, 0, kCoinSecondTier);
+  const int tail = std::max(0, coins - kCoinFirstTier - kCoinSecondTier);
   return first * head + second * middle + 0.08 * tail;
 }
 
+// Resource coverage by unit of production (first, second and third unit of
+// a resource), early resources weighted up: enough production makes later
+// cards and wonders cheap.
 double CoverageValue(double units, bool raw, int age) {
   static constexpr std::array<std::array<double, 3>, 3> kRaw{{
-      {2.5, 1.5, 0.4}, {1.2, 0.8, 0.2}, {0.4, 0.3, 0.1}}};
+      {3.0, 2.0, 0.4}, {1.8, 1.2, 0.2}, {0.6, 0.5, 0.1}}};
   static constexpr std::array<std::array<double, 3>, 3> kManufactured{{
-      {3.0, 2.0, 0.5}, {0.8, 0.5, 0.1}, {0.0, 0.0, 0.0}}};
+      {3.5, 2.5, 0.5}, {1.0, 0.6, 0.1}, {0.0, 0.0, 0.0}}};
   const auto& table = raw ? kRaw : kManufactured;
   double value = 0;
   double left = units;
@@ -640,11 +660,31 @@ double AffordabilityValue(const DuelStateData& data, const Facts& facts,
   return 2.5 * affordable / facts.available_face_up.size();
 }
 
+// Resource denial: printed production raises the opponent's trading price
+// of a resource it neither produces nor buys at a fixed price (one unit
+// counts fully, a second one half; the opponent's single unit leaves 0.3 of
+// the need).
+double DenialValue(const Facts& facts, Player player) {
+  const Player other = 1 - player;
+  const double weight = AgeValue({0.8, 0.6, 0.2}, facts.age);
+  double denial = 0;
+  for (int slot = 0; slot < 5; ++slot) {
+    if (facts.fixed_price[other][slot]) continue;
+    const double need = facts.production[other][slot] < 1   ? 1.0
+                        : facts.production[other][slot] < 2 ? 0.3
+                                                             : 0.0;
+    const int own = facts.printed[player][slot];
+    const double units = (own >= 1 ? 1.0 : 0.0) + (own >= 2 ? 0.5 : 0.0);
+    denial += weight * need * units;
+  }
+  return denial;
+}
+
 double EconomyValue(const DuelStateData& data, const Facts& facts,
                     Player player) {
   return CoinValue(facts.coins[player], facts.age) +
          ProductionValue(facts, player) + ChainValue(data, player) +
-         AffordabilityValue(data, facts, player);
+         AffordabilityValue(data, facts, player) + DenialValue(facts, player);
 }
 
 // ---------------------------------------------------------------------------
@@ -701,7 +741,12 @@ double WonderValue(const DuelStateData& data, const Facts& facts,
                     0.6 * generated::kWonders[id - 1].item.victory_points;
     if (id == 15 && facts.age >= 3) effect = 0.5;  // Sanctuary after Age II
     if (architecture) effect += 1.2;
-    value += effect * Buildability(data, facts, player, id) * limit;
+    // Buildability fades by 0.1 per coin still missing, down to 0.3.
+    const int gap = EstimatedWonderCost(data, facts, player,
+                                        generated::kWonders[id - 1]) -
+                    facts.spendable[player];
+    const double build = gap <= 0 ? 1.0 : std::max(0.3, 1.0 - 0.1 * gap);
+    value += effect * build * limit;
   }
   return value;
 }
@@ -957,6 +1002,69 @@ Flips CountFlips(const DuelStateData& data, const Facts& facts,
   return flips;
 }
 
+// Exact opening-fight cache keys: the bytes of everything a fight reads.
+// Out-of-range values throw instead of aliasing.
+void AppendKeyByte(std::string& out, int value) {
+  if (value < 0 || value > 255) {
+    throw std::logic_error("opening fight key byte is out of range");
+  }
+  out.push_back(static_cast<char>(static_cast<std::uint8_t>(value)));
+}
+
+template <typename T>
+void AppendKeyBytes(std::string& out, T value) {
+  static_assert(std::is_trivially_copyable_v<T>);
+  char bytes[sizeof(T)];
+  std::memcpy(bytes, &value, sizeof(T));
+  out.append(bytes, sizeof(T));
+}
+
+// What a wonder's price reads beyond the fight's own members
+// (rules::MinimumPayment through PaymentTable): who built each brown and
+// grey card, each yellow card with a resource choice or a fixed price, and
+// each resource-choice wonder; who owns progress 2 (Architecture); who
+// controls decrees 8, 10 and 11. Keep it in step with the rules' pricing
+// code (rules::PaymentTable in cpp/game/duel_rules.cc, its constructor and
+// Search): every new pricing input there must be appended here too, or
+// fights that differ only in that input would share a cache entry.
+void AppendPriceInputs(const DuelStateData& data, std::string& out) {
+  const auto builder = [&data](MaterialIndex material) {
+    if (ConstructedBy(data, material, 0)) return 0;
+    if (ConstructedBy(data, material, 1)) return 1;
+    return 2;
+  };
+  for (int id = 1; id <= static_cast<int>(generated::kBuildings.size());
+       ++id) {
+    const generated::BuildingData& building = generated::kBuildings[id - 1];
+    bool fixed = false;
+    for (std::int16_t amount : building.fixed_price_resources.values) {
+      fixed = fixed || amount > 0;
+    }
+    const bool priced =
+        building.type == BuildingType::kBrown ||
+        building.type == BuildingType::kGrey ||
+        (building.type == BuildingType::kYellow &&
+         (building.item.resource_choice_mask != 0 || fixed));
+    if (priced) {
+      AppendKeyByte(out, builder(Material(MaterialKind::kBuilding, id)));
+    }
+  }
+  for (int id = 1; id <= static_cast<int>(generated::kWonders.size()); ++id) {
+    if (generated::kWonders[id - 1].item.resource_choice_mask != 0) {
+      AppendKeyByte(out, builder(Material(MaterialKind::kWonder, id)));
+    }
+  }
+  const MaterialIndex architecture = Material(MaterialKind::kProgress, 2);
+  AppendKeyByte(out, OwnedBy(data, architecture, 0)   ? 0
+                     : OwnedBy(data, architecture, 1) ? 1
+                                                      : 2);
+  for (int decree : {8, 10, 11}) {
+    const std::optional<Player> controller =
+        rules::DecreeController(data, decree);
+    AppendKeyByte(out, controller ? *controller : 2);
+  }
+}
+
 // Who runs out of safe cards first. A safe card is an available face-up card
 // whose removal leaves no face-down card uncovered. Removing it may free
 // face-up cards below (a revealed row), which become safe cards in turn, and
@@ -1081,6 +1189,23 @@ class SafeCardGame {
     }
     memo_.emplace(key, line);
     return line;
+  }
+
+  // What a fight reads from the structure: the indexed occupancy (cards_,
+  // covers_ and the card numbering follow from it), the face-up cards and
+  // the last row. Card identities and memo_ are left out.
+  void AppendKey(std::string& out) const {
+    std::array<std::uint64_t, 3> occupied{};
+    for (int row = 0; row < 9; ++row) {
+      for (int column = 0; column < 15; ++column) {
+        if (index_[row][column] < 0) continue;
+        const int bit = row * 15 + column;
+        occupied[bit / 64] |= std::uint64_t{1} << (bit % 64);
+      }
+    }
+    for (std::uint64_t word : occupied) AppendKeyBytes(out, word);
+    AppendKeyBytes(out, face_up_);
+    AppendKeyBytes(out, last_row_);
   }
 
  private:
@@ -1320,6 +1445,81 @@ class OpeningFight {
   // Whether the search ran out of nodes, its result then partly guessed.
   // Within the budget the search is the same at any larger one.
   bool Exhausted() const { return nodes_ > budget_; }
+
+  // Exact cache key: every member the search reads, fixed at construction
+  // (search state such as nodes_, memo_, prices_ and the structure's memo
+  // is left out, and so is the budget: only results a full search would
+  // return are filed), plus the price inputs the search reads from data_.
+  // Lists keep their order, which the search follows.
+  void AppendKey(std::string& out) const {
+    game_.AppendKey(out);
+    AppendKeyByte(out, actor_);
+    AppendKeyByte(out, window_ ? 1 : 0);
+    AppendKeyByte(out, decree_ ? 1 + *decree_ : 0);
+    if (decree_) AppendKeyByte(out, decree_coins_);
+    int flags = 0;
+    for (const bool flag :
+         {ra_, anubis_, pile_matters_, economy_[0], economy_[1],
+          poliorcetics_[0], poliorcetics_[1], free_senators_[0],
+          free_senators_[1]}) {
+      flags = (flags << 1) | (flag ? 1 : 0);
+    }
+    AppendKeyBytes(out, static_cast<std::uint16_t>(flags));
+    AppendKeyByte(out, sanctuary_);
+    AppendKeyByte(out, static_cast<int>(wonders_.size()));
+    for (std::size_t index = 0; index < wonders_.size(); ++index) {
+      const Wonder& wonder = wonders_[index];
+      AppendKeyByte(out, wonder.id);
+      AppendKeyByte(out, (wonder.extra[0] ? 1 : 0) | (wonder.extra[1] ? 2 : 0));
+      AppendKeyByte(out, owners_[index]);
+    }
+    for (Player payer = 0; payer < 2; ++payer) {
+      AppendKeyByte(out, static_cast<int>(choices_[payer].size()));
+      for (int bit : choices_[payer]) AppendKeyByte(out, bit);
+    }
+    AppendKeyByte(out, static_cast<int>(baal_.size()));
+    for (const BaalMove& move : baal_) {
+      AppendKeyByte(out, move.taker);
+      AppendKeyBytes(out, move.card);
+    }
+    // base[p][s] is base[p][0] less the fixed token discounts of s.
+    AppendKeyByte(out, static_cast<int>(divinities_.size()));
+    for (const Divinity& divinity : divinities_) {
+      AppendKeyByte(out, divinity.id);
+      for (Player player = 0; player < 2; ++player) {
+        AppendKeyBytes(out,
+                       static_cast<std::int32_t>(divinity.base[player][0]));
+      }
+    }
+    for (int card : token_card_) AppendKeyByte(out, card + 1);
+    for (Player player = 0; player < 2; ++player) {
+      AppendKeyByte(out, static_cast<int>(conspirators_[player].size()));
+      for (const Conspirator& conspirator : conspirators_[player]) {
+        AppendKeyByte(out, conspirator.card);
+        AppendKeyBytes(out, static_cast<std::int32_t>(conspirator.price.coins));
+        AppendKeyBytes(out, static_cast<std::int32_t>(conspirator.price.trade));
+      }
+    }
+    for (Player player = 0; player < 2; ++player) {
+      AppendKeyByte(out, start_.treasury[player]);
+      AppendKeyByte(out, start_.astarte[player]);
+      AppendKeyByte(out, start_.tokens[player]);
+      AppendKeyByte(out, (start_.events[player] ? 1 : 0) |
+                             (start_.fraud[player] ? 2 : 0) |
+                             (start_.unprepared_events[player] ? 4 : 0) |
+                             (start_.unprepared_fraud[player] ? 8 : 0));
+      AppendKeyByte(out, start_.conspired[player]);
+    }
+    AppendKeyByte(out, start_.discards);
+    AppendKeyByte(out, start_.divinities);
+    AppendKeyByte(out, start_.owner);
+    AppendKeyByte(out, start_.built);
+    AppendKeyByte(out, start_.removed);
+    AppendKeyByte(out, start_.baal);
+    AppendKeyBytes(out, start_.present);
+    AppendKeyBytes(out, start_.face_up);
+    AppendPriceInputs(data_, out);
+  }
 
  private:
   static constexpr std::size_t kMaxDivinities = 6;
@@ -2114,93 +2314,71 @@ std::optional<Player> LastCardTaker(const DuelStateData& data,
   return std::nullopt;
 }
 
-// Fights by what they read: the public state, which any player's knowledge
-// holds, and each player's Turn of Events and Property Fraud, the only
-// private information they use (the face-down cards' identities never
-// count). Belief worlds differ in what is hidden, so they share fights. A
-// result comes from a fresh search, so it is the same cached or not.
-struct FightKey {
-  std::uint64_t knowledge = 0;
-  int extra = 0;
-  bool operator==(const FightKey&) const = default;
-};
-
-struct FightKeyHash {
-  std::size_t operator()(const FightKey& key) const {
-    return std::hash<std::uint64_t>{}(key.knowledge * 0x9E3779B97F4A7C15ULL ^
-                                      static_cast<std::uint64_t>(key.extra));
-  }
-};
-
-FightKey MakeFightKey(const DuelState& state, const DuelStateData& data,
-                      const Facts& facts, Player reader) {
-  int extra = reader;
-  const auto put = [&extra](bool flag) {
-    extra = (extra << 1) | (flag ? 1 : 0);
-  };
-  for (Player player = 0; player < 2; ++player) {
-    put(facts.turn_of_events[player]);
-    put(facts.unprepared_turn_of_events[player]);
-    put(facts.property_fraud[player]);
-    put(facts.unprepared_property_fraud[player]);
-  }
-  put(facts.actor == 1);
-  put(data.may_trigger_prepared_conspiracy);
-  return {KnowledgeHash(state, reader), extra};
-}
-
-// Searched positions under which a fight is cheaper to search than to look
-// up.
+// The quick fight's budget: a fight within it is the full one, step by
+// step, so its result is filed as the full result.
 constexpr int kQuickFightBudget = 1 << 10;
 constexpr std::size_t kFightCacheLimit = 1 << 16;
 
-// Openers by fight, kept for the thread's later searches.
-using FightCache = std::unordered_map<FightKey, int, FightKeyHash>;
+// Openers by exact fight key (OpeningFight::AppendKey), kept for the
+// thread's later searches. A key holds everything a fight reads, so belief
+// worlds that differ only in face-down cards, and both players' readings of
+// one world, share entries, and a result is the same cached or not.
+using FightCache = std::unordered_map<std::string, int>;
 thread_local FightCache fight_cache;
 // Tests send every fight through the cache.
 thread_local bool skip_quick_fight = false;
+// Tests check every cache hit, on any thread, against a fresh search.
+std::atomic<bool> verify_fight_cache{false};
 
-void FileFight(const FightKey& key, int opener) {
+void FileFight(std::string key, int opener) {
   if (fight_cache.size() >= kFightCacheLimit) fight_cache.clear();
-  fight_cache.emplace(key, opener);
+  fight_cache.emplace(std::move(key), opener);
+}
+
+// The uncached computation: the quick fight, else a fresh full one.
+int ReferenceOpener(const DuelStateData& data, const Facts& facts) {
+  SafeCardGame quick_game(data, facts);
+  OpeningFight quick(data, facts, quick_game, kQuickFightBudget);
+  const int opener = quick.Opener();
+  if (!quick.Exhausted()) return opener;
+  SafeCardGame game(data, facts);
+  OpeningFight fight(data, facts, game);
+  return fight.Opener();
 }
 
 // Who opens the structure next (OpeningFight::kNobody when nobody has to),
-// or nothing outside a player's turn with a face-down card left. `state`,
-// when given, files the result for later evaluations.
-std::optional<int> Opener(const DuelStateData& data, const Facts& facts,
-                          const DuelState* state, Player viewer) {
+// or nothing outside a player's turn with a face-down card left. Results
+// are filed by exact key: only values a full search returns (a quick
+// search within its budget is the full one, step by step).
+std::optional<int> Opener(const DuelStateData& data, const Facts& facts) {
   if (!facts.player_turn || facts.available_face_up.empty() ||
       facts.hidden_cards == 0) {
     return std::nullopt;
   }
-  if (!skip_quick_fight) {
-    // A search done within the small budget is the full one, step by step.
-    SafeCardGame game(data, facts);
-    OpeningFight fight(data, facts, game, kQuickFightBudget);
-    const int opener = fight.Opener();
-    if (!fight.Exhausted()) return opener;
+  // The key reads the constructed fight only, never its search state.
+  SafeCardGame quick_game(data, facts);
+  OpeningFight quick(data, facts, quick_game, kQuickFightBudget);
+  std::string key;
+  quick.AppendKey(key);
+  if (const auto found = fight_cache.find(key); found != fight_cache.end()) {
+    if (verify_fight_cache.load(std::memory_order_relaxed) &&
+        ReferenceOpener(data, facts) != found->second) {
+      throw std::logic_error(
+          "opening fight cache entry differs from a fresh search");
+    }
+    return found->second;
   }
-  // Either player's knowledge holds the public state: worlds of one search
-  // share its player's, so a result is filed under both.
-  std::array<std::optional<FightKey>, 2> keys;
-  if (state != nullptr) {
-    for (const Player reader : {viewer, 1 - viewer}) {
-      keys[reader] = MakeFightKey(*state, data, facts, reader);
-      if (const auto found = fight_cache.find(*keys[reader]);
-          found != fight_cache.end()) {
-        const int opener = found->second;
-        if (reader != viewer) FileFight(*keys[viewer], opener);
-        return opener;
-      }
+  if (!skip_quick_fight) {
+    const int opener = quick.Opener();
+    if (!quick.Exhausted()) {
+      FileFight(std::move(key), opener);
+      return opener;
     }
   }
   SafeCardGame game(data, facts);
   OpeningFight fight(data, facts, game);
   const int opener = fight.Opener();
-  if (state != nullptr) {
-    for (const std::optional<FightKey>& key : keys) FileFight(*key, opener);
-  }
+  FileFight(std::move(key), opener);
   return opener;
 }
 
@@ -2209,8 +2387,8 @@ std::optional<int> Opener(const DuelStateData& data, const Facts& facts,
 // get revealed with the turn kept). Whoever runs out of safe cards first must
 // open, unless the opening fight hands the obligation back.
 double OpeningBurden(const DuelStateData& data, const Facts& facts,
-                     const DuelState* state, Player player) {
-  const std::optional<int> opener = Opener(data, facts, state, player);
+                     Player player) {
+  const std::optional<int> opener = Opener(data, facts);
   if (!opener || *opener == OpeningFight::kNobody) return 0;
   return *opener == player ? -1.0 : 1.0;
 }
@@ -2222,16 +2400,28 @@ double OpeningBurden(const DuelStateData& data, const Facts& facts,
 double PoliticsValue(const DuelStateData& data, const Facts& facts,
                      Player player) {
   double value = 0;
-  const double control = AgeValue({2.5, 2.0, 1.0}, facts.age);
+  // A controlled chamber is worth one point in every age: its decree and
+  // its end-game points are counted on their own.
+  constexpr double kChamberControl = 1.0;
   for (int chamber = 1; chamber <= 6; ++chamber) {
     const int own = data.senate_influence[player][chamber - 1];
     const int other = data.senate_influence[1 - player][chamber - 1];
     value += 0.35 * std::clamp(own - other, -3, 3);
-    if (own > other) value += control;
+    if (own > other) value += kChamberControl;
   }
   for (int id = 1; id <= 16; ++id) {
     if (rules::ControlsDecree(data, player, id)) {
-      value += AgeValue(kDecreeValue[id - 1], facts.age);
+      // In Ages I and II a decree held by a single cube counts half: one
+      // opposing cube ties its chamber.
+      double hold = 1.0;
+      if (facts.age <= 2) {
+        const int chamber =
+            data.materials[Material(MaterialKind::kDecree, id)].position / 10;
+        const int lead = data.senate_influence[player][chamber - 1] -
+                         data.senate_influence[1 - player][chamber - 1];
+        if (lead == 1) hold = 0.5;
+      }
+      value += hold * AgeValue(kDecreeValue[id - 1], facts.age);
     }
   }
   // Senate power: future politicians place 1/2/3 cubes for 0-1/2-3/4+ blue.
@@ -2319,10 +2509,13 @@ double ConspiracyValue(const DuelStateData& data, const Facts& facts,
   for (int id = 1; id <= 16; ++id) {
     const MaterialPlacement& placement =
         data.materials[Material(MaterialKind::kConspiracy, id)];
-    if (placement.zone != Zone::kPlayerArea || placement.owner != player ||
-        HasFlag(placement, MaterialFlag::kTriggered)) {
+    if (placement.zone != Zone::kPlayerArea || placement.owner != player) {
       continue;
     }
+    // Drawn conspiracies pay off beyond their own trigger, so each one owned
+    // counts, triggered or not.
+    value += kConspiracyHeld;
+    if (HasFlag(placement, MaterialFlag::kTriggered)) continue;
     double potential = kConspiracyValue[id - 1];
     switch (id) {
       case 1:
@@ -2425,9 +2618,9 @@ double CardValue(const DuelStateData& data, const Facts& facts, Player player,
              CoverageValue(before, slot < 3, facts.age);
   }
   if (building.subtype == BuildingSubtype::kPolitician) {
-    value += 1.4 * facts.senate_actions[player];
+    value += 0.9 * facts.senate_actions[player];
   } else if (building.subtype == BuildingSubtype::kConspirator) {
-    value += 2.5;
+    value += 3.5;
   }
   if (building.type == BuildingType::kBlue) {
     const int blue = facts.blue[player];
@@ -2459,8 +2652,7 @@ double CardAccessValue(const DuelStateData& data, const Facts& facts,
 // Assembly.
 // ---------------------------------------------------------------------------
 
-EvaluationBreakdown Evaluate(const DuelStateData& data, Player player,
-                             const DuelState* state) {
+EvaluationBreakdown Evaluate(const DuelStateData& data, Player player) {
   EvaluationBreakdown value;
   const Player other = 1 - player;
   if (data.terminal.reason != TerminalReason::kNone &&
@@ -2492,7 +2684,7 @@ EvaluationBreakdown Evaluate(const DuelStateData& data, Player player,
   // first pick in the Pantheon; level, whoever takes the last card. The
   // value carries over to the choice itself, which the engine asks for
   // once Age II has begun.
-  constexpr double kAgeTwoChoice = 4.0;
+  constexpr double kAgeTwoChoice = 6.0;
   if (data.tracks.age == 1) {
     const int conflict = facts.oriented_conflict[player];
     double choice = 0;
@@ -2527,7 +2719,7 @@ EvaluationBreakdown Evaluate(const DuelStateData& data, Player player,
   value.tempo = holding * (FlipHoldingValue(flips[player].reach) -
                            FlipHoldingValue(flips[other].reach)) +
                 AgeValue({1.5, 2.0, 3.0}, age) *
-                    OpeningBurden(data, facts, state, player);
+                    OpeningBurden(data, facts, player);
   if (facts.player_turn) {
     value.tempo += facts.actor == player ? 1.0 : -1.0;
   }
@@ -2544,7 +2736,7 @@ EvaluationBreakdown StrategistEvaluator::EvaluateState(
   if (player != 0 && player != 1) {
     throw std::invalid_argument("strategist player must be zero or one");
   }
-  return Evaluate(Data(state), player, &state);
+  return Evaluate(Data(state), player);
 }
 
 bool StrategistEvaluator::HasImmediateWinPotential(const DuelState& state,
@@ -2552,8 +2744,20 @@ bool StrategistEvaluator::HasImmediateWinPotential(const DuelState& state,
   return DefaultDuelHeuristic().HasImmediateWinPotential(state, player);
 }
 
+int StrategistEvaluator::CurrentAgeCardsLeft(const DuelState& state) {
+  return CollectFacts(Data(state)).current_age_cards;
+}
+
 std::size_t StrategistFightCacheSizeForTesting() { return fight_cache.size(); }
 
 void StrategistSkipQuickFightForTesting(bool skip) { skip_quick_fight = skip; }
+
+void StrategistVerifyFightCacheForTesting(bool verify) {
+  verify_fight_cache.store(verify, std::memory_order_relaxed);
+}
+
+void StrategistCorruptFightCacheForTesting() {
+  for (auto& [key, opener] : fight_cache) opener = opener == 0 ? 1 : 0;
+}
 
 }  // namespace open_spiel::seven_wonders_duel

@@ -97,9 +97,9 @@ test('AI catalog exposes every local opponent contract in menu order', () => {
     policyHash: '8b0103133257cd30774f1bd6cd6202018067aa2c892d83d56624a7a3d058f809',
     runnerToken: defaultPpoPolicyPath,
   });
-  // Identities observed from the C++ serve ready lines (strategist v8 included).
+  // Identities observed from the C++ serve ready lines (strategist v9 included).
   assert.deepEqual(policyContract(strategistPolicy), {
-    id: 'strategist:v1', policyId: '9426391285612411868', policyHash: '82d144ee5cc3fbdc',
+    id: 'strategist:v1', policyId: '6063967658392226130', policyHash: '54278a74ffed0952',
   });
   assert.deepEqual(policyContract(tunedGreedyS1Policy), {
     id: 'greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000',

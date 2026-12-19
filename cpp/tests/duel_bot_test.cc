@@ -8,8 +8,10 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -90,6 +92,21 @@ void CheckThrowsMessage(Function function, std::string_view expected) {
   }
   Check(false);
 }
+
+// Every opening-fight cache hit checked against a fresh search, on any
+// thread, while this lives.
+class ScopedFightCacheVerification {
+ public:
+  ScopedFightCacheVerification() {
+    duel::StrategistVerifyFightCacheForTesting(true);
+  }
+  ~ScopedFightCacheVerification() {
+    duel::StrategistVerifyFightCacheForTesting(false);
+  }
+  ScopedFightCacheVerification(const ScopedFightCacheVerification&) = delete;
+  ScopedFightCacheVerification& operator=(
+      const ScopedFightCacheVerification&) = delete;
+};
 
 duel::MaterialPlacement Owned(int position, open_spiel::Player player,
                               bool constructed = false) {
@@ -2487,13 +2504,13 @@ void CheckStrategistEvaluator(
   Check(evaluator.EvaluateState(*senate, 0).politics > 0);
   // Age I: trailing militarily wins the right to choose the Age II starter.
   Check(evaluator.EvaluateState(*with_card(TurnBuilder(game, 0, 1, -2), 1), 0)
-            .military == 4.0);
+            .military == 6.0);
   Check(evaluator.EvaluateState(*with_card(TurnBuilder(game, 0, 1, 2), 1), 0)
-            .military == -4.0);
+            .military == -6.0);
   // Level: whoever takes the last card chooses, and play-again flips decide
   // who that is. One card left: the mover takes it.
   Check(evaluator.EvaluateState(*with_card(TurnBuilder(game, 0, 1), 1), 0)
-            .military == 3.0);
+            .military == 4.5);
   const auto race_builder = [&](int cards, std::initializer_list<int> own,
                                 std::initializer_list<int> theirs) {
     auto builder = TurnBuilder(game, 0, 1);
@@ -2544,12 +2561,12 @@ void CheckStrategistEvaluator(
              static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
   };
   // Two cards: the opponent takes the last unless the mover plays again.
-  Check(last_cards(2, {}, {}) == -3.0);
-  Check(last_cards(2, {4}, {8}) == 3.0);
+  Check(last_cards(2, {}, {}) == -4.5);
+  Check(last_cards(2, {4}, {8}) == 4.5);
   // Three cards: the opponent's play-again takes the last two.
-  Check(last_cards(3, {}, {}) == 3.0);
-  Check(last_cards(3, {4}, {8}) == -3.0);
-  Check(last_cards(3, {4, 10}, {8}) == 3.0);
+  Check(last_cards(3, {}, {}) == 4.5);
+  Check(last_cards(3, {4}, {8}) == -4.5);
+  Check(last_cards(3, {4, 10}, {8}) == 4.5);
   // The full Agora Age I structure: 25 cards, the mover taking the odd ones
   // and so the last; 24 leave the last to the opponent.
   const auto agora_age_one = [&](int cards) {
@@ -2570,24 +2587,24 @@ void CheckStrategistEvaluator(
     Check(placed == cards);
     return race_military(builder);
   };
-  Check(agora_age_one(25) == 3.0);
-  Check(agora_age_one(24) == -3.0);
+  Check(agora_age_one(25) == 4.5);
+  Check(agora_age_one(24) == -4.5);
   // Removing conspiracies change the count before a later main action (the
   // fixture's mover can no longer trigger on this turn). Four cards: the
   // opponent takes the last, unless the mover's Turn of Events (11) discards
   // one; a mover's play-again wins, unless the opponent's Turn of Events
   // answers it.
-  Check(last_cards(4, {}, {}) == -3.0);
+  Check(last_cards(4, {}, {}) == -4.5);
   {
     auto builder = race_builder(4, {}, {});
     prepare(builder, 11, 0);
-    Check(race_military(builder) == 3.0);
+    Check(race_military(builder) == 4.5);
   }
-  Check(last_cards(4, {4}, {}) == 3.0);
+  Check(last_cards(4, {4}, {}) == 4.5);
   {
     auto builder = race_builder(4, {4}, {});
     prepare(builder, 11, 1);
-    Check(race_military(builder) == -3.0);
+    Check(race_military(builder) == -4.5);
   }
   // Built fixtures whose mover can still trigger a prepared conspiracy.
   const auto triggering = [&](const testing::DuelFixtureBuilder& builder) {
@@ -2606,8 +2623,8 @@ void CheckStrategistEvaluator(
   {
     auto builder = race_builder(2, {}, {});
     prepare(builder, 11, 0);
-    Check(race_military(builder) == -3.0);
-    Check(military(*triggering(builder)) == 3.0);
+    Check(race_military(builder) == -4.5);
+    Check(military(*triggering(builder)) == 4.5);
   }
   // An owned Turn of Events is prepared by taking a card, then discards.
   {
@@ -2615,7 +2632,7 @@ void CheckStrategistEvaluator(
     builder.SetPlacement(
         {duel::MaterialKind::kConspiracy, 11},
         {duel::Zone::kPlayerArea, 1, 0, duel::KnownToPlayer(0), 0});
-    Check(race_military(builder) == 3.0);
+    Check(race_military(builder) == 4.5);
   }
   // Property Fraud (7) builds a face-up, non-senator row-1 card. It counts
   // only when triggered at once (the target may be gone later) and only for
@@ -2625,10 +2642,10 @@ void CheckStrategistEvaluator(
     builder.SetPlacement(
         {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(target)},
         Draft(1, 1, 5));
-    Check(race_military(builder) == -3.0);
+    Check(race_military(builder) == -4.5);
     prepare(builder, 7, 0);
-    Check(race_military(builder) == -3.0);
-    Check(military(*triggering(builder)) == (target == 2 ? 3.0 : -3.0));
+    Check(race_military(builder) == -4.5);
+    Check(military(*triggering(builder)) == (target == 2 ? 4.5 : -4.5));
     if (target == 2) {
       // Once triggered, the construction still to come removes the card.
       std::unique_ptr<duel::DuelState> state = triggering(builder);
@@ -2636,7 +2653,7 @@ void CheckStrategistEvaluator(
           Action(generated::ActionKind::kTriggerConspiracy, {7}));
       Check(state->CurrentNodeKind() ==
             duel::NodeKind::kConstructLastRowBuilding);
-      Check(military(*state) == 3.0);
+      Check(military(*state) == 4.5);
     }
   }
   // The race holds at the nodes inside a turn: Turn of Events at three
@@ -2645,17 +2662,17 @@ void CheckStrategistEvaluator(
     auto builder = race_builder(3, {}, {});
     prepare(builder, 11, 0);
     std::unique_ptr<duel::DuelState> state = triggering(builder);
-    Check(military(*state) == 3.0);
+    Check(military(*state) == 4.5);
     state->ApplyAction(
         Action(generated::ActionKind::kTriggerConspiracy, {11}));
     Check(state->CurrentNodeKind() ==
           duel::NodeKind::kDiscardAvailableCardRequired);
-    Check(military(*state) == 3.0);
+    Check(military(*state) == 4.5);
     state->ApplyAction(
         Action(generated::ActionKind::kDiscardAvailableCard, {1}));
     Check(state->CurrentNodeKind() ==
           duel::NodeKind::kDiscardAvailableCardOptional);
-    Check(military(*state) == 3.0);
+    Check(military(*state) == 4.5);
     {
       // A card the discard reveals may carry a Pantheon token whose choice
       // comes first (the engine then stacks the reveal frame above the
@@ -2670,14 +2687,14 @@ void CheckStrategistEvaluator(
       data.current = {duel::NodeKind::kChooseAndPlaceDivinity, 0,
                       duel::MaterialNodeSource(*duel::ToMaterialIndex(
                           {duel::MaterialKind::kMythology, 1}))};
-      Check(military(*state) == 3.0);
+      Check(military(*state) == 4.5);
       data.pending.pop_back();
       data.pending.pop_back();
       data.current = optional;
     }
     state->ApplyAction(
         Action(generated::ActionKind::kSkipDiscardAvailableCard, {}));
-    Check(military(*state) == -3.0);
+    Check(military(*state) == -4.5);
   }
   // At a trigger-window node (fixtures only: the engine opens the window at
   // the turn node) the window is still open: two cards, and Turn of Events
@@ -2687,7 +2704,7 @@ void CheckStrategistEvaluator(
     prepare(builder, 11, 0);
     builder.SetCurrent({duel::NodeKind::kTriggerPreparedConspiracy, 0})
         .SetPending({{duel::NodeKind::kPlayerTurn, 0}});
-    Check(race_military(builder) == 3.0);
+    Check(race_military(builder) == 4.5);
   }
   // A construction waiting for its payment plan has taken its card: of
   // three, the mover still takes the last. Decree 5 lets the mover ignore
@@ -2709,11 +2726,11 @@ void CheckStrategistEvaluator(
              static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)})
         .SetPlacement({duel::MaterialKind::kProgress, 3}, Owned(3, 1));
     std::unique_ptr<duel::DuelState> state = builder.Build();
-    Check(military(*state) == 3.0);
+    Check(military(*state) == 4.5);
     state->ApplyAction(
         Action(generated::ActionKind::kConstructBuilding, {39}));
     Check(state->CurrentNodeKind() == duel::NodeKind::kChoosePaymentPlan);
-    Check(military(*state) == 3.0);
+    Check(military(*state) == 4.5);
   }
   // Curia Julia (13) triggers an unprepared conspiracy at once: built with
   // one of three cards, it leaves two for the extra turn, and an unprepared
@@ -2728,10 +2745,10 @@ void CheckStrategistEvaluator(
         Action(generated::ActionKind::kConstructWonder, {1, 13}));
     Check(state->CurrentNodeKind() ==
           duel::NodeKind::kTriggerUnpreparedConspiracy);
-    Check(military(*state) == 3.0);
+    Check(military(*state) == 4.5);
     state->ApplyAction(
         Action(generated::ActionKind::kSkipTriggerUnpreparedConspiracy, {}));
-    Check(military(*state) == -3.0);
+    Check(military(*state) == -4.5);
   }
   // The choice itself is asked once Age II has begun; it keeps its value.
   {
@@ -2746,8 +2763,8 @@ void CheckStrategistEvaluator(
             {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
         .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5));
     const std::unique_ptr<duel::DuelState> choosing = builder.Build();
-    Check(evaluator.EvaluateState(*choosing, 1).military == 4.0);
-    Check(evaluator.EvaluateState(*choosing, 0).military == -4.0);
+    Check(evaluator.EvaluateState(*choosing, 1).military == 6.0);
+    Check(evaluator.EvaluateState(*choosing, 0).military == -6.0);
   }
   // One shield from a military victory with turns left is a sudden-death
   // threat; nine shields away with two turns left is not.
@@ -3247,9 +3264,9 @@ void CheckStrategistEvaluator(
   }
   // The opponent cannot tell that prepared Turn of Events from a Coup (6)
   // or a Blackmail (2). Through the cache, the Coup and Blackmail worlds
-  // share one fight (under the opponent's key, which the mover's Blackmail
-  // reading then files under its own), and the Turn of Events world, which
-  // opens differently, does not take theirs.
+  // share one fight from either player's reading (the exact key holds only
+  // what the fight reads, and neither conspiracy enters it), and the Turn
+  // of Events world, which opens differently, files its own.
   {
     const auto world = [&](int id) {
       auto builder = two_safe();
@@ -3276,15 +3293,104 @@ void CheckStrategistEvaluator(
     std::thread worker([&] {
       duel::StrategistSkipQuickFightForTesting(true);
       Check(tempo(*coup, 1) == coup_tempo);
-      Check(duel::StrategistFightCacheSizeForTesting() == 2);
+      Check(duel::StrategistFightCacheSizeForTesting() == 1);
       Check(tempo(*blackmail, 1) == blackmail_tempo);
-      Check(duel::StrategistFightCacheSizeForTesting() == 2);
+      Check(duel::StrategistFightCacheSizeForTesting() == 1);
       Check(tempo(*blackmail, 0) == blackmail_mover);
-      Check(duel::StrategistFightCacheSizeForTesting() == 3);
+      Check(duel::StrategistFightCacheSizeForTesting() == 1);
       Check(tempo(*events, 1) == events_tempo);
-      Check(duel::StrategistFightCacheSizeForTesting() == 5);
+      Check(duel::StrategistFightCacheSizeForTesting() == 2);
     });
     worker.join();
+  }
+  // A cache entry is used as found: a wrong opener (the mover instead of
+  // the opponent) turns the burden of 2 around, unless verification is on,
+  // which checks the hit against a fresh search and throws.
+  {
+    auto builder = two_safe();
+    prepare(builder, 11, 0);
+    const std::unique_ptr<duel::DuelState> events = triggering(builder);
+    const auto tempo = [&] {
+      return evaluator.EvaluateState(*events, 0).tempo;
+    };
+    std::thread([&] {
+      duel::StrategistSkipQuickFightForTesting(true);
+      Check(tempo() == 7.0);
+      Check(duel::StrategistFightCacheSizeForTesting() == 1);
+      duel::StrategistCorruptFightCacheForTesting();
+      Check(tempo() == 3.0);
+      {
+        const ScopedFightCacheVerification verification;
+        CheckThrowsMessage(
+            [&] { static_cast<void>(tempo()); },
+            "opening fight cache entry differs from a fresh search");
+      }
+      Check(duel::StrategistFightCacheSizeForTesting() == 1);
+    }).join();
+  }
+  // The exact key also holds what wonder prices read beyond the fight's own
+  // members: who built each brown and grey card and each yellow card with a
+  // resource choice or a fixed price, who owns Architecture (progress 2) and
+  // who controls decrees 8, 10 and 11. A world that differs from the base
+  // only in one of them files its own fight, while a world that differs
+  // only in a face-down card's identity finds the base world's.
+  {
+    using Change = std::function<void(testing::DuelFixtureBuilder&)>;
+    const auto built = [](int id, open_spiel::Player player) -> Change {
+      return [id, player](testing::DuelFixtureBuilder& builder) {
+        builder.SetPlacement(
+            {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(id)},
+            Owned(1, player, true));
+      };
+    };
+    const auto decree = [](int id) -> Change {
+      return [id](testing::DuelFixtureBuilder& builder) {
+        builder.SetSenate(0, {0, 1, 0, 0, 0, 0}, 11)
+            .SetPlacement(
+                {duel::MaterialKind::kDecree, static_cast<std::int16_t>(id)},
+                {duel::Zone::kBoard, 21, -1, duel::kKnownToBoth,
+                 static_cast<duel::MaterialFlags>(
+                     duel::MaterialFlag::kFaceUp)});
+      };
+    };
+    const std::vector<Change> priced{
+        built(2, 1),   // brown (stone)
+        built(8, 0),   // grey (papyrus)
+        built(40, 1),  // yellow with a resource choice
+        built(18, 0),  // yellow with a fixed price
+        [](testing::DuelFixtureBuilder& builder) {
+          builder.SetPlacement({duel::MaterialKind::kProgress, 2},
+                               Owned(1, 1));
+        },
+        decree(8),
+        decree(10),
+        decree(11),
+    };
+    const auto world = [&](const Change& change) {
+      auto builder = two_safe();
+      if (change) change(builder);
+      return builder.Build();
+    };
+    std::thread([&] {
+      duel::StrategistSkipQuickFightForTesting(true);
+      const ScopedFightCacheVerification verification;
+      static_cast<void>(evaluator.EvaluateState(*world(nullptr), 0));
+      Check(duel::StrategistFightCacheSizeForTesting() == 1);
+      for (const Change& change : priced) {
+        const std::size_t before = duel::StrategistFightCacheSizeForTesting();
+        static_cast<void>(evaluator.EvaluateState(*world(change), 0));
+        Check(duel::StrategistFightCacheSizeForTesting() == before + 1);
+      }
+      static_cast<void>(evaluator.EvaluateState(
+          *world([](testing::DuelFixtureBuilder& builder) {
+            builder.SetPlacement({duel::MaterialKind::kBuilding, 7}, {})
+                .SetPlacement({duel::MaterialKind::kBuilding, 9},
+                              {duel::Zone::kDraftPool, 2307, -1,
+                               duel::kKnownToNone, 0});
+          }),
+          0));
+      Check(duel::StrategistFightCacheSizeForTesting() == 1 + priced.size());
+    }).join();
   }
   // Each discard reveals what it uncovers at once: without a safe card the
   // mover discards (5,5), takes the revealed (4,4) and leaves the opponent
@@ -3797,12 +3903,234 @@ void CheckStrategistEvaluator(
         evaluator.EvaluateState(*astarte(0), 0).card_access);
 }
 
+void CheckNear(
+    double value, double expected,
+    std::source_location location = std::source_location::current()) {
+  Check(std::abs(value - expected) < 1e-9, location);
+}
+
+// A Strategist fixture's player turn needs an available card: building 1,
+// free for both players, in the structure of `age`.
+std::unique_ptr<duel::DuelState> WithFreeCard(
+    testing::DuelFixtureBuilder builder, int age) {
+  const std::array<duel::MaterialPlacement, 3> slot{
+      Draft(1, 5, 1), Draft(2, 5, 5), Draft(3, 7, 6)};
+  builder.SetPlacement({duel::MaterialKind::kBuilding, 1}, slot[age - 1]);
+  return builder.Build();
+}
+
+// The evaluation of a fixture from player 0, checked against player 1's.
+duel::EvaluationBreakdown EvaluateBothSides(
+    const duel::StrategistEvaluator& evaluator,
+    const duel::DuelState& state) {
+  const duel::EvaluationBreakdown value = evaluator.EvaluateState(state, 0);
+  CheckOpposite(value, evaluator.EvaluateState(state, 1));
+  return value;
+}
+
+// Coins only need to be enough: a coin is worth 0.55, 0.5 and 0.2 in Ages
+// I, II and III up to 7 coins, 0.3, 0.3 and 0.1 for the next 8 and 0.08
+// beyond 15 (v8 had tiers of 10 and 10). Nobody produces anything and the
+// one card is free, so the economy term is the mover's coin value against
+// an opponent without coins.
+void CheckStrategistCoinTiers(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  const duel::StrategistEvaluator evaluator;
+  const auto economy = [&](int age, int coins) {
+    auto builder = TurnBuilder(game, 0, age);
+    builder.SetCoins(0, coins).SetCoins(1, 0);
+    return EvaluateBothSides(evaluator, *WithFreeCard(builder, age)).economy;
+  };
+  constexpr std::array<int, 4> kCoins{7, 8, 15, 16};
+  constexpr std::array<std::array<double, 4>, 3> kValue{{
+      {3.85, 4.15, 6.25, 6.33},
+      {3.5, 3.8, 5.9, 5.98},
+      {1.4, 1.5, 2.2, 2.28},
+  }};
+  for (int age = 1; age <= 3; ++age) {
+    for (std::size_t index = 0; index < kCoins.size(); ++index) {
+      CheckNear(economy(age, kCoins[index]), kValue[age - 1][index]);
+    }
+  }
+}
+
+// Resource coverage by unit of production: 3.0/1.8/0.6 for the first,
+// second and third unit of a raw material and 3.5/1.0 for a manufactured
+// good in Age I, 2.0/1.2/0.5 and 2.5/0.6 in Age II, 0.4/0.2/0.1 and
+// 0.5/0.1 in Age III (v8: 2.5/1.2/0.4, 3.0/0.8, 1.5/0.8/0.3, 2.0/0.5).
+// Resource denial: each resource the opponent neither produces nor buys at
+// a fixed price is worth 0.8, 0.6 and 0.2 by age for one printed unit and
+// half as much again for a second; an opponent's single unit leaves 0.3 of
+// that, two leave nothing (v8 had no denial). Nobody has coins and the one
+// card is free, so the economy term is production and denial alone.
+void CheckStrategistResources(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  const duel::StrategistEvaluator evaluator;
+  const auto economy = [&](int age, std::initializer_list<int> own,
+                           std::initializer_list<int> theirs) {
+    auto builder = TurnBuilder(game, 0, age);
+    builder.SetCoins(0, 0).SetCoins(1, 0);
+    for (const auto& [player, ids] :
+         {std::pair{0, own}, std::pair{1, theirs}}) {
+      int position = 1;
+      for (int id : ids) {
+        builder.SetPlacement(
+            {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(id)},
+            Owned(position++, player, true));
+      }
+    }
+    return EvaluateBothSides(evaluator, *WithFreeCard(builder, age)).economy;
+  };
+  // Clay (buildings 3 and 6 one unit each, 26 two), against nothing.
+  CheckNear(economy(1, {3}, {}), 3.0 + 0.8);
+  CheckNear(economy(2, {3}, {}), 2.0 + 0.6);
+  CheckNear(economy(3, {3}, {}), 0.4 + 0.2);
+  CheckNear(economy(1, {3, 6}, {}), 3.0 + 1.8 + 1.5 * 0.8);
+  CheckNear(economy(1, {3, 26}, {}), 3.0 + 1.8 + 0.6 + 1.5 * 0.8);
+  // Papyrus (8) and glass (7 and 27).
+  CheckNear(economy(1, {8}, {}), 3.5 + 0.8);
+  CheckNear(economy(2, {7, 27}, {}), 2.5 + 0.6 + 1.5 * 0.6);
+  CheckNear(economy(3, {7}, {}), 0.5 + 0.2);
+  // A resource choice (yellow 40: clay, wood or stone) covers half a unit
+  // of each and denies nothing: only printed production raises the
+  // opponent's price.
+  CheckNear(economy(1, {40}, {}), 3 * 0.5 * 3.0);
+  // Two clay against the opponent's one: the opponent's unit leaves 0.3 of
+  // the need, and the mover's two leave the opponent nothing to deny.
+  CheckNear(economy(2, {26}, {3}), 2.0 + 1.2 + 0.6 * 0.3 * 1.5 - 2.0);
+  // An opponent buying clay at a fixed price (yellow 19, worth 1.0 to it
+  // without clay production) is not denied.
+  CheckNear(economy(1, {3}, {19}), 3.0 - 1.0);
+  // Half a unit from the opponent's choice still leaves the whole need.
+  CheckNear(economy(1, {3}, {40}), 3.0 + 0.8 - 3 * 0.5 * 3.0);
+}
+
+// A wonder's buildability fades by 0.1 per coin still missing, down to 0.3
+// (v8: 1, 0.6 within 4 coins, else 0.3). The mover's Pyramids (1) are worth
+// 0.6 per victory point, 5.4, and cost 8 coins of trade (three stone and a
+// papyrus at 2 each).
+void CheckStrategistWonderBuildability(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  const duel::StrategistEvaluator evaluator;
+  const auto wonders = [&](int coins) {
+    auto builder = TurnBuilder(game, 0, 1);
+    builder.SetCoins(0, coins).SetCoins(1, 0).SetPlacement(
+        {duel::MaterialKind::kWonder, 1}, Owned(1, 0));
+    return EvaluateBothSides(evaluator, *WithFreeCard(builder, 1)).wonders;
+  };
+  CheckNear(wonders(8), 5.4);
+  CheckNear(wonders(7), 5.4 * 0.9);
+  CheckNear(wonders(3), 5.4 * 0.5);
+  CheckNear(wonders(2), 5.4 * 0.4);
+  CheckNear(wonders(1), 5.4 * 0.3);
+  CheckNear(wonders(0), 5.4 * 0.3);
+}
+
+// Senate. A controlled chamber is worth 1 in every age (v8: 2.5, 2.0 and
+// 1.0) besides 0.35 per cube of margin. A decree held by a lead of a single
+// cube counts half in Ages I and II (v8: always whole). A politician card
+// is worth 0.9 per Senate action (v8: 1.4).
+void CheckStrategistSenate(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  const duel::StrategistEvaluator evaluator;
+  const auto politics = [&](int age, std::uint8_t own, std::uint8_t theirs,
+                            bool decree) {
+    auto builder = TurnBuilder(game, 0, age);
+    builder.SetSenate(0, {own, 0, 0, 0, 0, 0}, 12 - own)
+        .SetSenate(1, {theirs, 0, 0, 0, 0, 0}, 12 - theirs);
+    if (decree) {
+      // Decree 13 (3.5, 2.5 and 1.5 by age) in chamber 1.
+      builder.SetPlacement(
+          {duel::MaterialKind::kDecree, 13},
+          {duel::Zone::kBoard, 11, -1, duel::kKnownToBoth,
+           static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    }
+    return EvaluateBothSides(evaluator, *WithFreeCard(builder, age)).politics;
+  };
+  for (int age = 1; age <= 3; ++age) {
+    CheckNear(politics(age, 1, 0, false), 0.35 + 1.0 + 0.35);
+  }
+  CheckNear(politics(1, 1, 0, true), 1.7 + 0.5 * 3.5);
+  CheckNear(politics(2, 1, 0, true), 1.7 + 0.5 * 2.5);
+  CheckNear(politics(3, 1, 0, true), 1.7 + 1.5);
+  CheckNear(politics(1, 2, 0, true), 0.7 + 1.0 + 0.7 + 3.5);
+  CheckNear(politics(2, 2, 1, true), 1.7 + 0.5 * 2.5);
+
+  // The mover's only card, a free politician (74), is its card access, at
+  // 0.35: one Senate action without blue cards, two with two (21 and 22).
+  const auto card_access = [&](int blue) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 74}, Draft(2, 5, 5));
+    for (int index = 0; index < blue; ++index) {
+      builder.SetPlacement({duel::MaterialKind::kBuilding,
+                            static_cast<std::int16_t>(21 + index)},
+                           Owned(index + 1, 0, true));
+    }
+    return EvaluateBothSides(evaluator, *builder.Build()).card_access;
+  };
+  CheckNear(card_access(0), 0.35 * 0.9);
+  CheckNear(card_access(2), 0.35 * 0.9 * 2);
+}
+
+// Every conspiracy owned is worth 2.5 for good, triggered or not (v8:
+// nothing once triggered); an untriggered one adds its potential, at 0.6
+// until prepared. A conspirator card is worth 3.5 (v8: 2.5).
+void CheckStrategistConspiracies(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  const duel::StrategistEvaluator evaluator;
+  const auto conspiracy = [&](const testing::DuelFixtureBuilder& builder) {
+    return EvaluateBothSides(evaluator, *WithFreeCard(builder, 2)).conspiracy;
+  };
+  const auto triggered = [](int position, open_spiel::Player owner) {
+    return duel::MaterialPlacement{
+        duel::Zone::kPlayerArea, static_cast<std::int16_t>(position),
+        static_cast<std::int8_t>(owner), duel::kKnownToBoth,
+        static_cast<duel::MaterialFlags>(
+            static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp) |
+            static_cast<duel::MaterialFlags>(duel::MaterialFlag::kTriggered))};
+  };
+  {
+    // Obscurantism (5) and Swindle (4), triggered.
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetPlacement({duel::MaterialKind::kConspiracy, 5}, triggered(1, 0));
+    CheckNear(conspiracy(builder), 2.5);
+    builder.SetPlacement({duel::MaterialKind::kConspiracy, 4}, triggered(2, 0));
+    CheckNear(conspiracy(builder), 5.0);
+    builder.SetPlacement({duel::MaterialKind::kConspiracy, 4}, triggered(1, 1));
+    CheckNear(conspiracy(builder), 0.0);
+  }
+  {
+    // Obscurantism's potential is 1.5.
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetPlacement(
+        {duel::MaterialKind::kConspiracy, 5},
+        {duel::Zone::kPlayerArea, 1, 0, duel::KnownToPlayer(0), 0});
+    CheckNear(conspiracy(builder), 2.5 + 0.6 * 1.5);
+    builder
+        .SetPlacement(
+            {duel::MaterialKind::kConspiracy, 5},
+            {duel::Zone::kPlayerArea, 1, 0, duel::KnownToPlayer(0),
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kPrepared)})
+        .SetPlacement(
+            {duel::MaterialKind::kBuilding, 91},
+            {duel::Zone::kConspiracyFoundation, 1, 0, duel::kKnownToBoth,
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    CheckNear(conspiracy(builder), 2.5 + 1.5);
+  }
+
+  // The mover's only card, a free conspirator (81), is its card access.
+  auto builder = TurnBuilder(game, 0, 2);
+  builder.SetPlacement({duel::MaterialKind::kBuilding, 81}, Draft(2, 5, 5));
+  CheckNear(EvaluateBothSides(evaluator, *builder.Build()).card_access,
+            0.35 * 3.5);
+}
+
 void CheckStrategistBot(const duel::DuelState& turn,
                         const open_spiel::State& chance,
                         const duel::DuelState& terminal) {
   duel::StrategistBot strategist;
   Check(duel::kStrategistToken == "strategist:v1");
-  Check(duel::StrategistPolicyHash() == "82d144ee5cc3fbdc");
+  Check(duel::StrategistPolicyHash() == "54278a74ffed0952");
   Check(duel::StrategistPolicyId() != duel::GreedyPolicyId());
   Check(duel::StrategistPolicyId() != duel::OneStepPolicyId());
   CheckThrows([&] { static_cast<void>(strategist.Step(chance)); });
@@ -3845,7 +4173,9 @@ std::vector<nlohmann::json> PredictedResponses(const std::string& verbose) {
 
 // Every opening fight sent through the thread's cache gives what a fresh
 // search gives, over the belief worlds of each decision of eight seeded
-// games: worlds of one player's knowledge share fights.
+// games: belief worlds share fights. With verification on, every cache hit
+// is checked against a fresh search, in evaluations and in whole Strategist
+// decisions.
 void CheckStrategistFightCache(
     const std::shared_ptr<const open_spiel::Game>& game) {
   std::vector<std::unique_ptr<duel::DuelState>> states;
@@ -3908,17 +4238,537 @@ void CheckStrategistFightCache(
   std::size_t filed = 0;
   std::thread worker([&] {
     duel::StrategistSkipQuickFightForTesting(true);
-    for (std::size_t index = worlds.size(); index-- > 0;) {
-      static_cast<void>(values(worlds[index]));
-    }
-    for (std::size_t index = 0; index < worlds.size(); ++index) {
-      warm[index] = values(worlds[index]);
+    {
+      // Every cache hit of the second pass is also checked against a fresh
+      // search, which throws on a difference.
+      const ScopedFightCacheVerification verification;
+      for (std::size_t index = worlds.size(); index-- > 0;) {
+        static_cast<void>(values(worlds[index]));
+      }
+      for (std::size_t index = 0; index < worlds.size(); ++index) {
+        warm[index] = values(worlds[index]);
+      }
     }
     filed = duel::StrategistFightCacheSizeForTesting();
   });
   worker.join();
   Check(filed > 0);
   Check(warm == fresh);
+
+  // Whole Strategist decisions with every cache hit verified, on whichever
+  // threads the search runs: the result matches the same decision searched
+  // on a new thread without verification.
+  Check(states.size() > 4);
+  for (std::size_t index = 0; index < states.size();
+       index += states.size() / 4) {
+    std::pair<open_spiel::Action, std::string> verified;
+    {
+      const ScopedFightCacheVerification verification;
+      verified = duel::StrategistBot().StepAllActionsVerbose(*states[index]);
+    }
+    std::pair<open_spiel::Action, std::string> reference;
+    std::thread([&] {
+      reference = duel::StrategistBot().StepAllActionsVerbose(*states[index]);
+    }).join();
+    Check(verified == reference);
+  }
+}
+
+// The one-step choice of an all-actions verbose decision: the best tactical
+// rank, then the highest total, then the lowest action, as the one-step
+// search orders them.
+open_spiel::Action OneStepChoice(const nlohmann::json& detail) {
+  const nlohmann::json& preferences = detail.at("action_preferences");
+  std::size_t best = 0;
+  for (std::size_t index = 1; index < preferences.size(); ++index) {
+    const nlohmann::json& preference = preferences.at(index);
+    const nlohmann::json& current = preferences.at(best);
+    const int ordinal = preference.at("tactical_rank_ordinal").get<int>();
+    const int current_ordinal =
+        current.at("tactical_rank_ordinal").get<int>();
+    const double total = preference.at("breakdown").at("total").get<double>();
+    const double current_total =
+        current.at("breakdown").at("total").get<double>();
+    if (ordinal > current_ordinal ||
+        (ordinal == current_ordinal &&
+         (total > current_total + 1e-12 ||
+          (std::abs(total - current_total) <= 1e-12 &&
+           preference.at("action_id").get<open_spiel::Action>() <
+               current.at("action_id").get<open_spiel::Action>())))) {
+      best = index;
+    }
+  }
+  return preferences.at(best).at("action_id").get<open_spiel::Action>();
+}
+
+// The tactical rank ordinal of `action` in an all-actions verbose decision.
+int RankOrdinal(const nlohmann::json& detail, open_spiel::Action action) {
+  for (const nlohmann::json& preference : detail.at("action_preferences")) {
+    if (preference.at("action_id").get<open_spiel::Action>() == action) {
+      return preference.at("tactical_rank_ordinal").get<int>();
+    }
+  }
+  Check(false);
+  return -1;
+}
+
+// The Strategist's control period goes on through its own player's
+// start-player choice. A mover that does not lead on the military track
+// and discards the last Age I card chooses the Age II start player: the
+// Strategist's continuation makes that choice and play goes on into Age II,
+// so the predicted opponent response is an Age II action (v8 stopped at the
+// choice and predicted none). OneStep's control period still stops there.
+// A mover that leads leaves the choice to the opponent, where its control
+// period still stops: the predicted response is that choice. Seeded random
+// games give each case for each seat.
+void CheckStrategistThroughStartChoice(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  // The predicted response to discarding the last card.
+  const auto discard_response = [](const std::string& verbose) {
+    const nlohmann::json detail = nlohmann::json::parse(verbose);
+    nlohmann::json response;
+    int discards = 0;
+    for (const nlohmann::json& preference : detail.at("action_preferences")) {
+      const generated::CanonicalAction* canonical = generated::DecodeAction(
+          preference.at("action_id").get<open_spiel::Action>());
+      Check(canonical != nullptr);
+      if (canonical->kind != generated::ActionKind::kDiscardBuilding) {
+        continue;
+      }
+      ++discards;
+      response = preference.at("opponent_response");
+    }
+    Check(discards == 1);
+    return response;
+  };
+  std::array<bool, 2> checked{};
+  std::array<bool, 2> opponent_chooses{};
+  for (std::uint64_t root = 7301; root <= 7340; ++root) {
+    if (checked[0] && checked[1] && opponent_chooses[0] &&
+        opponent_chooses[1]) {
+      break;
+    }
+    std::uint64_t chance_seed = root;
+    std::uint64_t action_seed = root + 1000000;
+    std::unique_ptr<open_spiel::State> state = game->NewInitialState();
+    while (!state->IsTerminal()) {
+      if (state->IsChanceNode()) {
+        const open_spiel::ActionsAndProbs outcomes =
+            state->ChanceOutcomes();
+        state->ApplyAction(
+            outcomes[Next(chance_seed) % outcomes.size()].first);
+        continue;
+      }
+      const auto& duel_state = dynamic_cast<const duel::DuelState&>(*state);
+      const duel::DuelStateData& data =
+          testing::DuelFixtureBuilder::Data(duel_state);
+      const open_spiel::Player mover = state->CurrentPlayer();
+      const int lead = mover == data.tracks.game_start_player
+                           ? data.tracks.conflict_position
+                           : -data.tracks.conflict_position;
+      if (duel_state.CurrentNodeKind() == duel::NodeKind::kPlayerTurn &&
+          duel_state.Age() == 1 &&
+          duel::StrategistEvaluator::CurrentAgeCardsLeft(duel_state) == 1 &&
+          lead <= 0 && !checked[mover]) {
+        const nlohmann::json strategist = discard_response(
+            duel::StrategistBot().StepAllActionsVerbose(duel_state).second);
+        Check(strategist.is_number_integer());
+        const generated::CanonicalAction* reply =
+            generated::DecodeAction(strategist.get<open_spiel::Action>());
+        Check(reply != nullptr);
+        Check(reply->kind != generated::ActionKind::kSelectStartPlayer);
+        Check(discard_response(
+                  duel::OneStepBot().StepAllActionsVerbose(duel_state).second)
+                  .is_null());
+        checked[mover] = true;
+        break;
+      }
+      if (duel_state.CurrentNodeKind() == duel::NodeKind::kPlayerTurn &&
+          duel_state.Age() == 1 &&
+          duel::StrategistEvaluator::CurrentAgeCardsLeft(duel_state) == 1 &&
+          lead > 0 && !opponent_chooses[mover]) {
+        const nlohmann::json strategist = discard_response(
+            duel::StrategistBot().StepAllActionsVerbose(duel_state).second);
+        Check(strategist.is_number_integer());
+        const generated::CanonicalAction* reply =
+            generated::DecodeAction(strategist.get<open_spiel::Action>());
+        Check(reply != nullptr);
+        Check(reply->kind == generated::ActionKind::kSelectStartPlayer);
+        opponent_chooses[mover] = true;
+        break;
+      }
+      const std::vector<open_spiel::Action> legal = state->LegalActions();
+      state->ApplyAction(legal[Next(action_seed) % legal.size()]);
+    }
+  }
+  Check(checked[0] && checked[1]);
+  Check(opponent_chooses[0] && opponent_chooses[1]);
+}
+
+// With at most six cards left in Age I or Age III, the Strategist searches
+// every root action to the end of the age (alpha-beta over eight belief
+// worlds); with seven or more left, or in Age II, it does not (v8 never
+// did). The decision is the action of the best search total if that lies
+// in the one-step choice's tactical rank, else the one-step choice, which
+// also stands when the search reaches its node cap. The Strategist decides
+// every player turn with at most seven cards left in each age of three
+// seeded random games, chosen so that the search changes some decisions of
+// each seat in Ages I and III, and two single decisions of other seeded
+// games: one where the search reaches the node cap, one where the best
+// total lies outside the one-step choice's rank. The changed decisions and
+// the two special ones are pinned.
+void CheckStrategistEndOfAgeSearch(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  // A decision: root, decision node counted from the game's start, and the
+  // action played.
+  struct Pin {
+    std::uint64_t root;
+    int decision;
+    open_spiel::Action action;
+    bool operator==(const Pin&) const = default;
+  };
+  std::vector<Pin> changed_decisions;
+  std::vector<Pin> capped;
+  std::vector<Pin> outside_rank;
+  // Decisions searched and decisions changed, by age and seat.
+  std::array<std::array<int, 2>, 4> searched{};
+  std::array<std::array<int, 2>, 4> changed{};
+  std::array<int, 4> unsearched{};
+  // Whole games (decision 0), or a single decision of a game.
+  struct Seeded {
+    std::uint64_t root;
+    int decision;
+  };
+  for (const auto [root, only] : {Seeded{7401, 0}, Seeded{7402, 0},
+                                  Seeded{7403, 37}, Seeded{7404, 120},
+                                  Seeded{7406, 0}}) {
+    std::uint64_t chance_seed = root;
+    std::uint64_t action_seed = root + 1000000;
+    std::unique_ptr<open_spiel::State> state = game->NewInitialState();
+    for (int decision = 0; !state->IsTerminal() &&
+                           (only == 0 || decision < only);) {
+      if (state->IsChanceNode()) {
+        const open_spiel::ActionsAndProbs outcomes =
+            state->ChanceOutcomes();
+        state->ApplyAction(
+            outcomes[Next(chance_seed) % outcomes.size()].first);
+        continue;
+      }
+      ++decision;
+      const auto& duel_state = dynamic_cast<const duel::DuelState&>(*state);
+      const std::vector<open_spiel::Action> legal = state->LegalActions();
+      const int age = duel_state.Age();
+      const int left =
+          duel::StrategistEvaluator::CurrentAgeCardsLeft(duel_state);
+      if (duel_state.CurrentNodeKind() == duel::NodeKind::kPlayerTurn &&
+          legal.size() >= 2 && age >= 1 && left <= 7 &&
+          (only == 0 || decision == only)) {
+        const open_spiel::Player mover = state->CurrentPlayer();
+        const std::size_t before =
+            duel::StrategistEndOfAgeSearchesForTesting();
+        const auto verbose =
+            duel::StrategistBot().StepAllActionsVerbose(duel_state);
+        const std::size_t searches =
+            duel::StrategistEndOfAgeSearchesForTesting() - before;
+        const bool expected = age != 2 && left <= 6;
+        Check(searches == (expected ? 1 : 0));
+        const nlohmann::json detail = nlohmann::json::parse(verbose.second);
+        const open_spiel::Action choice = OneStepChoice(detail);
+        const auto totals =
+            duel::StrategistEndOfAgeTotalsForTesting(duel_state);
+        if (searches == 0) {
+          ++unsearched[age];
+          Check(verbose.first == choice);
+          Check(!totals);
+        } else if (!totals) {
+          ++searched[age][mover];
+          capped.push_back({root, decision, verbose.first});
+          Check(verbose.first == choice);
+        } else {
+          ++searched[age][mover];
+          Check(totals->size() == legal.size());
+          std::size_t best = 0;
+          for (std::size_t index = 0; index < totals->size(); ++index) {
+            Check((*totals)[index].first == legal[index]);
+            if ((*totals)[index].second > (*totals)[best].second + 1e-12) {
+              best = index;
+            }
+          }
+          const bool same_rank = RankOrdinal(detail, legal[best]) ==
+                                 RankOrdinal(detail, choice);
+          Check(verbose.first == (same_rank ? legal[best] : choice));
+          if (!same_rank) {
+            outside_rank.push_back({root, decision, verbose.first});
+          }
+          if (verbose.first != choice) {
+            ++changed[age][mover];
+            changed_decisions.push_back({root, decision, verbose.first});
+            // A node cap of one stops the search: the one-step choice.
+            duel::StrategistEndOfAgeNodeCapForTesting(1);
+            Check(!duel::StrategistEndOfAgeTotalsForTesting(duel_state));
+            Check(duel::StrategistBot().Step(duel_state) == choice);
+            duel::StrategistEndOfAgeNodeCapForTesting(0);
+            Check(duel::StrategistBot().Step(duel_state) == verbose.first);
+          }
+        }
+      }
+      state->ApplyAction(legal[Next(action_seed) % legal.size()]);
+    }
+  }
+  for (int age : {1, 3}) {
+    Check(unsearched[age] > 0);
+    for (open_spiel::Player mover = 0; mover < 2; ++mover) {
+      Check(searched[age][mover] > 0);
+      Check(changed[age][mover] > 0);
+    }
+  }
+  Check(unsearched[2] > 0);
+  Check(searched[2] == (std::array<int, 2>{}));
+  Check(changed_decisions == (std::vector<Pin>{{7401, 107, 106},
+                                               {7402, 39, 123},
+                                               {7402, 43, 102},
+                                               {7402, 44, 131},
+                                               {7406, 40, 114},
+                                               {7406, 107, 158}}));
+  Check(capped == (std::vector<Pin>{{7403, 37, 102}}));
+  Check(outside_rank == (std::vector<Pin>{{7404, 120, 158}}));
+}
+
+// The end-of-age value of `state` for `root`: the root player maximizes
+// and the opponent minimizes the Strategist's total for the root player at
+// the end of `age` (the start-player choice after Age I, the game's end
+// after Age III). The fixtures it reads have neither chance nor
+// sub-decisions.
+double EndOfAgeMinimax(const duel::StrategistEvaluator& evaluator,
+                       const duel::DuelState& state, open_spiel::Player root,
+                       int age) {
+  if (state.IsTerminal() || state.Age() != age ||
+      state.CurrentNodeKind() == duel::NodeKind::kSelectStartPlayer) {
+    return evaluator.EvaluateState(state, root).Total();
+  }
+  Check(state.CurrentNodeKind() == duel::NodeKind::kPlayerTurn);
+  const bool maximize = state.CurrentPlayer() == root;
+  double best = maximize ? -std::numeric_limits<double>::infinity()
+                         : std::numeric_limits<double>::infinity();
+  for (const open_spiel::Action action : state.LegalActions()) {
+    const std::unique_ptr<open_spiel::State> child = state.Child(action);
+    const double value = EndOfAgeMinimax(
+        evaluator, dynamic_cast<const duel::DuelState&>(*child), root, age);
+    best = maximize ? std::max(best, value) : std::min(best, value);
+  }
+  return best;
+}
+
+// The end-of-age search's totals are the minimax values of the root
+// actions, in fixtures whose every belief world is the same: three face-up
+// cards left, all available, in Age I (the search stops at the Age II
+// start-player choice) and in Age III (the last card ends the game). The
+// Strategist then plays the best total within the one-step choice's
+// tactical rank. Chance inside the search follows the policy's salts. The
+// search starts with six cards of the age left in Age I or Age III, face up
+// or down, and not with seven, nor in Age II.
+void CheckStrategistEndOfAgeTotals(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  const duel::StrategistEvaluator evaluator;
+  const auto check_totals = [&](const duel::DuelState& state) {
+    const std::optional<std::vector<std::pair<open_spiel::Action, double>>>
+        totals = duel::StrategistEndOfAgeTotalsForTesting(state);
+    Check(totals.has_value());
+    const std::vector<open_spiel::Action> legal = state.LegalActions();
+    Check(totals->size() == legal.size());
+    std::set<double> distinct;
+    std::size_t best = 0;
+    for (std::size_t index = 0; index < legal.size(); ++index) {
+      const auto [action, total] = (*totals)[index];
+      Check(action == legal[index]);
+      const std::unique_ptr<open_spiel::State> child = state.Child(action);
+      const double value = EndOfAgeMinimax(
+          evaluator, dynamic_cast<const duel::DuelState&>(*child),
+          state.CurrentPlayer(), state.Age());
+      // Equal worlds of equal weight sum to the value, up to rounding.
+      Check(std::abs(total - value) <= 1e-9 * std::max(1.0, std::abs(value)));
+      distinct.insert(value);
+      if (total > (*totals)[best].second + 1e-12) best = index;
+    }
+    // The values tell the root actions apart.
+    Check(distinct.size() > 2);
+    const auto verbose = duel::StrategistBot().StepAllActionsVerbose(state);
+    const nlohmann::json detail = nlohmann::json::parse(verbose.second);
+    const open_spiel::Action choice = OneStepChoice(detail);
+    Check(verbose.first == (RankOrdinal(detail, legal[best]) ==
+                                    RankOrdinal(detail, choice)
+                                ? legal[best]
+                                : choice));
+  };
+  {
+    auto builder = TurnBuilder(game, 0, 1);
+    // Free cards: a shield, 4 coins and 3 victory points. Whoever trails on
+    // the military track chooses the Age II start player.
+    for (const auto& [id, column] : {std::pair{12, 1}, {17, 3}, {21, 5}}) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(id)},
+          Draft(1, 5, column));
+    }
+    check_totals(*builder.Build());
+  }
+  {
+    auto builder = TurnBuilder(game, 0, 3);
+    // Blue cards of 7, 6 and 5 victory points.
+    for (const auto& [id, column] : {std::pair{61, 5}, {62, 7}, {66, 9}}) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(id)},
+          Draft(3, 6, column));
+    }
+    check_totals(*builder.Build());
+  }
+
+  // Chance inside the search: the mover's Great Library (wonder 6) draws
+  // progress tokens from the box, one sample per path from the policy's
+  // salts, at the root and deeper in the tree. With yellow cards of 3
+  // victory points left, building the wonder can beat building a card, so
+  // its draws reach the totals, which are pinned: they change with the root
+  // salts and with the deeper ones.
+  {
+    auto builder = TurnBuilder(game, 0, 3);
+    for (const auto& [id, column] : {std::pair{56, 5}, {57, 7}, {58, 9}}) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(id)},
+          Draft(3, 6, column));
+    }
+    builder.SetPlacement({duel::MaterialKind::kWonder, 6}, Owned(1, 0));
+    // Five progress tokens on the board leave ten in the box.
+    for (std::int16_t id = 1; id <= 5; ++id) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kProgress, id},
+          {duel::Zone::kBoard, id, -1, duel::kKnownToBoth,
+           static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    }
+    const auto totals =
+        duel::StrategistEndOfAgeTotalsForTesting(*builder.Build());
+    const std::vector<std::pair<open_spiel::Action, double>> pinned{
+        {73, 5.98},        {74, 100007.66},   {75, 5.98},
+        {164, 100005.68},  {165, 100006.42},  {166, 5.9},
+        {1085, 100002.32}, {1101, 100002.06}, {1117, 100006.2}};
+    Check(totals.has_value() && totals->size() == pinned.size());
+    for (std::size_t index = 0; index < pinned.size(); ++index) {
+      Check((*totals)[index].first == pinned[index].first);
+      CheckNear((*totals)[index].second, pinned[index].second);
+    }
+  }
+  // Cards of the age left in its structure: some face up and two or three
+  // face down, each row of a real layout. Returns the end-of-age searches
+  // started there.
+  const auto window = [&](int age, int hidden) {
+    using Slots = std::vector<std::pair<int, int>>;
+    const std::array<Slots, 3> face_up{{{{5, 1}, {5, 3}, {5, 5}, {5, 7}},
+                                        {{5, 5}, {5, 7}, {5, 9}},
+                                        {{7, 6}, {7, 8}, {5, 4}, {5, 10}}}};
+    const std::array<Slots, 3> face_down{{{{4, 2}, {4, 4}, {4, 6}},
+                                          {{4, 4}, {4, 6}, {4, 8}},
+                                          {{6, 5}, {6, 7}, {6, 9}}}};
+    auto builder = TurnBuilder(game, 0, age);
+    std::int16_t id = age == 1 ? 1 : age == 2 ? 24 : 47;
+    for (const auto& [row, column] : face_up[age - 1]) {
+      builder.SetPlacement({duel::MaterialKind::kBuilding, id++},
+                           Draft(age, row, column));
+    }
+    for (int index = 0; index < hidden; ++index) {
+      const auto [row, column] = face_down[age - 1][index];
+      builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, id++},
+          {duel::Zone::kDraftPool,
+           static_cast<std::int16_t>(age * 1000 + row * 100 + column), -1,
+           duel::kKnownToNone, 0});
+    }
+    const std::unique_ptr<duel::DuelState> state = builder.Build();
+    Check(duel::StrategistEvaluator::CurrentAgeCardsLeft(*state) ==
+          static_cast<int>(face_up[age - 1].size()) + hidden);
+    const std::size_t before = duel::StrategistEndOfAgeSearchesForTesting();
+    static_cast<void>(duel::StrategistEndOfAgeTotalsForTesting(*state));
+    return duel::StrategistEndOfAgeSearchesForTesting() - before;
+  };
+  // The node cap of one stops each search at once.
+  duel::StrategistEndOfAgeNodeCapForTesting(1);
+  for (const int age : {1, 3}) {
+    Check(window(age, 3) == 0);  // seven cards
+    Check(window(age, 2) == 1);  // six cards
+  }
+  Check(window(2, 3) == 0);  // six cards in Age II
+  duel::StrategistEndOfAgeNodeCapForTesting(0);
+}
+
+// The exact opening-fight cache as decisions use it, quick fights filed
+// too, with every cache hit checked against a fresh search. Belief worlds
+// of each decision of eight seeded games are read from both sides: on a
+// fresh thread a world's fight files one entry that the other side's
+// reading finds (v8 filed a fight under each reader's knowledge and never
+// filed quick ones), and a thread warm with every world's fights, quick
+// fights run or skipped, gives the fresh values.
+void CheckStrategistFightCacheVerified(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  std::vector<std::unique_ptr<duel::DuelState>> worlds;
+  const duel::DuelBeliefSampler sampler;
+  for (std::uint64_t root = 7201; root <= 7208; ++root) {
+    std::uint64_t chance_seed = root;
+    std::uint64_t action_seed = root + 1000000;
+    std::unique_ptr<open_spiel::State> state = game->NewInitialState();
+    while (!state->IsTerminal()) {
+      open_spiel::Action action;
+      if (state->IsChanceNode()) {
+        const open_spiel::ActionsAndProbs outcomes =
+            state->ChanceOutcomes();
+        action = outcomes[Next(chance_seed) % outcomes.size()].first;
+      } else {
+        for (duel::WeightedWorld& world :
+             sampler.Sample(dynamic_cast<const duel::DuelState&>(*state),
+                            state->CurrentPlayer(), 3)) {
+          worlds.push_back(std::move(world.state));
+        }
+        const std::vector<open_spiel::Action> legal =
+            state->LegalActions();
+        action = legal[Next(action_seed) % legal.size()];
+      }
+      state->ApplyAction(action);
+    }
+  }
+  Check(worlds.size() > 400);
+  const duel::StrategistEvaluator evaluator;
+  const auto total = [&](const duel::DuelState& world,
+                         open_spiel::Player viewer) {
+    return evaluator.EvaluateState(world, viewer).Total();
+  };
+  const ScopedFightCacheVerification verification;
+  std::vector<std::array<double, 2>> fresh(worlds.size());
+  std::size_t fights = 0;
+  for (std::size_t index = 0; index < worlds.size(); ++index) {
+    std::thread([&] {
+      fresh[index][0] = total(*worlds[index], 0);
+      const std::size_t filed = duel::StrategistFightCacheSizeForTesting();
+      Check(filed <= 1);
+      fresh[index][1] = total(*worlds[index], 1);
+      Check(duel::StrategistFightCacheSizeForTesting() == filed);
+      Check(total(*worlds[index], 0) == fresh[index][0]);
+      fights += filed;
+    }).join();
+  }
+  Check(fights > worlds.size() / 4);
+  for (const bool skip_quick : {false, true}) {
+    std::thread([&] {
+      duel::StrategistSkipQuickFightForTesting(skip_quick);
+      std::size_t filed = 0;
+      for (int pass = 0; pass < 2; ++pass) {
+        for (std::size_t index = 0; index < worlds.size(); ++index) {
+          for (open_spiel::Player viewer = 0; viewer < 2; ++viewer) {
+            Check(total(*worlds[index], viewer) == fresh[index][viewer]);
+          }
+        }
+        if (pass == 0) filed = duel::StrategistFightCacheSizeForTesting();
+      }
+      // The second pass found every fight; worlds share fights.
+      Check(duel::StrategistFightCacheSizeForTesting() == filed);
+      Check(filed > 0 && filed < fights);
+    }).join();
+  }
 }
 
 // Strategist and OneStep share the process-level search caches, which keep
@@ -4333,19 +5183,29 @@ int main(int argc, char **argv) {
   Check(scaled_bot.StepVerbose(*turn) == scaled_verbose);
   Check(turn->Serialize() == saved_state);
 
-  const auto second_seat =
-      TurnBuilder(game, 1, 1)
-          .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(1, 5, 1))
-          .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(1, 5, 3))
-          .Build();
+  const auto second_seat_builder = [&] {
+    auto builder = TurnBuilder(game, 1, 1);
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(1, 5, 1))
+        .SetPlacement({duel::MaterialKind::kBuilding, 3}, Draft(1, 5, 3));
+    return builder;
+  };
+  const auto second_seat = second_seat_builder().Build();
   Check(second_seat->CurrentPlayer() == 1);
   Check(greedy.Step(*second_seat) == greedy.StepVerbose(*second_seat).first);
   Check(scaled_bot.Step(*second_seat) ==
         scaled_bot.StepVerbose(*second_seat).first);
   Check(one_step.Step(*second_seat) == one_step.StepVerbose(*second_seat).first);
+  // A third card for the Strategist: its control periods go on through
+  // their own start-player choice, and this fixture has no Age II structure
+  // to enter, so the root action and the response must not end the age.
+  const auto strategist_seat =
+      second_seat_builder()
+          .SetPlacement({duel::MaterialKind::kBuilding, 5}, Draft(1, 5, 5))
+          .Build();
+  Check(strategist_seat->CurrentPlayer() == 1);
   duel::StrategistBot seat_strategist;
-  Check(seat_strategist.Step(*second_seat) ==
-        seat_strategist.StepVerbose(*second_seat).first);
+  Check(seat_strategist.Step(*strategist_seat) ==
+        seat_strategist.StepVerbose(*strategist_seat).first);
 
   auto one_step_builder = TurnBuilder(game, 0, 1);
   one_step_builder
@@ -4459,6 +5319,15 @@ int main(int argc, char **argv) {
   CheckStrategistBot(*one_step_turn, *chance, *win);
   CheckStrategistCacheIsolation(game);
   CheckStrategistFightCache(game);
+  CheckStrategistCoinTiers(game);
+  CheckStrategistResources(game);
+  CheckStrategistWonderBuildability(game);
+  CheckStrategistSenate(game);
+  CheckStrategistConspiracies(game);
+  CheckStrategistThroughStartChoice(game);
+  CheckStrategistEndOfAgeSearch(game);
+  CheckStrategistEndOfAgeTotals(game);
+  CheckStrategistFightCacheVerified(game);
 
   const std::unique_ptr<duel::DuelState> guaranteed_threat =
       HiddenExtraTurnScienceThreat(game, false);

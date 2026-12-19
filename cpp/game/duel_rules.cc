@@ -143,6 +143,11 @@ bool ControlsDecree(const DuelStateData& data, Player player,
   return DecreeController(data, id) == player;
 }
 
+// Pricing inputs. Every input a price reads, here or in
+// PaymentTable::Search, must also be added to AppendPriceInputs in
+// cpp/bots/duel_strategist.cc: the Strategist's opening-fight cache keys
+// wonder prices by those inputs, and fights that differ only in a missing
+// one would share a cache entry.
 PaymentTable::PaymentTable(const DuelStateData& data, Player player)
     : data_(data), player_(player) {
   CheckPlayer(player);
@@ -203,6 +208,8 @@ PaymentTable::PaymentTable(const DuelStateData& data, Player player)
   }
 }
 
+// A new pricing input read here must also be added to AppendPriceInputs in
+// cpp/bots/duel_strategist.cc (see the constructor above).
 PaymentQuote PaymentTable::Search(MaterialIndex target,
                                   std::vector<PaymentPlan>* plans) const {
   const auto& data = data_;

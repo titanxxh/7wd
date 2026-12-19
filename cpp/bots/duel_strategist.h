@@ -17,12 +17,16 @@ namespace open_spiel::seven_wonders_duel {
 // player's point of view; the weights are hand-set from that methodology.
 class StrategistEvaluator final : public DuelEvaluator {
  public:
-  static constexpr std::string_view kVersion = "strategist-eval:v8";
+  static constexpr std::string_view kVersion = "strategist-eval:v9";
 
   EvaluationBreakdown EvaluateState(const DuelState& state,
                                     Player player) const override;
   bool HasImmediateWinPotential(const DuelState& state,
                                 Player player) const override;
+
+  // Cards of the current age still in its structure, face up or down (the
+  // Strategist's end-of-age search starts at or below a threshold).
+  static int CurrentAgeCardsLeft(const DuelState& state);
 };
 
 // Opening fights this thread has filed in its cache (tests only).
@@ -30,6 +34,13 @@ std::size_t StrategistFightCacheSizeForTesting();
 // Sends this thread's opening fights through the cache, small ones too
 // (tests only).
 void StrategistSkipQuickFightForTesting(bool skip);
+// Checks every opening fight found in a cache, on any thread, against a
+// fresh uncached search and throws std::logic_error on a difference (tests
+// only).
+void StrategistVerifyFightCacheForTesting(bool verify);
+// Replaces every opener in this thread's cache with a wrong one: nobody or
+// player 1 becomes player 0, player 0 becomes player 1 (tests only).
+void StrategistCorruptFightCacheForTesting();
 
 }  // namespace open_spiel::seven_wonders_duel
 
