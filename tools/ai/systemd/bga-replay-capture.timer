@@ -2,9 +2,9 @@
 Description=Run BGA replay capture every eight hours
 
 [Timer]
-OnActiveSec=8h
-OnUnitActiveSec=8h
-AccuracySec=1min
+OnCalendar=*-*-* 00,08,16:32:00 Asia/Singapore
+Persistent=true
+AccuracySec=15s
 Unit=bga-replay-capture.service
 
 [Install]
