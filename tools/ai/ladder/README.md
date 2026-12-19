@@ -570,3 +570,50 @@ bench=tools.ai.ladder.s3b.benchmark
 - `run.json` 保存构建、源文件、权重与归档摘要。`--repeats 0` 只做一次冷态核对。
   采集速率不含优化、模型存档或评测。训练源码清单已包含 `s3b/dispatch.py`，
   直接用新代码续写旧断点会触发源码一致性检查。
+
+## 从 PPO 1289 继续
+
+[本轮规格](../../../docs/specs/ai-training/2026-12-16-restart-fast-selfplay-ladder.md#s3b-从-ppo-1289-继续)
+固定使用原 S3b 等时间对照的裸网络。需保留 S1、S2、原 S3b 证据和 Development
+诊断题。使用同一份 GB10 构建、18 核和 Strategist v9。新输出写到
+`artifacts/restart-s3/ppo-1289/`，原记分表、704 和 1289 均只读。
+
+在仓库根目录设置环境。先指定已构建的 `DUEL_DGX_BUILD_DIR`，运行中保持不变。
+
+```bash
+export DUEL_DGX_CPUSET=0-3,5-13,15-19
+export DUEL_DGX_OUTPUT_DIR="$PWD/artifacts/restart-s3"
+run_growth() { tools/ai/run_ladder_dgx.sh python -B -u -m tools.ai.ladder.ppo_growth "$@"; }
+run_growth pilot
+run_growth play
+run_growth online
+run_growth questions
+run_growth verify --arm online
+```
+
+- `pilot` 和 `questions` 各自创建新目录，只执行一次。`play` 可从第一组未完成的
+  比赛继续。`online` 重放已结束的组，打印 `partial review` 时还需等剩余组完成后重跑。
+  只有 12,608 局全部复核且固定题验证完成，才能进入纯 PPO 续训。
+- 两组按顺序单独执行下列命令。先设 `arm=control`，完成评审和核验后再设
+  `arm=senate`。两组均从 1289 起跑。参院组只增加行动方和对手的六厅控制标记
+  及控制数量，共 26 列。其余权重、历史和原有 Adam 状态均按同一方法恢复。
+
+```bash
+arm=control
+run_growth prefix --arm "$arm"
+run_growth train --arm "$arm"
+run_growth audit --arm "$arm" --jobs 12
+run_growth evaluate --arm "$arm" --jobs 18
+run_growth review --arm "$arm" --jobs 12
+run_growth verify --arm "$arm"
+```
+
+- `prefix` 和 `train` 需独占计时窗口，分别启动进程。`prefix` 重算 1290、1291。
+  `train` 从 1290 的存档复算 1291，核对轨迹、模型和 Adam 后，从已验证的 1291
+  继续到 1417。重复批与预热不计入 128 批。计时到此结束。
+- 如需在批间暂停，在 `ppo-1289/` 下放置 `pause` 文件。撤销暂停后重新执行中断的命令。
+  若外部 CPU 超过 4 核，保留 `.loaded-*`，待空闲重跑，结果必须与原批一致。
+  不移动、删除或改写编号存档、合同或复跑证据。
+- `audit` 重放每批并验证导出。`evaluate` 仅用 CPU 对局，`review` 逐动作核对，
+  复测固定题并给出成对比较。`verify` 直接从原始轨迹复算比分、政治失利和区间，
+  输出 `verified.json`。两组证据各自保存在同名目录。评审结果不自动替换正式模型。

@@ -54,7 +54,14 @@ class Training(ExitStack):
         storage.bind(self.folder, contract)
         self.schedule = Schedule.for_s2(FROZEN / "scoreboard.jsonl")
         self.model, self.optimizer = initialize(self.schedule, "cuda")
-        self.previous = storage.timeline(self.folder, arm, self.schedule, pilot=pilot)[-1]
+        self.setup()
+        if arm == "ppo":
+            self.worker = self.enter_context(Pool(self.model, JOBS))
+        else:
+            self.worker = Collector(self.model)
+
+    def setup(self):
+        self.previous = storage.timeline(self.folder, self.arm, self.schedule, pilot=self.pilot)[-1]
         self.restore()
         self.history = load_history(S2_RUN, self.schedule, BASE, None)
         check_weights(self.history[BASE], torch.load(
@@ -64,10 +71,9 @@ class Training(ExitStack):
         for u in range(BASE + 16, self.previous["update"] + 1, 16):
             self.history[u] = torch.load(storage.checkpoint(self.folder, u) / "history.pt",
                                          weights_only=True, map_location="cpu")
-        if arm == "ppo":
-            self.worker = self.enter_context(Pool(self.model, JOBS))
-        else:
-            self.worker = Collector(self.model)
+
+    def check_optimizer(self, steps):
+        storage.check_steps(self.optimizer, steps)
 
     def restore(self):
         storage.load_state(self.folder, self.previous, self.model, self.optimizer)
@@ -147,7 +153,7 @@ class Training(ExitStack):
         expected_steps = prev.get("adam", 0 if self.arm == "search" else 148_516)
         expected_steps += (2 if self.arm == "search" else 4) * (
             (stats["loss"]["decisions"] + 4095) // 4096)
-        storage.check_steps(self.optimizer, expected_steps)
+        self.check_optimizer(expected_steps)
         check(all(p.isfinite().all() for p in self.model.parameters()), "non-finite weights")
         duration = end - start - stats.get("times", {}).get("example_hash_ns", 0)
         row = storage.write_step(staging, {

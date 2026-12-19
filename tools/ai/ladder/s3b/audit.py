@@ -189,10 +189,11 @@ def verify_ppo_probe(record, probe, model, game):
     raise ValueError("missing PPO sample")
 
 
-def audit_ppo(folder, row, roster, source):
+def audit_ppo(folder, row, roster, source, *, model=None):
     game = pyspiel.load_game("seven_wonders_duel")
-    model = torch.jit.load(str(FROZEN / ACTOR), map_location="cpu").eval()
-    model.load_state_dict(weights(folder, row["update"] - 1))
+    if model is None:
+        model = torch.jit.load(str(FROZEN / ACTOR), map_location="cpu").eval()
+        model.load_state_dict(weights(folder, row["update"] - 1))
     samples = defaultdict(list)
     for probe in row["probes"]:
         samples[probe[0]].append(probe)
@@ -230,7 +231,7 @@ def audit_ppo(folder, row, roster, source):
     return counts, probes, error
 
 
-def audit_step(folder, row):
+def audit_step(folder, row, *, ppo_model=None):
     os.environ["DUEL_BOT_SERIAL"] = "1"
     torch.set_num_threads(1)
     start = time.monotonic()
@@ -241,9 +242,11 @@ def audit_step(folder, row):
     check(row["tuned_bot_hash"] == tuned.policy_hash, "wrong rule version")
     roster = list(expected(plan(row["first_seed"], range(0, u, 16), tuned,
                                 row["games"], 2 if row["pilot"] else 10)))
-    run = audit_search if row["arm"] == "search" else audit_ppo
     with (directory / "games.jsonl").open("rb") as source:
-        counts, probes, error = run(folder, row, roster, source)
+        if row["arm"] == "search":
+            counts, probes, error = audit_search(folder, row, roster, source)
+        else:
+            counts, probes, error = audit_ppo(folder, row, roster, source, model=ppo_model)
     check(counts["games"] == row["games"] and counts["learner"] == row["loss"]["decisions"],
           "inconsistent training example count")
     result = dict(update=u, step=row["digest"], counts=counts, probes=probes, max_error=error,

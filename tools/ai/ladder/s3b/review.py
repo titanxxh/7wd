@@ -6,6 +6,7 @@ import gzip
 import json
 import multiprocessing as mp
 import os
+from pathlib import Path
 from statistics import mean
 import time
 
@@ -71,8 +72,9 @@ class Match:
         self.info = torch.zeros((1, INFORMATION))
         self.prefix = self.info[0, :len(self.observer.view)]
         self.nets = [torch.jit.load(str(actor), map_location="cpu").eval()]
-        if name == "704":
-            self.nets.append(torch.jit.load(str(FROZEN / ACTOR), map_location="cpu").eval())
+        if name == "704" or isinstance(name, Path):
+            reference = FROZEN / ACTOR if name == "704" else name
+            self.nets.append(torch.jit.load(str(reference), map_location="cpu").eval())
         elif name != "Random":
             rule = {"OneStep": "one_step", "Greedy": "greedy",
                     "TunedGreedy": "tuned_greedy"}[name]

@@ -122,8 +122,8 @@ def check_files(folder, row):
           f"corrupt checkpoint in {folder}")
 
 
-def timeline(folder, arm, schedule, *, pilot=False, verify=False):
-    first = start_row(sha256(folder / "contract.json"))
+def timeline(folder, arm, schedule, *, pilot=False, verify=False, initial=None):
+    first = start_row(sha256(folder / "contract.json")) if initial is None else initial
     rows = [first]
     for directory in sorted(p for p in folder.iterdir() if p.name.isdigit()):
         prev = rows[-1]
