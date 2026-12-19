@@ -2768,6 +2768,14 @@ void ApplyCuriaChoice(DuelStateData& data, Action action,
   const std::vector<MaterialIndex> candidates =
       CuriaSelectionCandidates(data, actor);
   AppendPrivateAction(data, actor, action);
+  // A viewer can remember an earlier look at the top card, but cannot
+  // follow it into either the hand or the remnant after a private choice.
+  // A one-card draw has no hidden branch. Keep the previous knowledge then.
+  if (candidates.size() > 1) {
+    for (MaterialIndex candidate : candidates) {
+      data.materials[candidate].known_to = KnownToPlayer(actor);
+    }
+  }
   int owned = 0;
   for (MaterialIndex material : Materials(MaterialKind::kConspiracy)) {
     const MaterialPlacement& placement = data.materials[material];
@@ -2775,11 +2783,9 @@ void ApplyCuriaChoice(DuelStateData& data, Action action,
       ++owned;
     }
   }
-  const std::uint8_t selected_known_to =
-      data.materials[selected].known_to | KnownToPlayer(actor);
   data.materials[selected] = {
       Zone::kPlayerArea, static_cast<std::int16_t>(owned + 1),
-      static_cast<std::int8_t>(actor), selected_known_to, 0};
+      static_cast<std::int8_t>(actor), data.materials[selected].known_to, 0};
   std::vector<MaterialIndex> remnants;
   for (MaterialIndex candidate : candidates) {
     if (candidate != selected) remnants.push_back(candidate);

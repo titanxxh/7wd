@@ -730,7 +730,7 @@ void ConspiratorCanPlaceOrConspire() {
         duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
 }
 
-void ConspiracyRemnantKnowledgeSurvivesOpponentSelection() {
+void ConspiracyRemnantKnowledgeSurvivesTheDraw() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   auto builder = TurnBuilder(game, 0);
   builder.SetCurrent({duel::NodeKind::kChooseConspiratorAction, 0,
@@ -755,6 +755,131 @@ void ConspiracyRemnantKnowledgeSurvivesOpponentSelection() {
         duel::kKnownToBoth);
   Check(Placement(*state, duel::MaterialKind::kConspiracy, 3).known_to ==
         duel::KnownToPlayer(0));
+}
+
+void DeterministicConspiracyDrawPreservesPriorKnowledge() {
+  using M = duel::MaterialKind;
+  using A = generated::ActionKind;
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  for (bool take_both : {false, true}) {
+    auto builder = TurnBuilder(game, 0);
+    builder.SetPlacement({M::kBuilding, 81}, Draft(5))
+        .SetPlacement({M::kConspiracy, 6},
+                      {duel::Zone::kDeck, 1, -1, duel::KnownToPlayer(1), 0});
+    if (take_both) {
+      // Organized Crime transfers both cards in order, with no private pick.
+      builder.SetPlacement({M::kProgress, 12},
+                           {duel::Zone::kPlayerArea, 12, 0, duel::kKnownToBoth,
+                            Flags({duel::MaterialFlag::kFaceUp})})
+          .SetPlacement({M::kConspiracy, 3},
+                        {duel::Zone::kDeck, 2, -1, duel::kKnownToNone, 0});
+    }
+    auto state = builder.BuildWithChanceLedger();
+    state->ApplyAction(Action(A::kConstructBuilding, {81}));
+    state->ApplyAction(Action(A::kConspire));
+    if (!take_both) state->ApplyAction(Action(A::kChooseConspiracy, {6}));
+    const auto& known = Placement(*state, M::kConspiracy, 6);
+    Check(known.zone == duel::Zone::kPlayerArea && known.owner == 0);
+    Check(known.position == (take_both ? 2 : 1));
+    Check(known.known_to == duel::kKnownToBoth);
+    if (take_both) {
+      Check(Placement(*state, M::kConspiracy, 3).known_to ==
+            duel::KnownToPlayer(0));
+    }
+  }
+}
+
+void PrivateConspiracyChoiceBreaksTrackingUntilRevealed() {
+  using A = generated::ActionKind;
+  using M = duel::MaterialKind;
+  auto game = open_spiel::LoadGame("seven_wonders_duel");
+  // Condition on the same opening, A's past look and the same return end.
+  // B has exactly two legal choices. Compare both, including the boundary
+  // before B decides where to put the remnant.
+  for (int viewer : {0, 1}) {
+    const int actor = 1 - viewer;
+    auto builder = TurnBuilder(game, viewer);
+    builder.SetPlacement({M::kBuilding, 81}, Draft(5))
+        .SetPlacement({M::kBuilding, 82}, Draft(7))
+        .SetPlacement({M::kBuilding, 5}, Draft(9))
+        .SetPlacement({M::kBuilding, 9}, Draft(11));
+    std::int16_t pos = 4;
+    for (std::int16_t id : {1, 6, 13, 9}) {
+      builder.SetPlacement({M::kConspiracy, id},
+                           {duel::Zone::kDeck, pos--, -1, duel::kKnownToNone, 0});
+    }
+    auto start = builder.BuildWithChanceLedger();
+    start->ApplyAction(Action(A::kConstructBuilding, {81}));
+    start->ApplyAction(Action(A::kConspire));
+    start->ApplyAction(Action(A::kChooseConspiracy, {1}));
+    start->ApplyAction(Action(A::kChooseConspireRemnantPosition, {1}));
+    Check(Placement(*start, M::kConspiracy, 6).known_to ==
+          duel::KnownToPlayer(viewer));
+    start->ApplyAction(Action(A::kConstructBuilding, {82}));
+    start->ApplyAction(Action(A::kConspire));
+    Check(start->CurrentPlayer() == actor);
+    Check(start->LegalActions() == Sorted({Action(A::kChooseConspiracy, {6}),
+                                           Action(A::kChooseConspiracy, {13})}));
+    Check(Placement(*start, M::kConspiracy, 6).known_to == duel::kKnownToBoth);
+    CheckRejectedAtomically(*start, Action(A::kChooseConspiracy, {9}));
+    for (std::int16_t top : {0, 1}) {
+      auto left_base = start->Clone();
+      auto right_base = start->Clone();
+      auto& left = AsDuel(*left_base);
+      auto& right = AsDuel(*right_base);
+      auto indistinguishable = [&] {
+        Check(left.ObservationTensor(viewer) == right.ObservationTensor(viewer));
+        Check(left.ObservationString(viewer) == right.ObservationString(viewer));
+        Check(left.InformationStateTensor(viewer) ==
+              right.InformationStateTensor(viewer));
+        Check(left.InformationStateString(viewer) ==
+              right.InformationStateString(viewer));
+        Check(left.InformationStateHashTensor(viewer) ==
+              right.InformationStateHashTensor(viewer));
+        Check(left.ObservationTensor(actor) != right.ObservationTensor(actor));
+        Check(left.InformationStateString(actor) !=
+              right.InformationStateString(actor));
+        if (left.CurrentPlayer() == viewer) {
+          Check(left.LegalActions() == right.LegalActions());
+        }
+        for (int id : {6, 13}) {
+          Check(Placement(left, M::kConspiracy, id).known_to ==
+                duel::KnownToPlayer(actor));
+          Check(Placement(right, M::kConspiracy, id).known_to ==
+                duel::KnownToPlayer(actor));
+        }
+      };
+      left.ApplyAction(Action(A::kChooseConspiracy, {6}));
+      right.ApplyAction(Action(A::kChooseConspiracy, {13}));
+      indistinguishable();
+      for (auto* branch : {&left, &right}) {
+        branch->ApplyAction(Action(A::kChooseConspireRemnantPosition, {top}));
+        const auto& history =
+            testing::DuelFixtureBuilder::Data(*branch).visible_history[viewer];
+        Check(std::any_of(history.begin(), history.end(), [](const auto& e) {
+          return e.kind == duel::VisibleEventKind::kMaterialDiscovered &&
+                 e.material == Material(M::kConspiracy, 6);
+        }));
+        Check(history.back().action ==
+              Action(A::kChooseConspireRemnantPosition, {top}));
+      }
+      indistinguishable();
+      Check(Placement(left, M::kConspiracy, 13).position == (top ? 2 : 1));
+      Check(Placement(right, M::kConspiracy, 6).position == (top ? 2 : 1));
+      left.ApplyAction(Action(A::kDiscardBuilding, {1}));
+      right.ApplyAction(Action(A::kDiscardBuilding, {1}));
+      left.ApplyAction(Action(A::kPrepareConspiracy, {3, 6}));
+      right.ApplyAction(Action(A::kPrepareConspiracy, {3, 13}));
+      indistinguishable();
+      left.ApplyAction(Action(A::kDiscardBuilding, {5}));
+      right.ApplyAction(Action(A::kDiscardBuilding, {5}));
+      left.ApplyAction(Action(A::kTriggerConspiracy, {6}));
+      right.ApplyAction(Action(A::kTriggerConspiracy, {13}));
+      Check(Placement(left, M::kConspiracy, 6).known_to == duel::kKnownToBoth);
+      Check(Placement(right, M::kConspiracy, 13).known_to == duel::kKnownToBoth);
+      Check(left.ObservationTensor(viewer) != right.ObservationTensor(viewer));
+    }
+  }
 }
 
 void DecreeSixteenLocksTheConspiratorExtraTurn() {
@@ -1321,7 +1446,9 @@ int main() {
   PrepareConspiracyUsesAnAvailableBuildingAndEndsTheTurn();
   PreparedConspiracyIdentityStaysPrivate();
   ConspiratorCanPlaceOrConspire();
-  ConspiracyRemnantKnowledgeSurvivesOpponentSelection();
+  ConspiracyRemnantKnowledgeSurvivesTheDraw();
+  DeterministicConspiracyDrawPreservesPriorKnowledge();
+  PrivateConspiracyChoiceBreaksTrackingUntilRevealed();
   DecreeSixteenLocksTheConspiratorExtraTurn();
   DecreeNineMovesOnGainLossAndSteal();
   DecreeNineUsesTheUnifiedInfluenceMutationPath();

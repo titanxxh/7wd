@@ -495,12 +495,10 @@ class PhpAdapter:
                 }
                 self._legal_cache = None
                 return []
-        if family["kind"] in ("choose_and_place_divinity", "choose_conspiracy"):
-            kind = "divinity" if family["kind"] == "choose_and_place_divinity" else "conspiracy"
-            locations = ("selection",) if kind == "divinity" else ("conspire",)
-            for card in snapshot["decks"][kind]:
-                if card["location"] in locations:
-                    identity = (kind, card["id"])
+        if family["kind"] == "choose_and_place_divinity":
+            for card in snapshot["decks"]["divinity"]:
+                if card["location"] == "selection":
+                    identity = ("divinity", card["id"])
                     self.knowledge[identity] = self.knowledge.get(identity, 0) | 1 << actor
         if family["kind"] == "lock_progress_token":
             card = next(
@@ -537,6 +535,14 @@ class PhpAdapter:
                 "rulesOnly": True,
             }
         )
+        if family["kind"] == "choose_conspiracy":
+            # PHP exposes the choice only to its owner. An earlier private look
+            # no longer identifies either location after a two-card choice.
+            drawn = [("conspiracy", c["id"]) for c in snapshot["decks"]["conspiracy"]
+                     if c["location"] == "conspire"]
+            for identity in drawn:
+                previous = self.knowledge.get(identity, 0) if len(drawn) == 1 else 0
+                self.knowledge[identity] = previous | (1 << actor)
         for building_id in treason_candidates:
             self.knowledge.pop(("building", building_id), None)
         if progress_box_candidates:

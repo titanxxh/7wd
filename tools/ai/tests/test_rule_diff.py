@@ -488,6 +488,41 @@ class RuleDiffTest(unittest.TestCase):
     def test_W13_curia_julia_contract_matches(self):
         self.assert_wonder_contract_matches(13)
 
+    def test_curia_then_rival_private_pick_hides_both_destinations(self):
+        # A sees 8 and 10 through Curia Julia and puts 10 on top. B draws
+        # 10 and 6. Exhaust B's two legal choices for each public return end.
+        opening = (
+            "select_wonder(wonderId=8)", "select_wonder(wonderId=16)",
+            "select_wonder(wonderId=6)", "select_wonder(wonderId=15)",
+            "select_wonder(wonderId=13)", "choose_conspiracy(conspiracyId=8)",
+            "choose_conspire_remnant_position(top=1)", "select_wonder(wonderId=12)",
+            "prepare_conspiracy(buildingId=1,conspiracyId=8)",
+            "construct_building(buildingId=86)", "conspire()",
+        )
+        choices = ("choose_conspiracy(conspiracyId=6)", "choose_conspiracy(conspiracyId=10)")
+        for top in (0, 1):
+            views = []
+            for choice in choices:
+                php = PhpAdapter(ROOT).start_recording(seed=10038)
+                try:
+                    cpp = CppAdapter().start(php.chance_tape)
+                    for action in opening:
+                        self.apply_synced_action(php, cpp, action)
+                    self.assertEqual(set(php.legal_actions()), set(choices))
+                    self.assertEqual(php.knowledge["conspiracy", 10], 3)
+                    branch = []
+                    for action in (choice, f"choose_conspire_remnant_position(top={top})"):
+                        self.apply_synced_action(php, cpp, action)
+                        pair = [php.observe(player) for player in (0, 1)]
+                        self.assertEqual(pair, [cpp.observe(player) for player in (0, 1)])
+                        branch.append(pair)
+                    views.append(branch)
+                finally:
+                    php.close()
+            for left, right in zip(*views, strict=True):
+                self.assertEqual(left[0], right[0])
+                self.assertNotEqual(left[1], right[1])
+
     def test_W14_knossos_contract_matches(self):
         self.assert_wonder_contract_matches(14)
 
