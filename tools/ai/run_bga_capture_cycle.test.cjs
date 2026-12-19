@@ -291,6 +291,20 @@ fs.writeFileSync(path.join(process.env.BGA_CAPTURE_OUTPUT_ROOT, 'manifest-schedu
   assert.equal(fs.existsSync(env.BGA_CAPTURE_UNKNOWN_ERRORS), false);
 });
 
+test('a transient history outage on all three accounts preserves the queue for the next cycle', async t => {
+  const { queue, env } = reconciliationFixture(t, [1001, 1002]);
+  fs.writeFileSync(env.BGA_CAPTURE_TOOL, `
+    const fs = require('node:fs');
+    fs.appendFileSync(process.env.BGA_TEST_COUNTER, process.env.BGA_ACCOUNT_SLOT);
+    process.exit(75);
+  `);
+  const result = await runCycle(env);
+  assert.equal(result.code, 2, result.stderr);
+  assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '123');
+  assert.equal(fs.readFileSync(queue, 'utf8'), '1001\n1002\n');
+  assert.equal(fs.existsSync(env.BGA_CAPTURE_UNKNOWN_ERRORS), false);
+});
+
 test('unexpected exits without a manifest still fail the cycle', async t => {
   const { queue, env } = reconciliationFixture(t, [1001]);
   fs.writeFileSync(env.BGA_CAPTURE_TOOL, 'process.exit(1);');
