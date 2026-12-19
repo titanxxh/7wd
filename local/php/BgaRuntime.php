@@ -363,6 +363,7 @@ final class BgaRuntime
             if (!array_key_exists('data', $request) || !is_array($request['data'])) {
                 throw new InvalidArgumentException('Action data must be an object');
             }
+            $request['data'] = self::sentArguments($request['data']);
 
             LocalStore::load($originalSnapshot);
             $chanceCursor = LocalStore::chanceCursor();
@@ -568,6 +569,14 @@ final class BgaRuntime
             }
         }
         return null;
+    }
+
+    // The BGA client passes null for optional arguments it does not send (for
+    // example divinityIdToTop when no Divinity returns on top), so a null
+    // argument counts as absent.
+    private static function sentArguments(array $data): array
+    {
+        return array_filter($data, fn ($value) => $value !== null);
     }
 
     private static function canonicalFromAction(string $action, array $data): ?string
@@ -837,6 +846,7 @@ final class BgaRuntime
             ) {
                 throw new InvalidArgumentException('Invalid payment options request');
             }
+            $request['data'] = self::sentArguments($request['data']);
             LocalStore::load($snapshot);
             $chanceCursor = LocalStore::chanceCursor();
             $viewerId = $request['viewerId'] ?? null;

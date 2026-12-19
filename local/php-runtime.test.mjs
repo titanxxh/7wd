@@ -1971,6 +1971,50 @@ test('Divine Theater exposes and validates its deck selection', async () => {
   assert.deepEqual(rejectedWonder.notifications, []);
 });
 
+test('a null divinityIdToTop from the BGA client counts as not sent', async () => {
+  // sevenwondersduel.js sends divinityIdToTop: null when no Divinity goes back
+  // on top (two cards or fewer); a local match got stuck on it as its last move.
+  const turn = await completeWonderDraft(14);
+  const playerId = 2;
+  const snapshot = structuredClone(turn.snapshot);
+  snapshot.activePlayerId = playerId;
+  snapshot.currentPlayerId = playerId;
+  snapshot.players[playerId].player_coins = 100;
+  // Leave one card in the Greek deck, as in the stuck match.
+  const type = 3;
+  const greek = snapshot.decks.divinity.filter(card => card.location === `mythology${type}`);
+  assert.ok(greek.length > 1);
+  for (const card of greek.slice(1)) card.location = 'box';
+  const fixture = { ...turn, snapshot };
+  const deckChoice = await takeAction(fixture, 'actionConstructWonder', {
+    buildingId: availableBuilding(fixture).building,
+    wonderId: 16,
+  });
+  assert.equal(deckChoice.ok, true, deckChoice.error);
+  assert.equal(deckChoice.gamedatas.gamestate.args.deckCounts[type], 1);
+  const selection = await takeAction(deckChoice, 'actionChooseDivinityDeck', { type });
+  assert.equal(selection.ok, true, selection.error);
+  const ids = Object.keys(selection.gamedatas.gamestate.args.divinities).map(Number);
+  assert.deepEqual(ids, [greek[0].id]);
+
+  const chosen = await takeAction(selection, 'actionChooseDivinityFromDeck', {
+    divinityId: String(ids[0]),
+    divinityIdToTop: null,
+  });
+  assert.equal(chosen.ok, true, chosen.error);
+  assert.deepEqual(chosen.canonicalActions, [
+    `choose_divinity_from_deck(divinityId=${ids[0]},divinityIdToTop=_)`,
+  ]);
+
+  const missing = await takeAction(selection, 'actionChooseDivinityFromDeck', {
+    divinityId: null,
+  });
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /Missing argument: divinityId/);
+  assert.deepEqual(missing.snapshot, selection.snapshot);
+  assert.deepEqual(missing.notifications, []);
+});
+
 test('constructing a sixth scientific symbol wins immediately', async () => {
   const turn = await completeWonderDraft();
   const symbols = new Set();
