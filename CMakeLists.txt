@@ -40,6 +40,7 @@ target_sources(
   PRIVATE
     cpp/ai/duel_ladder.cc
     cpp/ai/ladder_search.cc
+    cpp/ai/political_reply.cc
     cpp/ai/ladder_search_batch.cc
     cpp/bots/duel_bot_registration.cc
     cpp/bots/duel_bots.cc
@@ -126,6 +127,7 @@ target_sources(
   duel_ladder_search_test
   PRIVATE
     cpp/ai/ladder_search.cc
+    cpp/ai/political_reply.cc
     cpp/bots/duel_bots.cc
     cpp/bots/duel_heuristic.cc
     cpp/bots/duel_strategist.cc

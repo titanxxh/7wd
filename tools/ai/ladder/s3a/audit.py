@@ -19,7 +19,7 @@ from .runner import games
 
 
 REASONS = ("", "military", "science", "political", "civilian", "draw")
-TERMINAL, PROOF, NEW, LIMIT = range(4)
+TERMINAL, PROOF, NEW, LIMIT, POLITICAL_REPLY = range(5)
 
 
 def completed(logits, v, n, w):
@@ -45,7 +45,7 @@ def close(a, b):
                                     for x, y in zip(a, b, strict=True))
 
 
-def verify_root(row, enabled):
+def verify_root(row, enabled, *, political=False):
     legal, logits, v = row["legal"], row["L"], row["v"]
     word, p, a = row["word"], row["player"], row["action"]
     n, w = row["N"], row["W"]
@@ -53,6 +53,9 @@ def verify_root(row, enabled):
           len(legal) == len(logits) == len(n) == len(w) and
           all(math.isfinite(x) for x in logits), "bad legal row")
     trials = row.get("trials", [])
+    check(("replies" in row) == (political and bool(trials)) and
+          ("replies" not in row or len(row["replies"]) == len(trials)),
+          "wrong reply trace coverage")
     wins = row["wins"]
     if len(legal) == 1 or not enabled:
         pi = normalize(logits)
@@ -84,9 +87,12 @@ def verify_root(row, enabled):
             i = order[t % len(order)]
             world, path, depth, stop, source, value = trial[:6]
             check(0 <= world < 16 and path[0] == legal[i] and 1 <= depth <= 5 and
-                  stop in range(4) and source in (0, 1) and -1 <= value <= 1 and
+                  stop in range(5 if political else 4) and source in (0, 1) and -1 <= value <= 1 and
                   (stop != PROOF or value == 1) and (stop != LIMIT or depth == 5),
                   "invalid simulation or candidate schedule")
+            if stop == POLITICAL_REPLY:
+                check(source == 1-p and value == 1 and len(trial) == 6,
+                      "wrong political reply backup")
             counts[i] += 1
             sums[i] += value if source == p else -value
         check(n == counts and close(w, sums) and a == legal[max(order, key=rank)],
@@ -134,6 +140,7 @@ def verify_tree(root, row, network):
         s = worlds[index][2].child(path[0])
         edges = []
         draws, choices, cursor = 0, 1, 1
+        checked = False
         while True:
             if s.is_terminal():
                 check(stop == TERMINAL and source == row["player"]
@@ -150,6 +157,15 @@ def verify_tree(root, row, network):
                 action = legal[0]
             else:
                 identity = (p, s.information_state_string(p), tuple(legal))
+                if choices < 5 and p != row["player"] and not checked and "replies" in row:
+                    trace = row["replies"][t]
+                    check(trace and trace[:2] == [cursor, choices], "misplaced reply check")
+                    checked = True
+                    if stop == POLITICAL_REPLY:
+                        from ..political_reply.audit import check_line
+                        check_line(s, record, trace)
+                        choices, cursor = depth, len(path)
+                        break
                 if choices < 5 and (wins := proof(s)):
                     check(path[cursor:] == [wins[0]] and source == p and stop == PROOF
                           and value == 1, "missing tactical proof")
@@ -173,6 +189,8 @@ def verify_tree(root, row, network):
             cursor += 1
             s.apply_action(action)
         check((choices, cursor) == (depth, len(path)), "unexpected continuation")
+        if "replies" in row:
+            check(checked == (row["replies"][t] is not None), "unexpected reply check")
         for p, n, w, i in edges:
             n[i] += 1
             w[i] += value if source == p else -value
@@ -256,13 +274,14 @@ def replay(game, rowset, policies, network, probes, counts, all_roots=False):
             mode = policies[int(player != seat)]
             kind = row["kind"]
             counts[kind] += 1
-            if mode == "strategist":
-                check(kind == "strategist", "reference replaced")
+            if mode in ("strategist", "greedy", "one_step"):
+                check(kind == mode, "reference replaced")
             else:
                 word, _, _ = Replay.policy(seed, player, 2026121601 + int(player != seat),
                                            decisions[player], row["L"])
                 check(word == row["word"], "real policy word")
-                verify_root(row, mode == "search")
+                political = mode in ("political", "political_uncached")
+                verify_root(row, mode == "search" or political, political=political)
                 counts["inference"] += 1
                 counts["legal"] += len(legal)
                 if kind == "search":
@@ -272,8 +291,11 @@ def replay(game, rowset, policies, network, probes, counts, all_roots=False):
                     for trial in row["trials"]:
                         counts["trials"] += 1
                         counts[f"depth_{trial[2]}"] += 1
-                        counts[("terminal", "proof", "new", "limit")[trial[3]]] += 1
+                        counts[("terminal", "proof", "new", "limit", "political_reply")[trial[3]]] += 1
                         counts["inference"] += int(trial[3] in (NEW, LIMIT))
+                    if political:
+                        from ..political_reply.audit import check_replies
+                        check_replies(s, row, counts, probes)
                 probe = (player, kind) not in probes
                 if all_roots or probe:
                     move = (word, action) if mode == "bare" else None

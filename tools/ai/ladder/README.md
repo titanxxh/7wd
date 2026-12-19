@@ -429,3 +429,54 @@ Development 动作、统计和配对差值，逐题计算裸网络概率，结�
 `transfer` 从独立发牌取 512 局，只比较最后一批的教师、监督分布和学生，不更新权重。
 它的两个防守指标只统计至少有一种安全弃法和一种可被对手按所定义的短路线取胜的弃法，
 且弃牌后直接交给对方决策的局面。这里的安全仅针对指定短路线。
+
+
+## S3b 补充实验，冻结 704 识别政治连招
+
+[实验规格](../../../docs/specs/ai-training/2026-12-16-restart-fast-selfplay-ladder.md#s3b-补充实验-识别对手的政治连招)
+只比较两种搜索。`search` 沿用原 S3a，`political` 额外检查对手第一次非强制选择时的
+公开议员胜线。`political_uncached` 只检验缓存等价性。Greedy、OneStep 只在实局行动。
+模型、训练及记分表全程只读。使用独立的空目录，已归档的结果保留在原处。
+
+```bash
+dgx=tools/ai/run_ladder_dgx.sh
+export DUEL_DGX_CPUSET=0-3,5-13,15-19
+export DUEL_DGX_OUTPUT_DIR="$PWD/artifacts/restart-s3/political-reply"
+"$dgx" build
+"$dgx" ctest --test-dir /workspace/build --no-tests=error -R '^duel_ladder_search_test$' --output-on-failure
+"$dgx" python -B -m unittest -v tools.ai.tests.test_ladder_political_reply
+"$dgx" ctest --test-dir /workspace/build --no-tests=error --parallel 4 --output-on-failure
+"$dgx" env DUEL_BOT_SERIAL=1 python -B -m unittest discover -v -s tools/ai/tests -p 'test_ladder*.py'
+"$dgx" python -B -u -m tools.ai.ladder.political_reply verify
+```
+
+`verify` 用同一组 64 局检查逐步重现、裸网络导出和缓存。若已在改动前保留
+`checks/legacy/games.jsonl`，也逐字节比对原版轨迹。确认主机空闲后单独运行 `speed`，
+每组先核对快速路径，再热身 128 局，连续计时三批各 512 局。`speed` 结束即可释放机器。
+之后执行 `audit-speed`，独立重放每次命中的胜线，复核超限和抽样的其他分支。
+
+```bash
+"$dgx" python -B -u -m tools.ai.ladder.political_reply speed
+"$dgx" python -B -u -m tools.ai.ladder.political_reply audit-speed
+"$dgx" python -B -u -m tools.ai.ladder.political_reply source
+"$dgx" python -B -u -m tools.ai.ladder.political_reply probe
+```
+
+`source` 只从裸网络的实局前缀出题，所有答案锁定在 `source/questions.json`。
+`probe` 按原发牌配对重采样，主结论在 `probe/result.json`。`probe/actions.jsonl`
+按题号、重复号和组别记录每个危险动作的访问、分数、概率与反击。
+`rows.jsonl` 的 `trials` 沿用原布局，停止原因 4 表示已证明的政治反击。
+实验组每次模拟对应一个 `replies` 项，未触发时为空，字段按
+[Check](political_reply/audit.py) 的顺序排列。深度只计有多个合法动作的选择。
+
+旧题独立诊断。首条命令只在宿主机读取已核验的历史文件，导出诊断前缀，不读取新题。
+无论旧题表现如何，只有前置检查和主指标均通过才可执行 `evaluate`。
+
+```bash
+python3 -B tools/ai/ladder/political_reply/archive.py
+"$dgx" python -B -u -m tools.ai.ladder.political_reply diagnose
+"$dgx" python -B -u -m tools.ai.ladder.political_reply evaluate
+```
+
+`matches/result.json` 按对手单列配对得分差、终局分布和可一步兑现的科学与军事机会。
+核对结果后停在 S3b 评审点。

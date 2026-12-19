@@ -16,7 +16,7 @@ from ..model import ACTIONS
 from ..layout.rules import Board, catalog
 from ..layout.streams import mix
 from . import ACTOR, FROZEN, ROOTS, check, save, sha256
-from .audit import LIMIT, NEW, PROOF, TERMINAL, verify_root
+from .audit import LIMIT, NEW, POLITICAL_REPLY, PROOF, TERMINAL, verify_root
 from .runner import games
 from .stages import complete, development, require_report
 
@@ -186,7 +186,8 @@ def assess_pair(q, row, result):
         if actions[0] != q["bad"]:
             continue
         result["response_trials"] += 1
-        if (player != q["seat"] and stop == PROOF) or (stop == TERMINAL and value == -1):
+        if ((player != q["seat"] and stop in (PROOF, POLITICAL_REPLY))
+                or (stop == TERMINAL and value == -1)):
             result["lost_in_search"] += 1
         if len(actions) >= 2 and cards().get(actions[1]) in q["behind"]:
             result["key_reply"] += 1
@@ -217,7 +218,7 @@ def assess_start(q, row, result):
             result["other_continuation"] += 1
 
 
-def probe(runner, probes, width, directory, mode):
+def probe(runner, probes, width, directory, mode, *, decide=None):
     results = [Counter() for _ in probes]
     active = [(i, s, rep, ()) for i, (s, _) in enumerate(probes) for rep in range(REPEATS)]
     with (directory / (mode + ".jsonl")).open("x") as out:
@@ -228,13 +229,13 @@ def probe(runner, probes, width, directory, mode):
                 words = [probe_word(probes[i][1]["index"], rep, depth) for i, _, rep, _ in group]
                 # Pass states and random words only. Labels are consulted
                 # after the entire batch has returned a decision.
-                rows = runner.decisions([s for _, s, _, _ in group], words, mode)
+                rows = (decide or runner.decisions)([s for _, s, _, _ in group], words, mode)
                 for (i, s, rep, prefix), row, word in zip(group, rows, words, strict=True):
                     q = probes[i][1]
                     result = results[i]
                     check(row["word"] == word and row["legal"] == s.legal_actions()
                           and s.current_player() == row["player"] == q["seat"], "wrong probe")
-                    verify_root(row, mode == "search")
+                    verify_root(row, mode in ("search", "political"), political=mode == "political")
                     out.write(json.dumps([i, rep, depth, row], separators=(",", ":")) + "\n")
                     if "feat" in q:
                         assess_pair(q, row, result)

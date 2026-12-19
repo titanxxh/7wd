@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-#include "cpp/bots/duel_belief.h"
+#include "cpp/ai/political_reply.h"
 
 namespace open_spiel::seven_wonders_duel::ladder {
 
@@ -53,15 +53,17 @@ struct Metrics {
   std::uint64_t winning_actions = 0;
   std::uint64_t internal_hits = 0;
   std::uint64_t collisions = 0;
+  ReplyTiming reply;
 };
 
-std::vector<Action> ImmediateWins(const DuelState& state, Metrics& metrics);
+std::vector<Action> ImmediateWins(const DuelState& state, Metrics& metrics,
+                                  std::unique_ptr<DuelState>* projection = nullptr);
 bool SameNode(const DuelState& left, const DuelState& right);
 void CheckWorlds(const DuelState& state, std::span<const WeightedWorld> worlds,
                  bool audit);
 Action RealChance(const DuelState& state, std::uint64_t seed);
 
-enum class Stop { kTerminal, kProof, kNew, kLimit };
+enum class Stop { kTerminal, kProof, kNew, kLimit, kPoliticalReply };
 
 struct Trial {
   int world;
@@ -71,6 +73,7 @@ struct Trial {
   Player from;
   double result;
   Scores leaf_logits;
+  ReplyTrace reply;
   friend bool operator==(const Trial&, const Trial&) = default;
 };
 
@@ -91,7 +94,8 @@ struct Decision {
 class Search {
  public:
   Search(const DuelState& state, std::uint64_t word, bool enabled,
-         bool audit, bool save_leaves, Metrics& metrics);
+         bool audit, bool save_leaves, Metrics& metrics,
+         ReplyMode reply = ReplyMode::kOff);
 
   const DuelState& Request() const;
   // True once the real action and the supervision target are both ready.
@@ -117,6 +121,8 @@ class Search {
   const bool audit_;
   const bool save_leaves_;
   Metrics& metrics_;
+  const ReplyMode reply_mode_;
+  ReplyCache replies_;
   Decision decision_;
   Halving schedule_;
   std::vector<WeightedWorld> worlds_;

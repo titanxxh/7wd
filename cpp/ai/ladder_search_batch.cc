@@ -113,7 +113,7 @@ std::string Reason(TerminalReason reason) {
   }
 }
 
-Json Record(const ladder::Decision& d, bool enabled) {
+Json Record(const ladder::Decision& d, bool enabled, bool replies) {
   const auto& root = d.root;
   const char* type = root.legal.size() == 1 ? "forced" :
                      !enabled ? "policy" : d.wins.empty() ? "search" : "win";
@@ -125,13 +125,25 @@ Json Record(const ladder::Decision& d, bool enabled) {
     row["knowledge"] = d.knowledge;
     row["belief"] = d.belief;
     Json trials = Json::array();
+    Json checks = Json::array();
     for (const auto& t : d.trials) {
       Json trial = Json::array({t.world, t.actions, t.depth, t.stop,
                                 t.from, t.result});
       if (!t.leaf_logits.empty()) trial.push_back(t.leaf_logits);
       trials.push_back(std::move(trial));
+      if (replies) {
+        const auto& c = t.reply;
+        if (c.status == ladder::ReplyStatus::kNotChecked) {
+          checks.push_back(nullptr);
+        } else {
+          checks.push_back(Json::array({c.offset, c.depth, ladder::ReplyName(c.status),
+                                       c.advances, c.pruned, c.merged, c.excluded,
+                                       c.cached_trial, c.checked}));
+        }
+      }
     }
     row["trials"] = std::move(trials);
+    if (replies) row["replies"] = std::move(checks);
   }
   return row;
 }
@@ -196,11 +208,23 @@ struct Training {
   int difference = 0;
 };
 
-enum class Mode { kBare, kSearch, kStrategist, kRule };
+enum class Mode {
+  kBare, kSearch, kPolitical, kUncached, kStrategist, kGreedy, kOneStep, kRule
+};
+
+ladder::ReplyMode Replies(Mode mode) {
+  if (mode == Mode::kPolitical) return ladder::ReplyMode::kOn;
+  if (mode == Mode::kUncached) return ladder::ReplyMode::kUncached;
+  return ladder::ReplyMode::kOff;
+}
 
 Mode ParseMode(const std::string& mode) {
   if (mode == "bare") return Mode::kBare;
   if (mode == "search") return Mode::kSearch;
+  if (mode == "political") return Mode::kPolitical;
+  if (mode == "political_uncached") return Mode::kUncached;
+  if (mode == "greedy") return Mode::kGreedy;
+  if (mode == "one_step") return Mode::kOneStep;
   if (mode == "strategist") return Mode::kStrategist;
   throw std::invalid_argument("unknown S3 policy");
 }
@@ -239,7 +263,8 @@ struct Lane {
       if (!search->Predict({data, n}, data[width])) return;
       const auto& d = search->Result();
       const auto start = Clock::now();
-      const auto row = Record(d, mode == Mode::kSearch);
+      const auto row = Record(d, mode != Mode::kBare,
+                              Replies(mode) != ladder::ReplyMode::kOff);
       if (training && mode == Mode::kSearch) {
         training->examples.emplace_back(state, d);
       }
@@ -259,11 +284,15 @@ struct Lane {
       const Player p = state.CurrentPlayer();
       begin = Clock::now();
       mode = p == seat ? candidate : opponent;
-      if (mode == Mode::kStrategist || mode == Mode::kRule) {
-        const auto a = training ? training->bot->Step(state) : bot.Step(state);
-        Save({{"player", p}, {"action", a},
-              {"kind", training ? training->name : "strategist"},
-              {"legal", state.LegalActionList()}});
+      if (mode == Mode::kStrategist || mode == Mode::kRule ||
+          mode == Mode::kGreedy || mode == Mode::kOneStep) {
+        const auto a = mode == Mode::kGreedy ? GreedyBot().Step(state) :
+                       mode == Mode::kOneStep ? OneStepBot().Step(state) :
+                       training ? training->bot->Step(state) : bot.Step(state);
+        const std::string kind = mode == Mode::kGreedy ? "greedy" :
+                                 mode == Mode::kOneStep ? "one_step" :
+                                 training ? training->name : "strategist";
+        Save({{"player", p}, {"action", a}, {"kind", kind}, {"legal", state.LegalActionList()}});
         if (single) return;
         Play(a);
         continue;
@@ -271,7 +300,7 @@ struct Lane {
       const auto word = single ? seed : protocol::PolicyWord(
           seed, p, p == seat ? 2026121601ULL : 2026121602ULL, durations[p].size());
       search = std::make_unique<ladder::Search>(
-          state, word, mode == Mode::kSearch, audit, !saved[p], metrics);
+          state, word, mode != Mode::kBare, audit, !saved[p], metrics, Replies(mode));
       return;
     }
   }
@@ -498,6 +527,12 @@ class SearchBatch {
       t["winning_actions"] = m.winning_actions;
       t["internal_hits"] = m.internal_hits;
       t["collisions"] = m.collisions;
+      if (Replies(l.candidate) != ladder::ReplyMode::kOff ||
+          Replies(l.opponent) != ladder::ReplyMode::kOff) {
+        t["reply_canonical_ns"] = m.reply.canonical_ns;
+        t["reply_enumerate_ns"] = m.reply.enumerate_ns;
+        t["reply_cache_ns"] = m.reply.cache_ns;
+      }
       timing.append(t);
     }
     return py::make_tuple(records, timing, advance_ns_, pack_ns_);
@@ -543,6 +578,9 @@ void RegisterLadderSearch(py::module_& module) {
       .def("step", &SearchBatch::Step)
       .def("finish", &SearchBatch::Finish);
   module.def("strategist_hash", [] { return std::string(StrategistPolicyHash()); });
+  module.def("reply_opponent_hashes", [] {
+    return py::make_tuple(std::string(GreedyPolicyHash()), std::string(OneStepPolicyHash()));
+  });
   module.def("legacy_worlds", &LegacyWorlds);
   module.def("chance_descriptor", [](const State& state) {
     const auto d = dynamic_cast<const DuelState&>(state).CurrentChanceDescriptor();

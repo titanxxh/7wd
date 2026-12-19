@@ -116,15 +116,17 @@ d::MaterialPlacement Draft(std::int16_t position) {
   return {d::Zone::kDraftPool, position, -1, d::kKnownToBoth, face};
 }
 
-l::Decision Run(const d::DuelState& s, Action low = open_spiel::kInvalidAction) {
+l::Decision Run(const d::DuelState& s, Action low = open_spiel::kInvalidAction,
+                l::ReplyMode reply = l::ReplyMode::kOff,
+                Action prefer_root = open_spiel::kInvalidAction) {
   const auto before = s.Serialize();
   l::Metrics metrics;
-  l::Search search(s, 73, true, true, true, metrics);
+  l::Search search(s, 73, true, true, true, metrics, reply);
   for (;;) {
     const auto& request = search.Request();
     std::vector<float> logits;
     for (Action a : request.LegalActionList()) {
-      logits.push_back(a == low ? -80 : 0);
+      logits.push_back(a == low ? -80 : (&request == &s && a == prefer_root ? 12 : 0));
     }
     if (search.Predict(logits, .25)) break;
   }
@@ -258,15 +260,233 @@ void CheckReply(const Game& game, Player p) {
                    .SetPlacement({d::MaterialKind::kBuilding, 47}, Draft(3708))
                    .Build();
   const auto result = Run(*state);
+  const auto with_replies = Run(*state, -1, l::ReplyMode::kOn);
+  Expect(result.target == with_replies.target && result.action == with_replies.action,
+         "changed immediate-win priority");
   int replies = 0;
-  for (const auto& t : result.trials) {
+  for (const auto& t : with_replies.trials) {
     if (d::generated::DecodeAction(t.actions.front())->arguments[0] == 47) {
-      Expect(t.stop == l::Stop::kProof && t.depth == 2 && t.from == 1 - p &&
+      Expect(t.stop == l::Stop::kProof && t.reply.status == l::ReplyStatus::kImmediate &&
+                 t.depth == 2 && t.from == 1 - p &&
                  t.result == 1, "missed immediate counterattack");
       ++replies;
     }
   }
   Expect(replies > 0, "no reply tested");
+}
+
+using Cubes = std::array<std::uint8_t, 6>;
+
+test::DuelFixtureBuilder Senate(const Game& game, Player p, int card, Cubes hall,
+                                int blue = 0, int law = 6, int military = 0) {
+  auto b = Turn(game, p, 1, p ? -military : military);
+  b.SetSenate(p, hall, 12 - std::accumulate(hall.begin(), hall.end(), 0))
+      .SetPlacement({d::MaterialKind::kBuilding, static_cast<std::int16_t>(card)}, Draft(1501))
+      .SetPlacement({d::MaterialKind::kBuilding, 1}, Draft(1503));
+  for (std::int16_t i = 1; i <= 6; ++i) {
+    auto id = static_cast<std::int16_t>(i == 6 ? law : i);
+    b.SetPlacement({d::MaterialKind::kDecree, id},
+                   {d::Zone::kBoard, static_cast<std::int16_t>(10*i+1),
+                    -1, d::kKnownToBoth, face});
+  }
+  for (std::int16_t id : {21, 22, 42, 43}) {
+    if (blue-- <= 0) break;
+    b.SetPlacement({d::MaterialKind::kBuilding, id},
+                   {d::Zone::kPlayerArea, id, static_cast<std::int8_t>(p),
+                    d::kKnownToBoth, owned});
+  }
+  return b;
+}
+
+l::ReplyProof Probe(const d::DuelState& s, int remaining, l::ReplyTrace& trace,
+                    l::ReplyOptions options = {}) {
+  l::ReplyTiming timing;
+  const auto before = s.Serialize();
+  const auto result = l::PoliticalReply(s, remaining, trace, timing, nullptr, options);
+  Expect(s.Serialize() == before && trace.advances <= options.budget, "probe mutated its root");
+  if (!result.line.empty()) {
+    d::DuelState copy(s);
+    int choices = 0;
+    for (auto a : result.line) {
+      Expect(copy.CurrentPlayer() == s.CurrentPlayer(), "wrong proving seat");
+      choices += copy.LegalActionList().size() > 1;
+      copy.ApplyAction(a);
+    }
+    Expect(copy.IsTerminal() && copy.Terminal().reason == d::TerminalReason::kPolitical &&
+           copy.Returns()[s.CurrentPlayer()] == 1 && choices == result.choices &&
+           choices <= remaining && trace.status == l::ReplyStatus::kPolitical,
+           "false political reply");
+  }
+  return result;
+}
+
+void CheckLine(const d::DuelState& s, int required, std::vector<Action> line) {
+  for (int b = 1; b <= 4; ++b) {
+    l::ReplyTrace trace, full;
+    const auto result = Probe(s, b, trace);
+    const auto slow = Probe(s, b, full, {100000, false, false});
+    Expect(full.status != l::ReplyStatus::kLimit &&
+           slow.line.empty() == result.line.empty(), "pruning changed reachability");
+    Expect(result.line == (b < required ? std::vector<Action>{} : line),
+           "wrong line or depth");
+  }
+}
+
+void CheckSenators(const Game& game, Player p) {
+  const Cubes five{1, 1, 1, 1, 1, 0};
+  l::ReplyTrace unpaid;
+  auto costly = Senate(game, p, 79, five);
+  costly.SetCoins(p, 0).SetPlacement({d::MaterialKind::kBuilding, 80},
+      {d::Zone::kPlayerArea, 80, static_cast<std::int8_t>(p), d::kKnownToBoth, owned});
+  Expect(Probe(*costly.Build(), 4, unpaid).line.empty() &&
+         unpaid.status == l::ReplyStatus::kNoSenator, "unaffordable senator");
+  CheckLine(*costly.SetCoins(p, 1).Build(), 2, {96, 3822});
+  // Decree 16 promises another turn, not a second recruitment in this line.
+  CheckLine(*Senate(game, p, 82, {0,0,1,1,1,1}, 0, 16).Build(), 5, {});
+  CheckLine(*Senate(game, p, 79, five).Build(), 2, {96, 3822});
+  CheckLine(*Senate(game, p, 76, {1,1,0,0,1,1}, 2).Build(), 3, {93,3819,3820});
+  CheckLine(*Senate(game, p, 76, {1,1,0,0,1,1}, 0, 12).Build(), 3, {93,3819,3820});
+  CheckLine(*Senate(game, p, 76, {1,1,0,0,1,1}, 1).Build(), 5, {});
+  CheckLine(*Senate(game, p, 74, {1,1,0,1,1,1}, 2).Build(), 3, {91,3818,3825});
+  CheckLine(*Senate(game, p, 74, {1,1,1,0,1,1}, 4).Build(), 4, {91,3818,3825,3827});
+  CheckLine(*Senate(game, p, 74, {1,1,1,1,7,1}).SetSenate(1-p,{0,0,0,0,0,1},11)
+                 .Build(), 2, {91,3831});
+  CheckLine(*Senate(game, p, 82, {1,1,1,1,7,1}).SetSenate(1-p,{0,0,0,0,0,1},11)
+                 .Build(), 5, {});
+  CheckLine(*Senate(game, p, 74, five, 4).Build(), 5, {});
+  CheckLine(*Senate(game, p, 79, five, 0, 9, 8).Build(), 5, {});
+  CheckLine(*Senate(game, p, 79, five, 0, 9, 5).Build(), 5, {});
+  CheckLine(*Senate(game, p, 79, five, 0, 9).Build(), 2, {96,3822});
+  auto short_line = Senate(game, p, 74, five, 4);
+  short_line.SetPlacement({d::MaterialKind::kBuilding, 82}, Draft(1505));
+  CheckLine(*short_line.Build(), 2, {99,2325,3822});
+  short_line.SetPlacement({d::MaterialKind::kConspiracy, 1},
+      {d::Zone::kDeck, 1, -1, d::kKnownToBoth, 0});
+  const auto s = short_line.Build();
+  CheckLine(*s, 3, {99,2325,3822});
+  l::ReplyTrace ok, limited, exact;
+  const auto line = Probe(*s, 4, ok);
+  Expect(ok.advances < 30, "short reply starved by deep tree");
+  Expect(Probe(*s, 4, limited, {ok.advances-1}).line.empty() &&
+         limited.status == l::ReplyStatus::kLimit, "must stop before next advance");
+  Expect(Probe(*s, 4, exact, {ok.advances}).line == line.line, "lost last advance");
+  l::ReplyTrace hidden;
+  short_line.SetPlacement({d::MaterialKind::kDecree, 6},
+      {d::Zone::kBoard, 61, -1, d::kKnownToNone, 0});
+  Expect(Probe(*short_line.Build(), 4, hidden).line.empty() &&
+         hidden.status == l::ReplyStatus::kHiddenDecree, "used hidden decree");
+  l::ReplyTrace deficit;
+  Expect(Probe(*Senate(game,p,79,{0,0,0,0,1,1},4).Build(),4,deficit).line.empty() &&
+         deficit.status == l::ReplyStatus::kDeficit, "impossible deficit");
+}
+
+void CheckCaching(const Game& game, Player p) {
+  auto builder = Senate(game, p, 74, {1,1,1,1,1,0}, 4);
+  auto dead = builder.Build();
+  const auto altered = builder.SetCoins(p, 90).Build();
+  l::ReplyTrace exhausted;
+  const auto no = Probe(*dead, 4, exhausted);
+  Expect(no.line.empty() && exhausted.status == l::ReplyStatus::kExhausted &&
+         exhausted.checked == 4 && exhausted.merged > 0, "missing pure transposition");
+  l::ReplyCache cache;
+  cache.Store(*dead, 1, 0, exhausted, no);
+  l::ReplyTrace reused, collision;
+  Expect(cache.Find(*dead,1,2,reused) && reused.cached_trial == 0 &&
+         reused.advances == 0 && !cache.Find(*altered,1,2,collision),
+         "cache missed shallower negative or accepted a hash collision");
+  auto live = Senate(game, p, 74, {1,1,1,0,1,1}, 4).Build();
+  l::ReplyTrace hit, shallow, miss;
+  const auto proof = Probe(*live, 4, hit);
+  Expect(proof.choices == 4, "unexpected proof depth");
+  l::ReplyCache separate;
+  const auto incomplete = Probe(*live, 3, shallow);
+  separate.Store(*live, 2, 1, shallow, incomplete);
+  Expect(!separate.Find(*live,2,4,miss), "shallow miss reused deeper");
+  separate.Store(*live, 2, 3, hit, proof);
+  Expect(separate.Find(*live,2,4,miss)->line == proof.line &&
+         separate.Find(*live,2,3,miss)->line.empty() &&
+         !cache.Find(*live,2,4,miss), "proof reused at wrong depth or root");
+  l::ReplyTrace last, limit;
+  last.advances = 256 - hit.advances;
+  limit.advances = last.advances + 1;
+  Expect(Probe(*live, 4, last).line == proof.line && last.advances == 256,
+         "advance 256 must count");
+  const auto unknown = Probe(*live, 4, limit);
+  Expect(limit.status == l::ReplyStatus::kLimit && limit.advances == 256,
+         "attempted advance 257");
+  cache.Store(*live, 2, 4, limit, unknown);
+  Expect(!cache.Find(*live,2,4,miss), "cached a cutoff as an exhaustive failure");
+}
+
+void SameSearch(l::Decision left, l::Decision right) {
+  for (auto* d : {&left, &right}) {
+    for (auto& trial : d->trials) trial.reply = {};
+  }
+  Expect(left.action == right.action && left.root.visits == right.root.visits &&
+         left.root.sums == right.root.sums && left.target == right.target &&
+         left.trials == right.trials && left.belief == right.belief,
+         "changed search beyond the probe");
+}
+
+void CheckIntegrated(const Game& game, Player p) {
+  auto b = Senate(game, p, 79, {0,0,0,0,0,0});
+  // Keep the five-choice search in this age. This conditioned fixture
+  // intentionally does not construct the next age's private offers.
+  for (std::int16_t i = 4; i <= 7; ++i) {
+    b.SetPlacement({d::MaterialKind::kBuilding, i}, Draft(1505 + 2*(i-4)));
+  }
+  const auto quiet = b.Build();
+  SameSearch(Run(*quiet), Run(*quiet, -1, l::ReplyMode::kOn));
+  auto state = b.SetSenate(1-p, {1,1,1,1,1,0}, 7).Build();
+  // Always include discarding 79 among the candidates. The remaining
+  // candidates leave it available to an opponent assigning it logit -80.
+  const auto enabled = Run(*state, 96, l::ReplyMode::kOn, 187);
+  SameSearch(enabled, Run(*state, 96, l::ReplyMode::kUncached, 187));
+  int hits = 0, reused = 0;
+  l::Scores sums(enabled.root.legal.size());
+  for (const auto& t : enabled.trials) {
+    const auto i = std::find(enabled.root.legal.begin(), enabled.root.legal.end(),
+                             t.actions[0]) - enabled.root.legal.begin();
+    sums.at(i) += t.from == p ? t.result : -t.result;
+    if (t.stop == l::Stop::kPoliticalReply) {
+      ++hits;
+      reused += t.reply.cached_trial >= 0;
+      Expect(t.from == 1-p && t.result == 1 && t.depth == 3 &&
+             t.actions.size() == 3 && t.actions[1] == 96 && t.actions[2] == 3822 &&
+             t.reply.offset == 1 && t.reply.depth == 1 &&
+             (t.reply.cached_trial < 0 || t.reply.advances == 0),
+             "wrong reply path or backup");
+    }
+  }
+  Expect(enabled.root.count == 16 && sums == enabled.root.sums &&
+         hits > 0 && hits < 16 && reused > 0, "missing cached terminal or double count");
+  // The only unknowns are the two permutations of these two slots.
+  for (const auto kind : {d::MaterialKind::kBuilding, d::MaterialKind::kDivinity,
+                          d::MaterialKind::kConspiracy}) {
+    auto pair = b;
+    const auto other = static_cast<std::int8_t>(1-p);
+    d::MaterialPlacement x{d::Zone::kDeck, 1, -1, d::kKnownToNone, 0};
+    d::MaterialPlacement y{d::Zone::kDeck, 2, -1, d::kKnownToNone, 0};
+    if (kind == d::MaterialKind::kDivinity) {
+      x = {d::Zone::kPantheon, 1, -1, d::KnownToPlayer(other), 0};
+      y.position = 11;
+      pair.AppendVisibleEvent(p, {d::VisibleEventKind::kPrivateActionOccurred,
+          other, open_spiel::kInvalidAction, d::kNoMaterialIndex, d::Zone::kPantheon, 1});
+    }
+    if (kind == d::MaterialKind::kConspiracy) {
+      x = {d::Zone::kPlayerArea, 1, other, d::KnownToPlayer(other), 0};
+    }
+    const std::int16_t i = kind == d::MaterialKind::kBuilding ? 2 : 1;
+    const std::int16_t j = i+1;
+    auto a = pair.SetPlacement({kind,i},x).SetPlacement({kind,j},y).Build();
+    auto c = pair.SetPlacement({kind,i},y).SetPlacement({kind,j},x).Build();
+    Expect(l::SameNode(*a,*c) && d::DuelBeliefSampler().Sample(*a,p).size() == 2,
+           "incomplete conditioned worlds");
+    const auto first = Run(*a, 96, l::ReplyMode::kOn);
+    const auto second = Run(*c, 96, l::ReplyMode::kOn);
+    Expect(first.trials == second.trials, "hidden assignment changed reply trace");
+    SameSearch(first, second);
+  }
 }
 
 // Independently reachable pairs. These witnesses do not enumerate every
@@ -287,6 +507,9 @@ int main() {
     std::cout << "tactics, seat " << p << std::endl;
     CheckTactics(game, p);
     CheckReply(game, p);
+    CheckCaching(game, p);
+    CheckIntegrated(game, p);
+    CheckSenators(game, p);
     for (const auto kind : {d::MaterialKind::kBuilding,
                             d::MaterialKind::kConspiracy,
                             d::MaterialKind::kDivinity}) {

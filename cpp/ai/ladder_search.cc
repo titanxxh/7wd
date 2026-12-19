@@ -191,7 +191,8 @@ int Halving::Winner(const Node& node) const {
   return Better(node, perturbed, order[0], order[1]) ? order[0] : order[1];
 }
 
-std::vector<Action> ImmediateWins(const DuelState& state, Metrics& metrics) {
+std::vector<Action> ImmediateWins(const DuelState& state, Metrics& metrics,
+                                  std::unique_ptr<DuelState>* projection) {
   Timer timer(metrics.proof_ns);
   const auto& legal = state.LegalActionList();
   metrics.checked_actions += legal.size();
@@ -203,7 +204,12 @@ std::vector<Action> ImmediateWins(const DuelState& state, Metrics& metrics) {
   // contribute (in particular decree 9 can interrupt a Senate action).
   // Refuse any newly discovered identity, chance or follow-up decision.
   DuelBeliefSampler sampler;
-  const auto view = sampler.CanonicalWorld(state, sampler.Project(state, p));
+  const auto start = Clock::now();
+  auto view = sampler.CanonicalWorld(state, sampler.Project(state, p));
+  if (projection) {
+    metrics.reply.canonical_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
+        Clock::now() - start).count();
+  }
   DuelState::ChildBuffer scratch;
   std::vector<Action> wins;
   for (Action a : legal) {
@@ -216,6 +222,7 @@ std::vector<Action> ImmediateWins(const DuelState& state, Metrics& metrics) {
     if ((Known(child, p) & ~Known(state, p)).none()) wins.push_back(a);
   }
   metrics.winning_actions += wins.size();
+  if (projection) *projection = std::move(view);
   return wins;
 }
 
@@ -254,9 +261,9 @@ void CheckWorlds(const DuelState& state, std::span<const WeightedWorld> worlds,
 }
 
 Search::Search(const DuelState& state, std::uint64_t word, bool enabled,
-               bool audit, bool save_leaves, Metrics& metrics)
+               bool audit, bool save_leaves, Metrics& metrics, ReplyMode reply)
     : state_(state), enabled_(enabled), audit_(audit),
-      save_leaves_(save_leaves), metrics_(metrics), decision_(state) {
+      save_leaves_(save_leaves), metrics_(metrics), reply_mode_(reply), decision_(state) {
   decision_.word = word;
 }
 
@@ -369,6 +376,7 @@ bool Search::Descend() {
     simulation_->ApplyAction(a);
   };
   int draw = 0;
+  bool check_reply = reply_mode_ != ReplyMode::kOff;
   auto& s = *simulation_;
   for (;;) {
     if (s.IsTerminal()) {
@@ -387,19 +395,57 @@ bool Search::Descend() {
       continue;
     }
     if (trial.depth == kChoiceDepth) return true;
-    if (auto* b = Find(s)) {
+    auto* b = Find(s);
+    const bool first = check_reply && s.CurrentPlayer() != d.root.player;
+    const bool cache = first && reply_mode_ == ReplyMode::kOn;
+    const int remaining = kChoiceDepth - trial.depth;
+    auto& trace = trial.reply;
+    const ReplyProof* cached = nullptr;
+    if (first) {
+      check_reply = false;
+      trace.offset = trial.actions.size();
+      trace.depth = trial.depth;
+      if (cache) {
+        Timer timer(metrics_.reply.cache_ns);
+        cached = replies_.Find(s, KnowledgeHash(s, s.CurrentPlayer()), remaining, trace);
+      }
+    }
+    std::unique_ptr<DuelState> projection;
+    // Both an expanded branch and a verified cache entry already ruled
+    // out an immediate win at exactly this information set.
+    if (!b && !cached) {
+      const auto wins = ImmediateWins(s, metrics_, first ? &projection : nullptr);
+      if (!wins.empty()) {
+        if (first) trace.status = ReplyStatus::kImmediate;
+        trial.actions.push_back(wins.front());
+        ++trial.depth;
+        Finish(Stop::kProof, s.CurrentPlayer(), 1);
+        return false;
+      }
+    }
+    if (first) {
+      ReplyProof found;
+      if (!cached) {
+        found = PoliticalReply(s, remaining, trace, metrics_.reply, projection.get());
+        if (cache && (!found.line.empty() || trace.checked > 0)) {
+          Timer timer(metrics_.reply.cache_ns);
+          replies_.Store(s, KnowledgeHash(s, s.CurrentPlayer()), ordinal, trace, found);
+        }
+      }
+      const auto& proof = cached ? *cached : found;
+      if (!proof.line.empty()) {
+        trial.actions.insert(trial.actions.end(), proof.line.begin(), proof.line.end());
+        trial.depth += proof.choices;
+        Finish(Stop::kPoliticalReply, s.CurrentPlayer(), 1);
+        return false;
+      }
+    }
+    if (b) {
       const int j = b->node.Select();
       path_.emplace_back(&b->node, j);
       ++trial.depth;
       play(legal[j]);
       continue;
-    }
-    const auto wins = ImmediateWins(s, metrics_);
-    if (!wins.empty()) {
-      trial.actions.push_back(wins.front());
-      ++trial.depth;
-      Finish(Stop::kProof, s.CurrentPlayer(), 1);
-      return false;
     }
     pending_ = &tree_.emplace_back(s).node;
     return true;
