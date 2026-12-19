@@ -470,10 +470,19 @@
     const state = this.gamedatas?.gamestate;
     if (state) this.onEnteringState?.(state.name, { args: state.args || {} });
   };
+  // Like BGA: the active player reads descriptionmyturn, everyone else reads
+  // description, and the state's args fill placeholders such as ${ageRoman}.
   GameGui.prototype.updatePageTitle = function updatePageTitle() {
     const state = this.gamedatas?.gamestate;
     const title = node('pagemaintitletext');
-    if (state && title) title.textContent = substitute(state.descriptionmyturn || state.description || state.name, { you: 'You', actplayer: 'Active player' });
+    if (!state || !title) return;
+    const activeId = window.localBga?.activePlayerId;
+    const mine = this.isCurrentPlayerActive();
+    const template = (mine ? state.descriptionmyturn : state.description)
+      || state.description || state.descriptionmyturn || state.name;
+    const activeName = node(`player_name_${activeId}`)?.textContent
+      || this.gamedatas.players?.[activeId]?.name || 'Active player';
+    title.textContent = substitute(template, { ...(state.args || {}), you: 'You', actplayer: activeName });
   };
 
   function Tooltip(options = {}) {
