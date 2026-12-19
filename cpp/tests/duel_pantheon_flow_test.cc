@@ -537,50 +537,95 @@ void EveryMythologyTypeSupportsOneAndTwoPrivateCandidates() {
   }
 }
 
-void MythologyRemnantKnowledgeSurvivesOpponentSelection() {
+void PrivateMythologyChoiceHidesBothDestinationsUntilReveal() {
+  using M = duel::MaterialKind;
+  using A = generated::ActionKind;
+  enum class Prior { kTopCard, kPublicPair, kLastCard };
   auto game = open_spiel::LoadGame("seven_wonders_duel");
-  duel::GlobalTracks tracks;
-  tracks.age = 1;
-  tracks.game_start_player = 0;
-  tracks.age_start_player = 1;
-  testing::DuelFixtureBuilder builder(game);
-  builder.SetCurrent({duel::NodeKind::kPlayerTurn, 1})
-      .SetTracks(tracks)
-      .SetCoins(0, 10)
-      .SetCoins(1, 10)
-      .SetTerminal(
-          {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
-      .SetPlacement({duel::MaterialKind::kBuilding, 1},
-                    {duel::Zone::kDraftPool, 1513, -1,
-                     duel::kKnownToBoth, FaceUp()})
-      .SetPlacement({duel::MaterialKind::kBuilding, 2},
-                    {duel::Zone::kDraftPool, 1412, -1,
-                     duel::kKnownToNone, 0})
-      .SetPlacement({duel::MaterialKind::kMythology, 1},
-                    {duel::Zone::kBoard, 17, -1, duel::kKnownToBoth,
-                     FaceUp()})
-      .SetPlacement({duel::MaterialKind::kDivinity, 1},
-                    {duel::Zone::kDeck, 13, -1,
-                     duel::KnownToPlayer(0), 0})
-      .SetPlacement({duel::MaterialKind::kDivinity, 2},
-                    {duel::Zone::kDeck, 12, -1,
-                     duel::kKnownToNone, 0})
-      .SetPlacement({duel::MaterialKind::kDivinity, 3},
-                    {duel::Zone::kDeck, 11, -1,
-                     duel::kKnownToNone, 0});
-  auto state = builder.Build();
-  state->ApplyAction(
-      Action(generated::ActionKind::kDiscardBuilding, {1}));
-  const auto& selecting = testing::DuelFixtureBuilder::Data(*state);
-  Check(selecting.materials[Material(duel::MaterialKind::kDivinity, 1)]
-            .known_to == duel::kKnownToBoth);
-  Check(selecting.materials[Material(duel::MaterialKind::kDivinity, 2)]
-            .known_to == duel::KnownToPlayer(1));
-  state->ApplyAction(Action(
-      generated::ActionKind::kChooseAndPlaceDivinity, {2, 1}));
-  const auto& resolved = testing::DuelFixtureBuilder::Data(*state);
-  Check(resolved.materials[Material(duel::MaterialKind::kDivinity, 1)]
-            .known_to == duel::kKnownToBoth);
+  for (int actor : {0, 1}) {
+    const int viewer = 1 - actor;
+    for (Prior prior : {Prior::kTopCard, Prior::kPublicPair, Prior::kLastCard}) {
+      const bool single = prior == Prior::kLastCard;
+      const bool both = prior == Prior::kPublicPair;
+      duel::GlobalTracks tracks;
+      tracks.age = 1;
+      tracks.game_start_player = 0;
+      tracks.age_start_player = actor;
+      testing::DuelFixtureBuilder builder(game);
+      builder.SetCurrent({duel::NodeKind::kPlayerTurn, actor})
+          .SetTracks(tracks)
+          .SetCoins(0, 10)
+          .SetCoins(1, 10)
+          .SetTerminal(
+              {duel::TerminalReason::kNone, open_spiel::kInvalidPlayer})
+          .SetPlacement({M::kBuilding, 1},
+                        {duel::Zone::kDraftPool, 1513, -1, duel::kKnownToBoth,
+                         FaceUp()})
+          .SetPlacement({M::kBuilding, 2},
+                        {duel::Zone::kDraftPool, 1412, -1, duel::kKnownToNone, 0})
+          .SetPlacement({M::kBuilding, 24},
+                        {duel::Zone::kDraftPool, 2505, -1, duel::kKnownToNone, 0})
+          .SetPlacement({M::kMythology, 3},
+                        {duel::Zone::kBoard, 17, -1, duel::kKnownToBoth, FaceUp()})
+          .SetPlacement({M::kDivinity, 4},
+                        {duel::Zone::kDeck,
+                         static_cast<std::int16_t>(single ? 21 : 22), -1,
+                         both ? duel::kKnownToBoth : duel::KnownToPlayer(viewer),
+                         0});
+      if (!single) {
+        builder.SetPlacement({M::kDivinity, 5},
+                             {duel::Zone::kDeck, 21, -1,
+                              both ? duel::kKnownToBoth : duel::kKnownToNone, 0});
+      }
+      auto left = builder.BuildWithChanceLedger();
+      left->ApplyAction(Action(A::kDiscardBuilding, {1}));
+      const auto& drawn = testing::DuelFixtureBuilder::Data(*left);
+      Check(drawn.materials[Material(M::kDivinity, 4)].known_to ==
+            duel::kKnownToBoth);
+      Check(left->LegalActions().size() == (single ? 6 : 12));
+      CheckRejectedAtomically(*left,
+                              Action(A::kChooseAndPlaceDivinity, {6, 1}));
+      left->ApplyAction(Action(A::kChooseAndPlaceDivinity, {4, 1}));
+      if (single) {
+        // The space is public and there was only one possible identity.
+        const auto& data = testing::DuelFixtureBuilder::Data(*left);
+        Check(data.materials[Material(M::kDivinity, 4)].known_to ==
+              duel::kKnownToBoth);
+        CheckRoundTrip(game, *left);
+        continue;
+      }
+
+      // Condition on the same draw and space 1. These are the only two
+      // possible choices, even if both cards were public previously.
+      auto right = builder.BuildWithChanceLedger();
+      right->ApplyAction(Action(A::kDiscardBuilding, {1}));
+      right->ApplyAction(Action(A::kChooseAndPlaceDivinity, {5, 1}));
+      Check(left->CurrentPlayer() == viewer && right->CurrentPlayer() == viewer);
+      Check(left->LegalActions() == right->LegalActions());
+      Check(left->ObservationTensor(viewer) == right->ObservationTensor(viewer));
+      Check(left->ObservationString(viewer) == right->ObservationString(viewer));
+      Check(left->InformationStateTensor(viewer) ==
+            right->InformationStateTensor(viewer));
+      Check(left->InformationStateString(viewer) ==
+            right->InformationStateString(viewer));
+      Check(left->InformationStateHashTensor(viewer) ==
+            right->InformationStateHashTensor(viewer));
+      Check(left->ObservationTensor(actor) != right->ObservationTensor(actor));
+      Check(left->InformationStateString(actor) !=
+            right->InformationStateString(actor));
+      for (auto* state : {left.get(), right.get()}) {
+        const auto& data = testing::DuelFixtureBuilder::Data(*state);
+        for (int id : {4, 5}) {
+          Check(data.materials[Material(M::kDivinity, id)].known_to ==
+                duel::KnownToPlayer(actor));
+        }
+        CheckRoundTrip(game, *state);
+        state->ApplyAction(Action(A::kDiscardBuilding, {2}));
+        Check(testing::DuelFixtureBuilder::Data(*state).tracks.age == 2);
+      }
+      Check(left->ObservationTensor(viewer) != right->ObservationTensor(viewer));
+    }
+  }
 }
 
 void MultipleMythologyTokensResolveByIdBeforeAnyReveal() {
@@ -1257,7 +1302,7 @@ int main() {
   AstarteCoinsDecideCivilianTerminal();
   MythologyTokenResolvesPrivatelyBeforeDraftReveal();
   EveryMythologyTypeSupportsOneAndTwoPrivateCandidates();
-  MythologyRemnantKnowledgeSurvivesOpponentSelection();
+  PrivateMythologyChoiceHidesBothDestinationsUntilReveal();
   MultipleMythologyTokensResolveByIdBeforeAnyReveal();
   AstarteActivationCreatesProtectedCoins();
   AgeTwoRevealsPantheonAndPlacesGateBeforeStartPlayerChoice();

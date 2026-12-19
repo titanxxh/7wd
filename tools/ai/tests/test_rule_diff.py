@@ -295,6 +295,57 @@ class RuleDiffTest(unittest.TestCase):
         for player in range(2):
             self.assertEqual(php.observe(player), cpp.observe(player))
 
+    def test_private_divinity_choice_hides_placement_and_returned_card(self):
+        # In the first deal seat 0 put divinity 1 back after seeing it.
+        # In the second the Divine Theater made both remaining cards public.
+        cases = (
+            (10072, (
+                "select_wonder(wonderId=2)", "select_wonder(wonderId=6)",
+                "select_wonder(wonderId=1)", "select_wonder(wonderId=16)",
+                "select_wonder(wonderId=3)", "select_wonder(wonderId=9)",
+                "discard_building(buildingId=9)", "construct_building(buildingId=5)",
+                "construct_building(buildingId=78)", "place_influence(chamber=4)",
+                "choose_and_place_divinity(divinityId=2,space=6)",
+                "discard_building(buildingId=14)",
+            ), (1, 3), 2, {1}),
+            (10211, (
+                "select_wonder(wonderId=9)", "select_wonder(wonderId=6)",
+                "select_wonder(wonderId=11)", "select_wonder(wonderId=12)",
+                "select_wonder(wonderId=3)", "select_wonder(wonderId=14)",
+                "place_influence(chamber=3)", "discard_building(buildingId=12)",
+                "discard_building(buildingId=14)", "construct_wonder(buildingId=3,wonderId=16)",
+                "choose_divinity_deck(type=4)",
+                "choose_divinity_from_deck(divinityId=10,divinityIdToTop=11)",
+                "deconstruct_wonder(wonderId=16)", "construct_building(buildingId=77)",
+                "place_influence(chamber=4)",
+            ), (11, 12), 1, {11, 12}),
+        )
+        for seed, opening, cards, space, known in cases:
+            with self.subTest(seed=seed):
+                views = []
+                for card in cards:
+                    php = PhpAdapter(ROOT).start_recording(seed=seed)
+                    try:
+                        cpp = CppAdapter().start(php.chance_tape)
+                        for action in opening:
+                            self.apply_synced_action(php, cpp, action)
+                        self.assertEqual(cpp.state.current_player(), 1)
+                        self.assertEqual(
+                            {c for c in cards if php.knowledge.get(("divinity", c), 0) & 1},
+                            known,
+                        )
+                        choice = f"choose_and_place_divinity(divinityId={card},space={space})"
+                        self.assertIn(choice, php.legal_actions())
+                        self.apply_synced_action(php, cpp, choice)
+                        pair = [php.observe(player) for player in (0, 1)]
+                        self.assertEqual(pair, [cpp.observe(player) for player in (0, 1)])
+                        views.append(pair)
+                    finally:
+                        php.close()
+                left, right = views
+                self.assertEqual(left[0], right[0])
+                self.assertNotEqual(left[1], right[1])
+
     def test_discard_only_game_matches_at_every_player_boundary(self):
         php = PhpAdapter(ROOT).start_recording(seed=10000)
         cpp = CppAdapter().start(php.chance_tape)

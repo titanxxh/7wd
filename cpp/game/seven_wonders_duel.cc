@@ -2641,6 +2641,17 @@ void ApplyProgressFromBoxChoice(
   if (!AcquireProgressToken(data, actor, selected)) ContinuePending(data);
 }
 
+// A prior look identifies the cards in the draw, not their destinations
+// after a private choice. With only one card the destination is determinate.
+void HidePrivateChoiceFromOpponent(
+    DuelStateData& data, Player actor,
+    std::span<const MaterialIndex> candidates) {
+  if (candidates.size() <= 1) return;
+  for (MaterialIndex candidate : candidates) {
+    data.materials[candidate].known_to = KnownToPlayer(actor);
+  }
+}
+
 void ApplyMythologyDivinityChoice(
     DuelStateData& data, Action action,
     const generated::CanonicalAction& canonical) {
@@ -2655,6 +2666,7 @@ void ApplyMythologyDivinityChoice(
   const int type = generated::kDivinities[selected_ref->id - 1].type;
   AppendPrivateAction(data, actor, action, Zone::kPantheon,
                       static_cast<std::int16_t>(space));
+  HidePrivateChoiceFromOpponent(data, actor, candidates);
 
   std::vector<MaterialIndex> returned;
   for (MaterialIndex candidate : candidates) {
@@ -2665,18 +2677,14 @@ void ApplyMythologyDivinityChoice(
   for (MaterialIndex remnant : returned) {
     const auto remnant_ref = ToMaterialRef(remnant);
     SPIEL_CHECK_TRUE(remnant_ref.has_value());
-    const std::uint8_t known_to =
-        data.materials[remnant].known_to | KnownToPlayer(actor);
     data.materials[remnant] = {
         Zone::kDeck,
         static_cast<std::int16_t>(type * 10 + deck.size() + 1), -1,
-        known_to, 0};
+        data.materials[remnant].known_to, 0};
   }
-  const std::uint8_t selected_known_to =
-      data.materials[selected].known_to | KnownToPlayer(actor);
   data.materials[selected] = {
       Zone::kPantheon, static_cast<std::int16_t>(space), -1,
-      selected_known_to, 0};
+      data.materials[selected].known_to, 0};
   ContinuePending(data);
 }
 
@@ -2768,14 +2776,7 @@ void ApplyCuriaChoice(DuelStateData& data, Action action,
   const std::vector<MaterialIndex> candidates =
       CuriaSelectionCandidates(data, actor);
   AppendPrivateAction(data, actor, action);
-  // A viewer can remember an earlier look at the top card, but cannot
-  // follow it into either the hand or the remnant after a private choice.
-  // A one-card draw has no hidden branch. Keep the previous knowledge then.
-  if (candidates.size() > 1) {
-    for (MaterialIndex candidate : candidates) {
-      data.materials[candidate].known_to = KnownToPlayer(actor);
-    }
-  }
+  HidePrivateChoiceFromOpponent(data, actor, candidates);
   int owned = 0;
   for (MaterialIndex material : Materials(MaterialKind::kConspiracy)) {
     const MaterialPlacement& placement = data.materials[material];

@@ -495,11 +495,6 @@ class PhpAdapter:
                 }
                 self._legal_cache = None
                 return []
-        if family["kind"] == "choose_and_place_divinity":
-            for card in snapshot["decks"]["divinity"]:
-                if card["location"] == "selection":
-                    identity = ("divinity", card["id"])
-                    self.knowledge[identity] = self.knowledge.get(identity, 0) | 1 << actor
         if family["kind"] == "lock_progress_token":
             card = next(
                 card for card in snapshot["decks"]["progress_token"]
@@ -535,11 +530,15 @@ class PhpAdapter:
                 "rulesOnly": True,
             }
         )
-        if family["kind"] == "choose_conspiracy":
-            # PHP exposes the choice only to its owner. An earlier private look
-            # no longer identifies either location after a two-card choice.
-            drawn = [("conspiracy", c["id"]) for c in snapshot["decks"]["conspiracy"]
-                     if c["location"] == "conspire"]
+        if family["kind"] in ("choose_conspiracy", "choose_and_place_divinity"):
+            # Only the actor sees the chosen identity. A known card can no
+            # longer be tracked to either destination after a private pick.
+            kind, location = (
+                ("conspiracy", "conspire") if family["kind"] == "choose_conspiracy"
+                else ("divinity", "selection")
+            )
+            drawn = [(kind, c["id"]) for c in snapshot["decks"][kind]
+                     if c["location"] == location]
             for identity in drawn:
                 previous = self.knowledge.get(identity, 0) if len(drawn) == 1 else 0
                 self.knowledge[identity] = previous | (1 << actor)
