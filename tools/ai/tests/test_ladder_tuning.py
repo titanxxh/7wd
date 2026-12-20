@@ -41,10 +41,10 @@ class WeightTest(unittest.TestCase):
 
     def test_reference_bots_are_opt_in_and_outside_the_rule_baselines(self):
         self.assertEqual(REFERENCE_BOTS, {"Strategist": "strategist:v1"})
-        self.assertEqual(REFERENCE_HASHES, {"Strategist": "3546ae6b2d64c1d3"})
+        self.assertEqual(REFERENCE_HASHES, {"Strategist": "d4f42f90fc988a04"})
         self.assertFalse(set(REFERENCE_BOTS) & set(BOTS))
         self.assertFalse(set(REFERENCE_HASHES.values()) & set(BOT_HASHES.values()))
-        self.assertEqual(bot_hash("Strategist"), "3546ae6b2d64c1d3")
+        self.assertEqual(bot_hash("Strategist"), "d4f42f90fc988a04")
         self.assertEqual(_policy_args("opponent", "Strategist"), ["--opponent", "strategist:v1"])
         self.assertEqual(_policy_args("candidate", "Strategist"),
                          ["--candidate", "strategist:v1"])

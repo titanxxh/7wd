@@ -4182,12 +4182,170 @@ void CheckStrategistConspiracies(
             0.35 * 3.5);
 }
 
+// Military defence (v10). The military threat follows the attacker's push
+// sources: denying its red card lowers it, its unbuilt shield wonder and
+// the Gate with Mars on top of its deck raise it, Minerva on its path
+// lowers it (v9 gave every player a flat pace per age). An opponent's
+// military threat discounts one's own routes. Neptune spends the token on
+// the mover's own side, the one the opponent would win, and keeps its own
+// target.
+void CheckStrategistMilitaryDefence(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  const duel::StrategistEvaluator evaluator;
+  const auto routes = [&](const testing::DuelFixtureBuilder& builder) {
+    const std::unique_ptr<duel::DuelState> state = builder.Build();
+    CheckOpposite(evaluator.EvaluateState(*state, 0),
+                  evaluator.EvaluateState(*state, 1));
+    return duel::StrategistEvaluator::RoutesForTesting(*state);
+  };
+  // Age III with two cards left; `attacker` is two spaces from a military
+  // victory and the other player moves. The second card is Arsenal or a
+  // brown card.
+  for (open_spiel::Player attacker : {0, 1}) {
+    const open_spiel::Player defender = 1 - attacker;
+    const auto threatened = [&](bool arsenal) {
+      auto builder = TurnBuilder(game, defender, 3, attacker == 0 ? 7 : -7);
+      builder.SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(3, 7, 6))
+          .SetPlacement({duel::MaterialKind::kBuilding,
+                         static_cast<std::int16_t>(arsenal ? 48 : 2)},
+                        Draft(3, 7, 8));
+      return builder;
+    };
+    const double denied = routes(threatened(false)).military_threat[attacker];
+    const double open = routes(threatened(true)).military_threat[attacker];
+    Check(denied == 0.0);
+    Check(open > 0.5);
+    auto colossus = threatened(false);
+    colossus.SetPlacement({duel::MaterialKind::kWonder, 2},
+                          Owned(attacker == 0 ? 1 : 5, attacker));
+    Check(routes(colossus).military_threat[attacker] > 0.3);
+    // Minerva on the attacker's path costs it a turn; behind the pawn she
+    // does not.
+    for (int square : {8, 3}) {
+      auto minerva = threatened(true);
+      duel::GlobalTracks tracks;
+      tracks.age = 3;
+      tracks.game_start_player = 0;
+      tracks.age_start_player = defender;
+      tracks.conflict_position = attacker == 0 ? 7 : -7;
+      tracks.minerva_position = static_cast<std::int8_t>(
+          attacker == 0 ? square : -square);
+      minerva.SetTracks(tracks);
+      const double blocked = routes(minerva).military_threat[attacker];
+      Check(square == 8 ? blocked < open : blocked == open);
+    }
+  }
+
+  // The defender's science route (one symbol short, one out) counts less
+  // while the attacker can win by military first.
+  const auto race = [&](bool arsenal) {
+    auto builder = TurnBuilder(game, 0, 3, -7);
+    int position = 1;
+    for (int id : {13, 14, 15, 16, 52}) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kBuilding, static_cast<std::int16_t>(id)},
+          Owned(position++, 0, true));
+    }
+    builder.SetPlacement({duel::MaterialKind::kBuilding, 53}, Draft(3, 7, 6))
+        .SetPlacement({duel::MaterialKind::kBuilding,
+                       static_cast<std::int16_t>(arsenal ? 48 : 2)},
+                      Draft(3, 7, 8));
+    const std::unique_ptr<duel::DuelState> state = builder.Build();
+    const duel::StrategistRoutes inputs =
+        duel::StrategistEvaluator::RoutesForTesting(*state);
+    const double own =
+        inputs.sudden_death_weight[0] * inputs.route_threat[0];
+    const double other =
+        inputs.sudden_death_weight[1] * inputs.route_threat[1];
+    const double raced = own * (1.0 - inputs.military_threat[1]) -
+                         other * (1.0 - inputs.military_threat[0]);
+    const double threat = evaluator.EvaluateState(*state, 0).immediate_threat;
+    CheckOpposite(evaluator.EvaluateState(*state, 0),
+                  evaluator.EvaluateState(*state, 1));
+    Check(inputs.route_threat[0] > 0.1);
+    Check(std::abs(threat - raced) < 1e-9);
+    return std::abs(threat - (own - other));
+  };
+  Check(race(false) < 1e-9);  // no military threat: nothing to discount
+  Check(race(true) > 1.0);
+
+  // Age II, the Gate in the Pantheon: Mars on top of its deck is a push
+  // source for both players, under Minerva it is not.
+  {
+    const auto gate = [&](bool mars_on_top) {
+      auto builder = TurnBuilder(game, 0, 2, 6);
+      builder.SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5))
+          .SetPlacement({duel::MaterialKind::kBuilding, 48}, Draft(3, 7, 6))
+          .SetPlacement(
+              {duel::MaterialKind::kDivinity, 16},
+              {duel::Zone::kPantheon, 1, -1, duel::kKnownToBoth,
+               static_cast<duel::MaterialFlags>(
+                   duel::MaterialFlag::kFaceUp)})
+          .SetPlacement({duel::MaterialKind::kDivinity, 13},
+                        {duel::Zone::kDeck,
+                         static_cast<std::int16_t>(mars_on_top ? 52 : 51),
+                         -1, duel::kKnownToNone, 0})
+          .SetPlacement({duel::MaterialKind::kDivinity, 14},
+                        {duel::Zone::kDeck,
+                         static_cast<std::int16_t>(mars_on_top ? 51 : 52),
+                         -1, duel::kKnownToNone, 0});
+      return routes(builder).military_threat[0];
+    };
+    Check(gate(true) > gate(false));
+  }
+
+  // Neptune in Age II. Arsenal and Pretorium wait in Age III for both
+  // players, so the inner tokens are within reach; the outer ones are not.
+  // Either player starts the game, the pawn is level or one space towards
+  // the non-starting player.
+  for (open_spiel::Player start : {0, 1}) {
+    for (int lead : {0, 1}) {
+      for (open_spiel::Player actor : {0, 1}) {
+        duel::GlobalTracks tracks;
+        tracks.age = 2;
+        tracks.game_start_player = start;
+        tracks.age_start_player = actor;
+        tracks.conflict_position = static_cast<std::int8_t>(lead);
+        auto builder = TurnBuilder(game, actor, 2);
+        builder.SetTracks(tracks)
+            .SetSenate(0, {0, 1, 0, 0, 0, 0}, 11)
+            .SetSenate(1, {0, 0, 0, 0, 1, 0}, 11)
+            .SetPlacement({duel::MaterialKind::kBuilding, 1}, Draft(2, 5, 5))
+            .SetPlacement({duel::MaterialKind::kBuilding, 48},
+                          Draft(3, 7, 6))
+            .SetPlacement({duel::MaterialKind::kBuilding, 51},
+                          Draft(3, 7, 8))
+            .SetPlacement(
+                {duel::MaterialKind::kDivinity, 15},
+                {duel::Zone::kPantheon, 1, -1, duel::kKnownToBoth,
+                 static_cast<duel::MaterialFlags>(
+                     duel::MaterialFlag::kFaceUp)});
+        std::unique_ptr<duel::DuelState> state = builder.Build();
+        state->ApplyAction(
+            Action(generated::ActionKind::kActivateDivinity, {15}));
+        duel::StrategistBot strategist;
+        for (int step = 0; step < 2; ++step) {
+          Check(state->CurrentPlayer() == actor);
+          state->ApplyAction(strategist.Step(*state));
+        }
+        // Token index 1 (inner) lies on the start player's side: the other
+        // player wins it. Index 2 lies on the other player's side.
+        const auto& tokens =
+            testing::DuelFixtureBuilder::Data(*state).tracks.military_tokens;
+        const int own = actor == start ? 1 : 2;
+        Check(tokens[own] != duel::MilitaryTokenState::kAvailable);
+        Check(tokens[3 - own] == duel::MilitaryTokenState::kAvailable);
+      }
+    }
+  }
+}
+
 void CheckStrategistBot(const duel::DuelState& turn,
                         const open_spiel::State& chance,
                         const duel::DuelState& terminal) {
   duel::StrategistBot strategist;
   Check(duel::kStrategistToken == "strategist:v1");
-  Check(duel::StrategistPolicyHash() == "3546ae6b2d64c1d3");
+  Check(duel::StrategistPolicyHash() == "d4f42f90fc988a04");
   Check(duel::StrategistPolicyId() != duel::GreedyPolicyId());
   Check(duel::StrategistPolicyId() != duel::OneStepPolicyId());
   CheckThrows([&] { static_cast<void>(strategist.Step(chance)); });
@@ -4581,12 +4739,15 @@ void CheckStrategistEndOfAgeSearch(
   }
   Check(unsearched[2] > 0);
   Check(searched[2] == (std::array<int, 2>{}));
-  Check(changed_decisions == (std::vector<Pin>{{7401, 107, 106},
+  Check(changed_decisions == (std::vector<Pin>{{7401, 37, 118},
+                                               {7401, 107, 106},
+                                               {7402, 38, 123},
                                                {7402, 39, 123},
                                                {7402, 43, 102},
                                                {7402, 44, 131},
-                                               {7406, 34, 1394},
-                                               {7406, 107, 158}}));
+                                               {7402, 116, 168},
+                                               {7402, 117, 82},
+                                               {7406, 34, 1394}}));
   Check(capped == (std::vector<Pin>{{7403, 37, 94}}));
   Check(outside_rank == (std::vector<Pin>{{7404, 120, 158}}));
 }
@@ -5382,6 +5543,7 @@ int main(int argc, char **argv) {
   CheckStrategistWonderBuildability(game);
   CheckStrategistSenate(game);
   CheckStrategistConspiracies(game);
+  CheckStrategistMilitaryDefence(game);
   CheckStrategistThroughStartChoice(game);
   CheckStrategistEndOfAgeSearch(game);
   CheckStrategistEndOfAgeTotals(game);

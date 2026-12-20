@@ -23,7 +23,7 @@ WIDTHS = (192, 384, 512)
 REFERENCE_ROOTS = 64
 JOBS = 18
 VERSION = "s3a-704-gumbel16"
-STRATEGIST = "3546ae6b2d64c1d3"
+STRATEGIST = "d4f42f90fc988a04"
 
 # The read-only 704 acceptance board predates mixed hidden draft slots.
 # Validate its historical opponents separately from any new matchup.
@@ -67,7 +67,7 @@ def load_704(device="cuda"):
     if device.type == "cuda":
         check(gb10_runtime(device), "expected the FP32 GB10 ladder runtime")
     check(_ladder.strategist_hash() == REFERENCE_HASHES["Strategist"] == STRATEGIST,
-          "S3a requires the pinned Strategist v9")
+          "S3a requires the pinned Strategist v11")
     board = FROZEN / "scoreboard.jsonl"
     s1 = s1_milestone(DEFAULT_RUN, board, bot_hashes=FROZEN_BOT_HASHES)
     rows = [r for r in progress_rows(board, S2_RUN.name, "S2") if r["update"] == 704]

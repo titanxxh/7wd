@@ -1,6 +1,7 @@
 #ifndef SEVEN_WONDERS_DUEL_CPP_BOTS_DUEL_STRATEGIST_H_
 #define SEVEN_WONDERS_DUEL_CPP_BOTS_DUEL_STRATEGIST_H_
 
+#include <array>
 #include <cstddef>
 #include <string_view>
 
@@ -15,9 +16,17 @@ namespace open_spiel::seven_wonders_duel {
 //
 // Every term is measured in victory-point equivalents from the given
 // player's point of view; the weights are hand-set from that methodology.
+// Inputs of the immediate-threat term for both players (tests only).
+struct StrategistRoutes {
+  std::array<double, 2> sudden_death_weight{};
+  // 1 - (1 - military)(1 - science)(1 - politics).
+  std::array<double, 2> route_threat{};
+  std::array<double, 2> military_threat{};
+};
+
 class StrategistEvaluator final : public DuelEvaluator {
  public:
-  static constexpr std::string_view kVersion = "strategist-eval:v9";
+  static constexpr std::string_view kVersion = "strategist-eval:v11";
 
   EvaluationBreakdown EvaluateState(const DuelState& state,
                                     Player player) const override;
@@ -27,6 +36,9 @@ class StrategistEvaluator final : public DuelEvaluator {
   // Cards of the current age still in its structure, face up or down (the
   // Strategist's end-of-age search starts at or below a threshold).
   static int CurrentAgeCardsLeft(const DuelState& state);
+
+  // The route inputs this evaluator reads in `state` (tests only).
+  static StrategistRoutes RoutesForTesting(const DuelState& state);
 };
 
 // Opening fights this thread has filed in its cache (tests only).

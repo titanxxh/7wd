@@ -33,6 +33,45 @@ using generated::Resource;
 // Route-threat probability by the number of own turns still needed.
 constexpr std::array<double, 7> kTurnThreat{{1.0, 0.55, 0.28, 0.13, 0.06,
                                              0.025, 0.01}};
+// Military push sources (v10). kTurnThreat already prices the contest for
+// the cards, so a source counts by how sure its shields are: a red card
+// that can be taken now fully (for either player: the mover's chance to
+// take or deny it is not modelled), a covered card of the current age
+// less, a card of a later age less again and less for every further age;
+// a chain makes a card surer, an unaffordable one less sure. Sources only
+// one player can use (Mars, the Gate when Mars tops its deck, Hades, the
+// Mausoleum, an unprepared Coup) need a purchase or a setup turn first.
+constexpr double kRedAccessible = 1.0;
+constexpr double kRedCovered = 0.85;
+constexpr double kRedLaterAge = 0.7;
+constexpr double kRedAgeDecay = 0.85;
+constexpr double kRedChain = 0.15;
+constexpr double kRedUnaffordable = 0.7;
+constexpr double kExclusiveSource = 0.6;
+// Unbuilt shield wonders count at this share of their expected shields.
+constexpr double kWonderSource = 0.9;
+// Shields per turn once every source is used up.
+constexpr double kPushTail = 0.5;
+// Minerva on the way cancels the push batch that reaches her square: one
+// turn more.
+constexpr double kMinervaTurns = 1.0;
+// TurnThreat's table in logs, for SmoothTurnThreat.
+const std::array<double, 7> kLogTurnThreat = [] {
+  std::array<double, 7> logs{};
+  for (std::size_t index = 0; index < logs.size(); ++index) {
+    logs[index] = std::log(kTurnThreat[index]);
+  }
+  return logs;
+}();
+// Agora military tokens: Senate effect of the inner and outer token, and
+// the weight that keeps the tokens a tie-break (Neptune's discard and
+// apply choices), not a route.
+constexpr double kInnerToken = 2.0;
+constexpr double kOuterToken = 3.5;
+constexpr double kTokenWeight = 0.1;
+// Share of a route lost to the opponent's military threat: the pawn moves
+// every turn, the other routes take longer.
+constexpr double kMilitaryRace = 1.0;
 // Science: chance that one source of a missing symbol is denied, and the
 // extra discount for every further symbol still needed.
 constexpr double kScienceMissOdds = 0.45;
@@ -87,17 +126,17 @@ constexpr std::array<std::array<double, 3>, 15> kProgressValue{{
 // are valued separately (video 2.4).
 constexpr std::array<double, 16> kWonderEffect{{
     0.0,  // 1 Pyramids: 9 VP and nothing else
-    3.5,  // 2 Colossus: 2 shields
+    0.0,  // 2 Colossus: 2 shields, valued as a push source only
     2.5,  // 3 Great Lighthouse: raw-material choice
     6.0,  // 4 Temple of Artemis: 12 coins
     4.5,  // 5 Mausoleum: build from discard
     3.5,  // 6 Great Library: progress token from the box
     3.5,  // 7 Piraeus: manufactured-good choice
     3.5,  // 8 Hanging Gardens: 6 coins
-    3.0,  // 9 Statue of Zeus: shield and destroy a brown card
+    1.5,  // 9 Statue of Zeus: shield (push source), destroy a brown card
     0.0,  // 10 Sphinx: VP and extra turn only
     3.5,  // 11 Appian Way: +3/-3 coins
-    3.5,  // 12 Circus Maximus: shield and destroy a grey card
+    2.0,  // 12 Circus Maximus: shield (push source), destroy a grey card
     5.0,  // 13 Curia Julia: free conspiracy trigger
     4.5,  // 14 Knossos: place and move influence
     2.5,  // 15 Sanctuary: Pantheon discount
@@ -173,6 +212,8 @@ int ResourceSlot(Resource resource) {
 // Per-state facts shared by all terms.
 // ---------------------------------------------------------------------------
 
+constexpr int kNoMinerva = 100;
+
 struct Facts {
   int age = 1;
   bool player_turn = false;
@@ -196,6 +237,14 @@ struct Facts {
   std::array<int, 2> oriented_conflict{};
   std::array<bool, 2> strategy{};
   std::array<bool, 2> prepared_coup{};
+  // Coup owned but not prepared yet.
+  std::array<bool, 2> unprepared_coup{};
+  // Military push sources: expected shields of one own turn each, largest
+  // first (FillPushSources).
+  std::array<std::vector<double>, 2> push_sources;
+  // Minerva's square as each player pushes (oriented like
+  // oriented_conflict), or kNoMinerva.
+  std::array<int, 2> minerva_square{kNoMinerva, kNoMinerva};
   std::array<bool, 2> prepared_maneuver{};
   // A prepared, untriggered Turn of Events: before the main action it may
   // discard one or two face-up available cards.
@@ -246,7 +295,11 @@ struct Facts {
   std::array<std::array<MaterialIndex, 15>, 9> grid{};
 };
 
-Facts CollectFacts(const DuelStateData& data) {
+void FillPushSources(const DuelStateData& data, Facts& facts);
+
+// `push_sources`: also fill the military push sources (FillPushSources),
+// which only the evaluation reads.
+Facts CollectFacts(const DuelStateData& data, bool push_sources = true) {
   Facts facts;
   facts.age = std::max<int>(1, data.tracks.age);
   facts.player_turn = data.current.kind == NodeKind::kPlayerTurn &&
@@ -457,6 +510,7 @@ Facts CollectFacts(const DuelStateData& data) {
     if (!HasFlag(placement, MaterialFlag::kPrepared)) {
       if (id == 11) facts.unprepared_turn_of_events[placement.owner] = true;
       if (id == 7) facts.unprepared_property_fraud[placement.owner] = true;
+      if (id == 6) facts.unprepared_coup[placement.owner] = true;
       continue;
     }
     if (id == 6) facts.prepared_coup[placement.owner] = true;
@@ -464,6 +518,7 @@ Facts CollectFacts(const DuelStateData& data) {
     if (id == 11) facts.turn_of_events[placement.owner] = true;
     if (id == 7) facts.property_fraud[placement.owner] = true;
   }
+  if (push_sources) FillPushSources(data, facts);
   return facts;
 }
 
@@ -482,15 +537,78 @@ double TurnThreat(int turns, double remaining_turns) {
 // Victory-route pressure (blog: "how do I win in this game").
 // ---------------------------------------------------------------------------
 
+// TurnThreat for a fractional turn count: log-linear between the table's
+// entries, 0.4 a turn beyond them, and a half-turn ramp down to the end of
+// the game. Whole counts read the table as TurnThreat does.
+double SmoothTurnThreat(double turns, double remaining_turns) {
+  if (turns <= 0) return 1.0;
+  const double cut =
+      std::clamp(2.0 * (remaining_turns + 1.0 - turns), 0.0, 1.0);
+  if (cut == 0.0) return 0.0;
+  turns = std::max(1.0, turns);
+  if (turns >= 6) return cut * kTurnThreat[6] * std::pow(0.4, turns - 6);
+  const int whole = static_cast<int>(turns);
+  const double part = turns - whole;
+  const double low = kLogTurnThreat[whole];
+  const double high = kLogTurnThreat[whole + 1];
+  const double mixed = (1 - part) * low + part * high;
+  return cut * std::exp(mixed);
+}
+
+// Own turns `player` needs to push the pawn `steps` spaces: a prepared Coup
+// moves it without a turn, then every turn takes the largest source left
+// (the last one partly); past the sources the pawn moves kPushTail a turn.
+double PushTurns(const Facts& facts, Player player, int steps) {
+  const double need = steps - (facts.prepared_coup[player] ? 2 : 0);
+  if (need <= 0) return 0;
+  const std::vector<double>& sources = facts.push_sources[player];
+  double total = 0;
+  std::size_t used = 0;
+  for (; used < sources.size() && sources[used] > 0; ++used) {
+    if (total + sources[used] >= need) {
+      return used + (need - total) / sources[used];
+    }
+    total += sources[used];
+  }
+  return used + (need - total) / kPushTail;
+}
+
+// Chance that `player` pushes the pawn `steps` spaces towards the opponent
+// before the game ends (video 2.2: a military lead is a clock).
+double PushThreat(const Facts& facts, Player player, int steps) {
+  if (steps <= 0) return 1.0;
+  double turns = PushTurns(facts, player, steps);
+  const int from = facts.oriented_conflict[player];
+  const int minerva = facts.minerva_square[player];
+  if (minerva > from && minerva <= from + steps) turns += kMinervaTurns;
+  return SmoothTurnThreat(std::max(1.0, turns), RemainingTurns(facts));
+}
+
 double MilitaryThreat(const Facts& facts, Player player) {
-  const int distance = 9 - facts.oriented_conflict[player];
-  if (distance <= 0) return 1.0;
-  int per_turn = facts.age;  // 1, 2 or 3 shields on the best red card
-  if (facts.strategy[player]) ++per_turn;
-  int burst = facts.prepared_coup[player] ? 2 : 0;
-  const int rest = std::max(0, distance - burst);
-  const int turns = std::max(1, (rest + per_turn - 1) / per_turn);
-  return TurnThreat(turns, RemainingTurns(facts));
+  return PushThreat(facts, player, 9 - facts.oriented_conflict[player]);
+}
+
+// Agora military tokens still on the track. Pushing the pawn into a
+// token's zone gives the pusher its Senate effect (inner zone, 3-5 spaces:
+// place a cube; outer zone, 6-8: remove an opponent cube and move one of
+// one's own), so a token is worth its effect times the chance that its
+// attacker gets there. The tokens on one's own side are the opponent's to
+// win, which is what Neptune's discard and apply choices weigh.
+double MilitaryTokenValue(const DuelStateData& data, const Facts& facts,
+                          Player player) {
+  double value = 0;
+  for (int token = 0; token < 4; ++token) {
+    if (data.tracks.military_tokens[token] != MilitaryTokenState::kAvailable) {
+      continue;
+    }
+    const Player attacker = token >= 2 ? facts.start : 1 - facts.start;
+    if (attacker != player) continue;
+    const bool inner = token == 1 || token == 2;
+    const int steps = (inner ? 3 : 6) - facts.oriented_conflict[player];
+    value += (inner ? kInnerToken : kOuterToken) *
+             PushThreat(facts, player, steps);
+  }
+  return value;
 }
 
 // Count the outs (video 2.3: science needs 4-5 symbols by the end of Age II
@@ -569,8 +687,7 @@ double SuddenDeathWeight(const Facts& facts, Player player) {
 }
 
 double RouteThreat(const DuelStateData& data, const Facts& facts,
-                   Player player) {
-  const double military = MilitaryThreat(facts, player);
+                   Player player, double military) {
   const double science = ScienceThreat(facts, player);
   const double politics = PoliticalThreat(data, facts, player);
   return 1.0 - (1.0 - military) * (1.0 - science) * (1.0 - politics);
@@ -765,6 +882,130 @@ int DivinityCost(const DuelStateData& data, Player player, int id,
   if (data.tracks.game_start_player == player) printed = 9 - placement.position;
   return rules::PantheonActivationCost(data, player, printed, id == 16,
                                        offering_discount);
+}
+
+// Both players' military push sources (Facts::push_sources): the red cards
+// still to come (both players can take them, which is why denying one
+// counts), unbuilt shield wonders, and sources only one player can use.
+void FillPushSources(const DuelStateData& data, Facts& facts) {
+  struct Red {
+    double shields;
+    int age;
+    bool current;
+    bool accessible;
+    int link;
+    MaterialIndex material;
+  };
+  std::vector<Red> reds;
+  reds.reserve(16);
+  int discard_best = 0;
+  for (int id = 1; id <= static_cast<int>(generated::kBuildings.size());
+       ++id) {
+    const generated::BuildingData& building = generated::kBuildings[id - 1];
+    if (building.type != BuildingType::kRed || building.item.military <= 0) {
+      continue;
+    }
+    const MaterialIndex material = Material(MaterialKind::kBuilding, id);
+    const MaterialPlacement& placement = data.materials[material];
+    if (placement.zone == Zone::kDiscard) {
+      discard_best = std::max<int>(discard_best, building.item.military);
+      continue;
+    }
+    if (placement.zone != Zone::kDraftPool) continue;
+    const std::optional<DraftPosition> position =
+        DecodeDraftPosition(placement.position);
+    if (!position) continue;
+    if (data.tracks.age > 0 && position->age < facts.age) continue;
+    const bool current = position->age == data.tracks.age;
+    const bool accessible =
+        current && FaceUp(placement) &&
+        std::find(facts.available.begin(), facts.available.end(),
+                  material) != facts.available.end();
+    reds.push_back({static_cast<double>(building.item.military),
+                    position->age, current, accessible,
+                    building.linked_building, material});
+  }
+  const MaterialPlacement& mars =
+      data.materials[Material(MaterialKind::kDivinity, 13)];
+  const MaterialPlacement& gate =
+      data.materials[Material(MaterialKind::kDivinity, 16)];
+  const MaterialPlacement& hades =
+      data.materials[Material(MaterialKind::kDivinity, 8)];
+  bool mars_on_top = mars.zone == Zone::kDeck;
+  for (int id : {14, 15}) {
+    const MaterialPlacement& other =
+        data.materials[Material(MaterialKind::kDivinity, id)];
+    if (other.zone == Zone::kDeck && other.position > mars.position) {
+      mars_on_top = false;
+    }
+  }
+  const double limit = WonderLimitFactor(facts);
+  for (Player attacker = 0; attacker < 2; ++attacker) {
+    const double strategy = facts.strategy[attacker] ? 1.0 : 0.0;
+    const int discount = OfferingDiscount(facts, attacker);
+    const int spendable = facts.spendable[attacker];
+    std::vector<double> sources;
+    sources.reserve(reds.size() + 8);
+    for (const Red& red : reds) {
+      const double shields = red.shields + strategy;
+      double share =
+          red.accessible ? kRedAccessible
+          : red.current  ? kRedCovered
+                         : kRedLaterAge *
+                              std::pow(kRedAgeDecay,
+                                       std::max(0, red.age -
+                                                       data.tracks.age - 1));
+      const bool chain =
+          red.link > 0 &&
+          OwnedBy(data, Material(MaterialKind::kBuilding, red.link),
+                  attacker);
+      if (chain) share = std::min(1.0, share + kRedChain);
+      double afford = 1.0;
+      if (red.accessible && !chain &&
+          rules::MinimumPayment(data, attacker, red.material).coin_cost >
+              spendable) {
+        afford = kRedUnaffordable;
+      }
+      sources.push_back(share * afford * shields);
+    }
+    for (int id : facts.unbuilt_wonders[attacker]) {
+      const int shields = generated::kWonders[id - 1].item.military;
+      if (shields <= 0) continue;
+      const double held =
+          shields * Buildability(data, facts, attacker, id) * limit;
+      sources.push_back(kWonderSource * held);
+    }
+    if (data.tracks.age >= 2) {
+      if (mars.zone == Zone::kPantheon &&
+          DivinityCost(data, attacker, 13, mars, discount) <= spendable) {
+        sources.push_back(2 * kExclusiveSource);
+      } else if (mars_on_top && gate.zone == Zone::kPantheon &&
+                 DivinityCost(data, attacker, 16, gate, discount) <=
+                     spendable) {
+        // The Gate takes the top card of a mythology deck and activates it
+        // for free.
+        sources.push_back(2 * kExclusiveSource);
+      }
+      if (discard_best > 0 && hades.zone == Zone::kPantheon &&
+          DivinityCost(data, attacker, 8, hades, discount) <= spendable) {
+        sources.push_back((discard_best + strategy) * kExclusiveSource);
+      }
+    }
+    if (discard_best > 0 && facts.mausoleum[attacker]) {
+      sources.push_back((discard_best + strategy) * kExclusiveSource *
+                        Buildability(data, facts, attacker, 5) * limit);
+    }
+    if (facts.unprepared_coup[attacker]) {
+      sources.push_back(2 * kExclusiveSource);
+    }
+    std::sort(sources.begin(), sources.end(), std::greater<>());
+    facts.push_sources[attacker] = std::move(sources);
+    if (data.tracks.minerva_position) {
+      facts.minerva_square[attacker] = attacker == facts.start
+                                           ? *data.tracks.minerva_position
+                                           : -*data.tracks.minerva_position;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2666,11 +2907,18 @@ EvaluationBreakdown Evaluate(const DuelStateData& data, Player player) {
                          (facts.civilian[player] - facts.civilian[other]);
 
   // Separate statements keep both products rounded alike (no FMA
-  // contraction), so the two viewpoints stay exact negations.
-  const double own_route =
-      SuddenDeathWeight(facts, player) * RouteThreat(data, facts, player);
-  const double other_route =
-      SuddenDeathWeight(facts, other) * RouteThreat(data, facts, other);
+  // contraction), so the two viewpoints stay exact negations. A route
+  // counts less while the opponent can win by military first.
+  const double own_military = MilitaryThreat(facts, player);
+  const double other_military = MilitaryThreat(facts, other);
+  double own_route = SuddenDeathWeight(facts, player) *
+                     RouteThreat(data, facts, player, own_military);
+  double other_route = SuddenDeathWeight(facts, other) *
+                       RouteThreat(data, facts, other, other_military);
+  const double own_keep = 1.0 - kMilitaryRace * other_military;
+  const double other_keep = 1.0 - kMilitaryRace * own_military;
+  own_route = own_route * own_keep;
+  other_route = other_route * other_keep;
   value.immediate_threat = own_route - other_route;
 
   value.economy =
@@ -2702,6 +2950,9 @@ EvaluationBreakdown Evaluate(const DuelStateData& data, Player player) {
     value.military +=
         data.current.actor == player ? kAgeTwoChoice : -kAgeTwoChoice;
   }
+  const double own_tokens = MilitaryTokenValue(data, facts, player);
+  const double other_tokens = MilitaryTokenValue(data, facts, other);
+  value.military += kTokenWeight * (own_tokens - other_tokens);
 
   value.science =
       ScienceValue(data, facts, player) - ScienceValue(data, facts, other);
@@ -2745,7 +2996,21 @@ bool StrategistEvaluator::HasImmediateWinPotential(const DuelState& state,
 }
 
 int StrategistEvaluator::CurrentAgeCardsLeft(const DuelState& state) {
-  return CollectFacts(Data(state)).current_age_cards;
+  return CollectFacts(Data(state), /*push_sources=*/false).current_age_cards;
+}
+
+StrategistRoutes StrategistEvaluator::RoutesForTesting(
+    const DuelState& state) {
+  const DuelStateData& data = Data(state);
+  const Facts facts = CollectFacts(data);
+  StrategistRoutes routes;
+  for (Player player = 0; player < 2; ++player) {
+    routes.military_threat[player] = MilitaryThreat(facts, player);
+    routes.route_threat[player] =
+        RouteThreat(data, facts, player, routes.military_threat[player]);
+    routes.sudden_death_weight[player] = SuddenDeathWeight(facts, player);
+  }
+  return routes;
 }
 
 std::size_t StrategistFightCacheSizeForTesting() { return fight_cache.size(); }
