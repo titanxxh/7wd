@@ -1,6 +1,7 @@
 #include "cpp/bots/duel_belief.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <functional>
@@ -30,11 +31,6 @@ struct GroupKey {
   }
 };
 
-struct UnknownGroup {
-  std::vector<MaterialIndex> materials;
-  std::vector<MaterialPlacement> placements;
-};
-
 GroupKey MaterialGroup(MaterialIndex material) {
   const std::optional<MaterialRef> ref = ToMaterialRef(material);
   if (!ref) throw std::runtime_error("belief material is not registered");
@@ -57,7 +53,7 @@ bool PlacementLess(const MaterialPlacement& left,
                   right.flags);
 }
 
-void ShufflePlacements(std::vector<MaterialPlacement>& placements,
+void ShufflePlacements(std::span<MaterialPlacement> placements,
                        std::uint64_t word) {
   for (std::size_t size = placements.size(); size > 1; --size) {
     word = ::duel::evaluation::SplitMix64(word ^ size);
@@ -83,7 +79,7 @@ std::size_t CappedChoose(std::size_t count, std::size_t chosen,
 }
 
 std::size_t UniquePlacementPermutations(
-    const std::vector<MaterialPlacement>& placements, std::size_t cap) {
+    std::span<const MaterialPlacement> placements, std::size_t cap) {
   std::size_t result = 1;
   std::size_t placed = 0;
   for (std::size_t begin = 0; begin < placements.size();) {
@@ -361,6 +357,67 @@ void PrepareCounters(DuelStateData& data) {
   std::fill_n(data.chance_invocation_counters.begin(), kSetupChanceScopeCount, 1);
 }
 
+// First assign unseen cards to eligible destinations (including the box
+// and the number of senators in each age). Then deal all unseen draft
+// cards in each age together. A slot must not reveal which kind occupied it.
+class HiddenDeal {
+ public:
+  using Permutation = std::span<MaterialPlacement>;
+
+  HiddenDeal(DuelStateData& data, Player viewer,
+             std::vector<Permutation>* permutations = nullptr) {
+    data.visible_history[1 - viewer].clear();
+    PrepareCounters(data);
+    const auto prepare = [&](Permutation entries) {
+      std::sort(entries.begin(), entries.end(), PlacementLess);
+      if (permutations && !entries.empty()) permutations->push_back(entries);
+    };
+    std::array<std::size_t, 3> counts{};
+    const auto bit = KnownToPlayer(viewer);
+    for (const auto& group : MaterialGroups()) {
+      const std::size_t begin = size_;
+      for (MaterialIndex index : group) {
+        auto placement = data.materials[index];
+        if (placement.known_to & bit) continue;
+        placement.known_to = CanonicalUnknownKnowledge(data, viewer, placement);
+        if (placement.zone == Zone::kDraftPool) {
+          const auto slot = DecodeDraftPosition(placement.position);
+          if (!slot) throw std::runtime_error("invalid hidden draft position");
+          const auto age = slot->age - 1;
+          slots_[age].at(counts[age]++) = placement;
+          // Equal age markers are indistinguishable when counting worlds.
+          // Only resolved placements are ever written to the game state.
+          placement = {Zone::kDraftPool, slot->age};
+        }
+        materials_[size_] = index;
+        destinations_[size_++] = placement;
+      }
+      prepare(Permutation(destinations_).subspan(begin, size_ - begin));
+    }
+    for (std::size_t i = 0; i < slots_.size(); ++i) {
+      prepare(Permutation(slots_[i]).first(counts[i]));
+    }
+  }
+
+  void Assign(DuelStateData& data) const {
+    std::array<std::size_t, 3> next{};
+    for (std::size_t i = 0; i < size_; ++i) {
+      auto destination = destinations_[i];
+      if (destination.zone == Zone::kDraftPool) {
+        const auto age = destination.position - 1;
+        destination = slots_[age][next[age]++];
+      }
+      data.materials[materials_[i]] = destination;
+    }
+  }
+
+ private:
+  std::size_t size_ = 0;
+  std::array<MaterialIndex, generated::kMaterialCount> materials_{};
+  std::array<MaterialPlacement, generated::kMaterialCount> destinations_;
+  std::array<std::array<MaterialPlacement, kMaxChanceOutcomes>, 3> slots_;
+};
+
 void CheckDecision(const DuelState& state, Player viewer) {
   if (state.IsTerminal() || state.IsChanceNode() ||
       state.CurrentPlayer() != viewer) {
@@ -449,25 +506,8 @@ DuelBeliefSampler::Projection DuelBeliefSampler::Project(
   CheckDecision(state, viewer);
   Projection projection(state.data_);
   auto& data = projection.data_;
-  data.visible_history[1 - viewer].clear();
-  PrepareCounters(data);
-  // Attempt zero and the first exact permutation both assign the sorted
-  // unknown placements to materials in ascending registry order.
-  std::array<MaterialIndex, generated::kMaterialCount> unknown;
-  std::array<MaterialPlacement, generated::kMaterialCount> placements;
-  const auto bit = KnownToPlayer(viewer);
-  for (const auto& group : MaterialGroups()) {
-    std::size_t n = 0;
-    for (MaterialIndex index : group) {
-      const auto& placement = data.materials[index];
-      if (placement.known_to & bit) continue;
-      unknown[n] = index;
-      placements[n] = placement;
-      placements[n++].known_to = CanonicalUnknownKnowledge(data, viewer, placement);
-    }
-    std::sort(placements.begin(), placements.begin() + n, PlacementLess);
-    for (std::size_t i = 0; i < n; ++i) data.materials[unknown[i]] = placements[i];
-  }
+  // The sorted deal is also the first exact or sampled assignment.
+  HiddenDeal(data, viewer).Assign(data);
   return projection;
 }
 
@@ -510,39 +550,23 @@ std::vector<WeightedWorld> DuelBeliefSampler::Sample(
   const auto& legal_actions = state.LegalActionList();
   const auto knowledge_hash = KnowledgeHash(state, viewer);
   DuelStateData canonical = state.data_;
-  // Every world reconstructs this history from the viewer. Do not copy the
-  // original opponent's private events into every temporary assignment.
-  canonical.visible_history[1 - viewer].clear();
-  PrepareCounters(canonical);
-  std::vector<UnknownGroup> groups;
-  groups.reserve(MaterialGroups().size());
-  const auto bit = KnownToPlayer(viewer);
-  for (const auto& members : MaterialGroups()) {
-    UnknownGroup group;
-    for (MaterialIndex index : members) {
-      MaterialPlacement& placement = canonical.materials[index];
-      if (placement.known_to & bit) continue;
-      placement.known_to = CanonicalUnknownKnowledge(canonical, viewer, placement);
-      group.materials.push_back(index);
-      group.placements.push_back(placement);
-    }
-    if (group.materials.empty()) continue;
-    std::sort(group.placements.begin(), group.placements.end(), PlacementLess);
-    groups.push_back(std::move(group));
-  }
+  std::vector<HiddenDeal::Permutation> permutations;
+  permutations.reserve(MaterialGroups().size() + 3);
+  HiddenDeal deal(canonical, viewer, &permutations);
   const std::size_t count_cap = world_limit + 1;
   std::size_t compatible_world_count = 1;
-  for (const auto& group : groups) {
+  for (auto entries : permutations) {
     compatible_world_count = CappedProduct(
-        compatible_world_count,
-        UniquePlacementPermutations(group.placements, count_cap),
+        compatible_world_count, UniquePlacementPermutations(entries, count_cap),
         count_cap);
   }
 
   std::vector<WeightedWorld> worlds;
   worlds.reserve(world_limit);
   std::set<std::uint64_t> world_ids;
-  const auto append_world = [&](DuelStateData data) {
+  const auto append_world = [&] {
+    DuelStateData data = canonical;
+    deal.Assign(data);
     data.visible_history[1 - viewer] =
         OpponentHistory(data, viewer);
     auto world = std::unique_ptr<DuelState>(
@@ -562,47 +586,33 @@ std::vector<WeightedWorld> DuelBeliefSampler::Sample(
   };
 
   if (compatible_world_count <= world_limit) {
-    DuelStateData data = canonical;
-    const std::function<void(std::size_t)> enumerate =
-        [&](std::size_t group_index) {
-          if (group_index == groups.size()) {
-            append_world(data);
-            return;
-          }
-          const UnknownGroup& group = groups[group_index];
-          std::vector<MaterialPlacement> placements = group.placements;
-          do {
-            for (std::size_t index = 0;
-                 index < group.materials.size(); ++index) {
-              data.materials[group.materials[index]] = placements[index];
-            }
-            enumerate(group_index + 1);
-          } while (std::next_permutation(
-              placements.begin(), placements.end(), PlacementLess));
-        };
-    enumerate(0);
+    const auto enumerate = [&](auto& self, std::size_t index) -> void {
+      if (index == permutations.size()) {
+        append_world();
+        return;
+      }
+      auto entries = permutations[index];
+      do {
+        self(self, index + 1);
+      } while (std::next_permutation(entries.begin(), entries.end(),
+                                     PlacementLess));
+    };
+    enumerate(enumerate, 0);
   } else {
-    std::vector<MaterialPlacement> placements;
+    // Each draw starts from the same sorted deal. The spans continue to
+    // refer to the fixed arrays in deal when their contents are restored.
+    const auto sorted = deal;
     for (std::uint64_t attempt = 0;
          attempt < 4096 && worlds.size() < world_limit; ++attempt) {
-      DuelStateData data = canonical;
-      std::uint64_t group_index = 0;
-      for (const auto& group : groups) {
-        placements = group.placements;
-        if (attempt != 0) {
-          ShufflePlacements(
-              placements,
-              ::duel::evaluation::BeliefWord(
-                  knowledge_hash,
-                  attempt * groups.size() + group_index));
+      if (attempt != 0) {
+        deal = sorted;
+        for (std::size_t i = 0; i < permutations.size(); ++i) {
+          const auto word = ::duel::evaluation::BeliefWord(
+              knowledge_hash, attempt * permutations.size() + i);
+          ShufflePlacements(permutations[i], word);
         }
-        for (std::size_t index = 0;
-             index < group.materials.size(); ++index) {
-          data.materials[group.materials[index]] = placements[index];
-        }
-        ++group_index;
       }
-      append_world(std::move(data));
+      append_world();
     }
   }
   const std::size_t expected_worlds =
@@ -652,7 +662,7 @@ std::uint64_t BeliefHash(std::span<const WeightedWorld> worlds) {
   }
   std::uint64_t hash =
       ::duel::evaluation::StableBytesHash(
-          "duel-conditioned-determinization-v2");
+          "duel-conditioned-determinization-v3");
   for (const WeightedWorld& world : worlds) {
     if (!world.state || world.weight <= 0) {
       throw std::invalid_argument("cannot hash an invalid belief world");

@@ -967,7 +967,7 @@ Json BreakdownJson(const EvaluationBreakdown& value) {
 std::string GreedyCanonicalBytes() {
   return std::string(
              "greedy:v1\nheuristic=modular-full-rule-v1\n"
-             "belief=conditioned-determinization-v2\n"
+             "belief=conditioned-determinization-v3\n"
              "belief-worlds=16\nworld-id=full-synthetic-state-v3\n"
              "threat=sample-consistent-control-period-v2\n"
              "continuation=canonical-node-greedy-v1\n"
@@ -1002,10 +1002,10 @@ constexpr std::array<IsmctsConfig, 4> kIsmctsConfigs{{
 }};
 
 constexpr std::array<std::string_view, 4> kIsmctsPolicyHashes{{
-    "46908ecc4a35137e69717f91df4a745dfe3deece2ebcda215aef120715220489",
-    "cf11748163f8378038ffbeaff4c19d7bf6538c9e56bc0fdf6645101ce776496b",
-    "a4080a20883121488cd6042022943a54106431bd2b79dc74c27d9cb4cb89c1e0",
-    "5c3bdda5804f50c56973cf9d299a76aba0cd05a2caada566c571a62004b0136d",
+    "1ff5a4a6790eeec7c10c584493cebadf618bae3055f3a58f468a781cb87a6686",
+    "03f85f84091fcbe46feaafaa28679a814cb32a14b168d409dddac8973cf6c591",
+    "d8630106760b73a08c1ba13a98fa098f39cb4fce82e478ef7070ebe908cc018a",
+    "ddf357aad92db15ec6ac30a20eb801f2bb396b56e9157e3b1b765446d4ecc2b2",
 }};
 
 std::string RootOverrideMarginCanonical(double value) {
@@ -2555,7 +2555,7 @@ std::string StrategistCanonicalBytes() {
          "end-of-age-chance=mix64-single-sample-v1\n"
          "end-of-age-override=within-best-tactical-rank\n"
          "planning-chance=splitmix64-v1\n"
-         "belief=conditioned-determinization-v2\n"
+         "belief=conditioned-determinization-v3\n"
          "state=" +
          std::string(kStateSchemaSha256) + "\naction=" +
          std::string(kGameActionRegistrySha256) + "\nmaterial=" +

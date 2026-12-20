@@ -21,9 +21,9 @@ from tools.ai.ladder.tune import (
 class WeightTest(unittest.TestCase):
     def test_s1_opponent_matches_the_selected_policy_and_preserves_baselines(self):
         opponent = tuned_opponent("s1")
-        self.assertEqual(opponent.policy_hash, "ea6b0696d9072230")
-        self.assertEqual(BOT_HASHES["Greedy"], "a35b785804e78525")
-        self.assertEqual(BOT_HASHES["OneStep"], "770259415840d80e")
+        self.assertEqual(opponent.policy_hash, "09a26c5d296645ef")
+        self.assertEqual(BOT_HASHES["Greedy"], "619757e46452cca2")
+        self.assertEqual(BOT_HASHES["OneStep"], "09f3d0c6b4abdb83")
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "champion.json"
             save(path, opponent.as_record())
@@ -41,10 +41,10 @@ class WeightTest(unittest.TestCase):
 
     def test_reference_bots_are_opt_in_and_outside_the_rule_baselines(self):
         self.assertEqual(REFERENCE_BOTS, {"Strategist": "strategist:v1"})
-        self.assertEqual(REFERENCE_HASHES, {"Strategist": "54278a74ffed0952"})
+        self.assertEqual(REFERENCE_HASHES, {"Strategist": "3546ae6b2d64c1d3"})
         self.assertFalse(set(REFERENCE_BOTS) & set(BOTS))
         self.assertFalse(set(REFERENCE_HASHES.values()) & set(BOT_HASHES.values()))
-        self.assertEqual(bot_hash("Strategist"), "54278a74ffed0952")
+        self.assertEqual(bot_hash("Strategist"), "3546ae6b2d64c1d3")
         self.assertEqual(_policy_args("opponent", "Strategist"), ["--opponent", "strategist:v1"])
         self.assertEqual(_policy_args("candidate", "Strategist"),
                          ["--candidate", "strategist:v1"])

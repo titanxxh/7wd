@@ -8,13 +8,13 @@ from pathlib import Path
 BOTS = {"Random": "uniform", "Greedy": "greedy:v1", "OneStep": "one_step:v1"}
 BOT_HASHES = {
     "Random": "554e49464f524d01",
-    "Greedy": "a35b785804e78525",
-    "OneStep": "770259415840d80e",
+    "Greedy": "619757e46452cca2",
+    "OneStep": "09f3d0c6b4abdb83",
 }
 # Stronger opt-in references. They are never part of BOTS, the archived
 # baselines or any stage gate; select them by name where a caller asks.
 REFERENCE_BOTS = {"Strategist": "strategist:v1"}
-REFERENCE_HASHES = {"Strategist": "54278a74ffed0952"}
+REFERENCE_HASHES = {"Strategist": "3546ae6b2d64c1d3"}
 MODULES = (
     "immediate_threat", "economy", "military", "science", "politics", "pantheon",
     "conspiracy", "wonders", "tempo", "card_access", "victory_points",

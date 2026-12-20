@@ -11,11 +11,11 @@ import torch
 
 from . import DEFAULT_RUN, S2_RUN
 from .__main__ import emit
-from .opponents import TunedGreedy, tuned_opponent
+from .opponents import BOT_HASHES, TunedGreedy, tuned_opponent
 from .optimization import TrainingFeatures, optimize, summarize, verify_sample
 from .perspective import Learner
 from .progress import S2_REVIEW_GAMES, Milestone, assess, s1_milestone
-from .rollouts import Pool
+from .rollouts import Pool, _ladder
 from .terminal_heads import TerminalHeads
 
 
@@ -94,15 +94,26 @@ def snapshot(model):
     return {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
 
 
+def rule_bot_hashes():
+    # The optional tuned policy is determined by Greedy and the saved multipliers.
+    names = ("Greedy", "OneStep")
+    hashes = dict(zip(names, _ladder.reply_opponent_hashes(), strict=True))
+    if any(hashes[name] != BOT_HASHES[name] for name in names):
+        raise ValueError("rule opponents differ from this checkout, rebuild pyspiel")
+    return hashes
+
+
 def checkpoint(directory, schedule, model, optimizer, row):
     if model.policy.terminal_heads != TerminalHeads():
         raise ValueError("use TerminalTrial for non-default terminal supervision")
     # A latest update always points to complete history and transcript files.
+    hashes = rule_bot_hashes()
     index = row["update"]
     if index % schedule.snapshot_every == 0:
         atomic_save(snapshot(model), directory / f"history-{index:05}.pt")
     atomic_save({
         "schedule": asdict(schedule),
+        "rule_bot_hashes": hashes,
         "model": model.state_dict(),
         "optimizer": optimizer.state_dict(),
         "row": row,
@@ -131,6 +142,11 @@ def restore(directory, schedule, model, optimizer):
         # The original S1 checkpoints predate the optional parent milestone.
         if {"s1": None, **state["schedule"]} != asdict(expected):
             raise ValueError("resume schedule differs from the saved run")
+        # A run may have stopped between evaluations. Do not wait for its
+        # next scoreboard entry to detect a change in the training opponents.
+        current = rule_bot_hashes()
+        if resume and state.get("rule_bot_hashes") != current:
+            raise ValueError("saved rule opponents missing or changed, use the original build")
         row = state["row"]
         if "learning_rate" in row and row["learning_rate"] != expected.rate(
             row["train_games"] - row["games"]

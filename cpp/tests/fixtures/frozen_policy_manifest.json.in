@@ -1,9 +1,9 @@
 {
   "algorithm_id": "da_is_exit_v1",
   "belief_proposal": {
-    "belief_hash": "duel-conditioned-determinization-v2",
+    "belief_hash": "duel-conditioned-determinization-v3",
     "boundary": "acting-player-information-state",
-    "contract_sha256": "2500a49f1e63121f9d083faa7e8a5854dcb4c509ffd9ec6a25b703d716a4fb99",
+    "contract_sha256": "d0ce8065d4a4f7688a909f7555f7e59989a5255df2163888a3664390ce1ac7eb",
     "id": "observation-closed-proposal-v1",
     "large_domain": "deterministic-unique-up-to-16",
     "policy_conditioned": false,

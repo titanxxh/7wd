@@ -99,12 +99,12 @@ test('AI catalog exposes every local opponent contract in menu order', () => {
   });
   // Identities observed from the C++ serve ready lines (strategist v9 included).
   assert.deepEqual(policyContract(strategistPolicy), {
-    id: 'strategist:v1', policyId: '6063967658392226130', policyHash: '54278a74ffed0952',
+    id: 'strategist:v1', policyId: '3838947507726238163', policyHash: '3546ae6b2d64c1d3',
   });
   assert.deepEqual(policyContract(tunedGreedyS1Policy), {
     id: 'greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000',
-    policyId: '16891602072339161648',
-    policyHash: 'ea6b0696d9072230',
+    policyId: '694236439950804463',
+    policyHash: '09a26c5d296645ef',
   });
   // ISMCTS is not offered.
   assert.equal(aiPolicies.some(policy => policy.id.startsWith('ismcts:')), false);
@@ -286,8 +286,8 @@ test('stored AI sessions are accepted only when every v1 envelope field is valid
     value => { value.revision = -1; },
     value => { value.snapshotVersion = 2; },
     value => { value.contracts.gameActionRegistrySha256 = 'wrong'; },
-    value => { value.ai.policyId = 11771134370497660197; },
-    value => { value.ai.policyId = '011771134370497660197'; },
+    value => { value.ai.policyId = 7032185981609626786; },
+    value => { value.ai.policyId = '07032185981609626786'; },
     value => { value.ai.policyHash = 'wrong'; },
     value => { value.humanSeat = 2; },
     value => { value.rootSeed = 0; },

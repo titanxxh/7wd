@@ -7,11 +7,15 @@ import { recoverAiSession } from './ai-recovery.mjs';
 import {
   aiPolicies,
   createAiSession,
+  greedyPolicy,
+  oneStepPolicy,
   policyTimeoutMs,
   s2Update602Policy,
   s2Update704Policy,
   ppo50mPolicy,
   sessionContracts,
+  strategistPolicy,
+  tunedGreedyS1Policy,
   uniformPolicy,
 } from './ai-session.mjs';
 import { AiWorker } from './ai-worker.mjs';
@@ -217,7 +221,13 @@ test('real PHP and all AI workers complete fixed-view matches from both human se
     }
   }
   assert.equal(results.length, 2 * policies.length);
-  assert.ok(policies.length >= 10);
+  for (const policy of [
+    uniformPolicy, greedyPolicy, tunedGreedyS1Policy, oneStepPolicy,
+    strategistPolicy, s2Update602Policy, s2Update704Policy,
+  ]) {
+    const matches = results.filter(result => result.policy === policy.id);
+    assert.deepEqual(matches.map(result => result.humanSeat), [0, 1], policy.id);
+  }
   console.log(`local AI complete-match acceptance: ${JSON.stringify(results)}`);
 });
 

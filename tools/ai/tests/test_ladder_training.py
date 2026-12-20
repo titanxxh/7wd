@@ -13,7 +13,7 @@ import torch
 
 from tools.ai.ladder.audit import audit
 from tools.ai.ladder.diff_policy import choose
-from tools.ai.ladder.evaluation import BOTS, ROOTS
+from tools.ai.ladder.evaluation import BOTS, ROOTS, bot_hash
 from tools.ai.ladder.model import ACTIONS, INFORMATION, OBSERVATION, objective, ppo_loss
 from tools.ai.ladder.opponents import TunedGreedy, tuned_opponent
 from tools.ai.ladder.optimization import optimize, summarize, tensors, verify_sample
@@ -322,6 +322,30 @@ class TrainingTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "chance"):
                 replay(record)
 
+    def test_resume_checks_rule_opponents_before_recovering_an_unlogged_update(self):
+        schedule = Schedule()
+        model, optimizer = initialize(schedule, "cpu")
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            restore(root, schedule, model, optimizer)
+            checkpoint(root, schedule, model, optimizer, {"update": 1, "train_games": 2560})
+            path = root / "latest.pt"
+            state = torch.load(path, weights_only=True)
+            previous = {"Greedy": "a35b785804e78525", "OneStep": "770259415840d80e"}
+            with patch("tools.ai.ladder.train._ladder.reply_opponent_hashes",
+                       return_value=tuple(previous.values())):
+                with self.assertRaisesRegex(ValueError, "rebuild pyspiel"):
+                    restore(root, schedule, model, optimizer)
+            for old in (None, previous):
+                if old is None:
+                    state.pop("rule_bot_hashes", None)
+                else:
+                    state["rule_bot_hashes"] = old
+                torch.save(state, path)
+                with self.assertRaisesRegex(ValueError, "rule opponents"):
+                    restore(root, schedule, model, optimizer)
+                self.assertFalse((root / "updates.jsonl").exists())
+
     def test_resume_recovers_log_and_reproduces_the_next_update_exactly(self):
         config = Schedule(snapshot_every=1)
         model, optimizer = initialize(config, "cpu")
@@ -396,7 +420,8 @@ class ProgressTest(unittest.TestCase):
             calls.append(str(opponent))
             high = opponent == "Random" and candidate.stem == "actor-00064"
             return dict(candidate=str(candidate), opponent=str(opponent), score=0.98 if high else 0.85,
-                        ci95=[0.83, 0.99], roots=ROOTS, seat_scores=[0.85, 0.85])
+                        opponent_bot_hash=bot_hash(opponent), ci95=[0.83, 0.99],
+                        roots=ROOTS, seat_scores=[0.85, 0.85])
 
         with TemporaryDirectory() as folder, patch("builtins.print"), patch(
             "tools.ai.ladder.progress.evaluate", side_effect=fake
@@ -443,7 +468,8 @@ class ProgressTest(unittest.TestCase):
             if len(calls) == 2:
                 raise RuntimeError("simulated interruption")
             return dict(candidate=str(candidate), opponent=opponent, score=0.4,
-                        ci95=[0.35, 0.45], roots=ROOTS, seat_scores=[0.4, 0.4])
+                        opponent_bot_hash=bot_hash(opponent), ci95=[0.35, 0.45],
+                        roots=ROOTS, seat_scores=[0.4, 0.4])
 
         with TemporaryDirectory() as folder, patch("builtins.print"), patch(
             "tools.ai.ladder.progress.evaluate", side_effect=fake
@@ -456,7 +482,21 @@ class ProgressTest(unittest.TestCase):
             assess(*args)
             assess(*args)
             self.assertEqual(calls, ["Random", "Greedy", "Greedy", "OneStep"])
-            self.assertEqual(len(progress_rows(board, root.name)), 3)
+            rows = progress_rows(board, root.name)
+            self.assertEqual(len(rows), 3)
+            rows[1]["opponent_bot_hash"] = "a35b785804e78525"
+            # An interrupted or older run must fail before writing even the
+            # first missing matchup or exporting a later checkpoint.
+            board.write_text(json.dumps(rows[1]) + "\n")
+            with self.assertRaisesRegex(ValueError, "Greedy opponent changed"):
+                assess(*args)
+            with self.assertRaisesRegex(ValueError, "Greedy opponent changed"):
+                assess(model, root, board, "runner", 2, 128, 128 * 2560)
+            self.assertFalse((root / "actor-00128.ts").exists())
+            self.assertEqual(progress_rows(board, root.name), [rows[1]])
+            self.assertEqual(calls, ["Random", "Greedy", "Greedy", "OneStep"])
+            rows[1]["opponent_bot_hash"] = bot_hash("Greedy")
+            board.write_text("\n".join(map(json.dumps, rows)))
             with torch.no_grad():
                 next(model.parameters()).add_(1)
             with self.assertRaisesRegex(ValueError, "changed"):

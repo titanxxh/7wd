@@ -42,8 +42,8 @@ const markerPath = ${JSON.stringify(markerPath)};
 if (markerPath) appendFileSync(markerPath, token + '\\n');
 const builtins = {
   uniform: ['6146931107734637825', '554e49464f524d01'],
-  'greedy:v1': ['11771134370497660197', 'a35b785804e78525'],
-  'one_step:v1': ['8575514777655236622', '770259415840d80e'],
+  'greedy:v1': ['7032185981609626786', '619757e46452cca2'],
+  'one_step:v1': ['717146317535304579', '09f3d0c6b4abdb83'],
 };
 const error = ${JSON.stringify(ppoError)};
 if (value('--policy-id') && error) {

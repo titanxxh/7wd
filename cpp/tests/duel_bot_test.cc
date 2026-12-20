@@ -362,6 +362,61 @@ std::unique_ptr<duel::DuelState> ReplayDecision(
   return nullptr;
 }
 
+void CheckHiddenDraftSwaps(const open_spiel::Game& game) {
+  // Deal legally, selecting the first available card except for one adjacent
+  // exchange. In ages I/II swap a building and a senator, in III a senator
+  // and a grand temple. Both players choose wonders before seeing either card.
+  for (auto scope : {duel::ChanceScope::kSetupAge1Senators,
+                     duel::ChanceScope::kSetupAge2Senators,
+                     duel::ChanceScope::kSetupAge3Senators}) {
+    auto left = game.NewInitialState();
+    auto right = game.NewInitialState();
+    bool swapped = false;
+    while (left->IsChanceNode()) {
+      const auto deal =
+          dynamic_cast<const duel::DuelState&>(*left).CurrentChanceDescriptor();
+      Check(deal.has_value());
+      bool swap = false;
+      if (!swapped && deal->scope == scope && deal->sorted_material_ids.size() >= 2) {
+        const auto group = [&](std::size_t index) {
+          const auto ref = duel::ToMaterialRef(deal->sorted_material_ids[index]);
+          Check(ref && ref->kind == duel::MaterialKind::kBuilding);
+          return generated::kBuildings[ref->id - 1].age;
+        };
+        // Group 5 is the senator deck and group 6 is the grand temples.
+        swap = scope == duel::ChanceScope::kSetupAge3Senators
+                   ? group(0) == 5 && group(1) == 6
+                   : group(0) != 5 && group(1) == 5;
+        swapped = swap;
+      }
+      left->ApplyAction(0);
+      right->ApplyAction(swap ? 1 : 0);
+    }
+    Check(swapped);
+    for (int viewer : {0, 1}) {
+      Check(left->CurrentPlayer() == viewer && right->CurrentPlayer() == viewer);
+      Check(left->Serialize() != right->Serialize());
+      Check(left->InformationStateString(viewer) ==
+            right->InformationStateString(viewer));
+      Check(left->LegalActions() == right->LegalActions());
+      const auto check_bot = [&](auto bot) {
+        const auto decision = bot.StepVerbose(*left);
+        Check(decision == bot.StepVerbose(*right));
+        Check(bot.Step(*left) == decision.first);
+        Check(bot.Step(*right) == decision.first);
+      };
+      check_bot(duel::GreedyBot());
+      check_bot(duel::TunedGreedyBot(
+          "greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000"));
+      check_bot(duel::OneStepBot());
+      check_bot(duel::StrategistBot());
+      const auto action = left->LegalActions().front();
+      left->ApplyAction(action);
+      right->ApplyAction(action);
+    }
+  }
+}
+
 double ValueAfterOpponentGreedyResponse(
     const duel::DuelState& state, open_spiel::Action root_action,
     duel::GreedyBot& greedy, const duel::DuelHeuristic& heuristic) {
@@ -2346,12 +2401,14 @@ double FixedGreedyReturn(const duel::DuelState &state,
 
 void CheckIsmctsTrap(
     const std::shared_ptr<const open_spiel::Game> &game) {
+  // With mixed draft slots the two continuations at (100000, 55) both
+  // lose. Here building instead of triggering the conspiracy still wins.
   const std::unique_ptr<duel::DuelState> state =
-      ReplayDecision(*game, {100000, 55});
+      ReplayDecision(*game, {100002, 35});
   duel::OneStepBot one_step;
   const open_spiel::Action one_step_action = one_step.Step(*state);
   Check(one_step_action ==
-        Action(generated::ActionKind::kActivateDivinity, {15}));
+        Action(generated::ActionKind::kTriggerConspiracy, {13}));
   const std::array<std::pair<duel::IsmctsProfile, std::uint64_t>, 3> profiles{{
       {duel::IsmctsProfile::kL1, 128},
       {duel::IsmctsProfile::kL2, 128},
@@ -2365,7 +2422,7 @@ void CheckIsmctsTrap(
     const auto result = bot.StepVerbose(*state);
     const open_spiel::Action ismcts_action = result.first;
     Check(ismcts_action ==
-          Action(generated::ActionKind::kConstructBuilding, {35}));
+          Action(generated::ActionKind::kConstructBuilding, {12}));
     const nlohmann::json detail = nlohmann::json::parse(result.second);
     Check(detail.at("root_guidance_action") == one_step_action);
     Check(detail.at("root_retained_actions").size() == 2);
@@ -4130,7 +4187,7 @@ void CheckStrategistBot(const duel::DuelState& turn,
                         const duel::DuelState& terminal) {
   duel::StrategistBot strategist;
   Check(duel::kStrategistToken == "strategist:v1");
-  Check(duel::StrategistPolicyHash() == "54278a74ffed0952");
+  Check(duel::StrategistPolicyHash() == "3546ae6b2d64c1d3");
   Check(duel::StrategistPolicyId() != duel::GreedyPolicyId());
   Check(duel::StrategistPolicyId() != duel::OneStepPolicyId());
   CheckThrows([&] { static_cast<void>(strategist.Step(chance)); });
@@ -4528,9 +4585,9 @@ void CheckStrategistEndOfAgeSearch(
                                                {7402, 39, 123},
                                                {7402, 43, 102},
                                                {7402, 44, 131},
-                                               {7406, 40, 114},
+                                               {7406, 34, 1394},
                                                {7406, 107, 158}}));
-  Check(capped == (std::vector<Pin>{{7403, 37, 102}}));
+  Check(capped == (std::vector<Pin>{{7403, 37, 94}}));
   Check(outside_rank == (std::vector<Pin>{{7404, 120, 158}}));
 }
 
@@ -5138,6 +5195,7 @@ int main(int argc, char **argv) {
 
   duel::GreedyBot greedy;
   duel::OneStepBot one_step;
+  CheckHiddenDraftSwaps(*game);
   const std::unique_ptr<open_spiel::State> chance =
       game->NewInitialState();
   Check(chance->IsChanceNode());
@@ -5159,8 +5217,8 @@ int main(int argc, char **argv) {
   Check(greedy_verbose.first == greedy_action);
   Check(greedy.StepVerbose(*turn) == greedy_verbose);
   Check(duel::GreedyPolicyId() != 0);
-  Check(duel::GreedyPolicyHash() == "a35b785804e78525");
-  Check(duel::OneStepPolicyHash() == "770259415840d80e");
+  Check(duel::GreedyPolicyHash() == "619757e46452cca2");
+  Check(duel::OneStepPolicyHash() == "09f3d0c6b4abdb83");
   duel::TunedGreedyBot unit(
       "greedy-tuned:v1:1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,1000");
   duel::TunedGreedyBot scaled_bot(

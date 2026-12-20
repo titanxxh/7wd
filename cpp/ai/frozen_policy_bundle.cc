@@ -306,7 +306,7 @@ Json ExpectedBeliefProposal() {
       {"large_domain", "deterministic-unique-up-to-16"},
       {"weights", "uniform-over-returned-worlds"},
       {"world_id", "duel-belief-world-v3"},
-      {"belief_hash", "duel-conditioned-determinization-v2"},
+      {"belief_hash", "duel-conditioned-determinization-v3"},
       {"policy_conditioned", false},
   });
 }

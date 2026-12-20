@@ -53,10 +53,10 @@ is disabled, with the reason (`docker compose logs s2-704-install`).
 | Menu | Runner policy | Identity checked |
 | --- | --- | --- |
 | Random | `uniform` | `554e49464f524d01` |
-| Greedy | `greedy:v1` | `a35b785804e78525` |
-| TunedGreedy (S1) | `greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000` | `ea6b0696d9072230` |
-| OneStep | `one_step:v1` | `770259415840d80e` |
-| Strategist v9 | `strategist:v1` | `54278a74ffed0952` |
+| Greedy | `greedy:v1` | `619757e46452cca2` |
+| TunedGreedy (S1) | `greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000` | `09a26c5d296645ef` |
+| OneStep | `one_step:v1` | `09f3d0c6b4abdb83` |
+| Strategist v9 | `strategist:v1` | `3546ae6b2d64c1d3` |
 | S2 update 602 | `--policy-logits` actor, policy ID `2026121601` | source checkpoint `2b848e9e…f6b`, exported actor SHA-256 from its manifest |
 | S2 update 704 | `--policy-logits` actor, policy ID `2026121601` | formal export `actor-00704.ts`, SHA-256 `3ca8d6fe…d07b` (`artifacts/restart-s2/milestone.sha256`) |
 | 50M PPO (legacy) | `PPO_POLICY_PATH` | `8b0103…f809`; disabled with the reason when the file is absent |
@@ -66,6 +66,11 @@ server serves a policy only if all three match the menu entry. An opponent
 that is missing or fails to verify is disabled in the menu with the reason;
 no other policy is substituted for it. A worker process that has exited is
 replaced before its next use and never reported as verified.
+
+The December 20, 2026 hidden-card fix changes the identities of Greedy,
+TunedGreedy, OneStep and Strategist. Rebuild the runner and the local table
+together. History still replays the recorded moves. Continuing an unfinished
+match requires the original opponent version.
 
 602 and 704 are served with the ladder's sampling rule: the actor's
 `ladder_cpu_logits`, the legal-action mask, and the ladder candidate stream

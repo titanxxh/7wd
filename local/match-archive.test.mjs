@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { aiPolicies, createAiSession, policyContract, uniformPolicy } from './ai-session.mjs';
+import { aiPolicies, createAiSession, greedyPolicy, policyContract, uniformPolicy } from './ai-session.mjs';
 import { chooseAction } from './auto-player.mjs';
 import { callPhpRuntime } from './dev-server.mjs';
 import { atomicPaymentHistory } from './fixtures/atomic-payment-history.mjs';
@@ -129,6 +129,22 @@ test('archive saves the opening and every step, derives actors and records the r
   assert.equal(listed.matches.length, 1);
   assert.equal(listed.matches[0].status, 'finished');
   assert.equal(Object.hasOwn(listed.matches[0], 'rootSeed'), false);
+});
+
+test('old Greedy moves still replay but cannot be continued under a different policy', async t => {
+  const old = { id: 'greedy:v1', policyId: '11771134370497660197', policyHash: 'a35b785804e78525' };
+  const { archive, directory } = await archiveIn(t, { policies: [old] });
+  const match = await getFullMatch();
+  const session = await sessionAt(match, 6, old);
+  await archive.save(matchId, { session });
+
+  const current = createMatchArchive({ directory, callRuntime: callPhpRuntime, policies: aiPolicies });
+  const replay = await current.frames(matchId);
+  assert.equal(replay.frames.length, session.revision + 1);
+  await assert.rejects(current.save(matchId, { session }), error => error.code === 'invalid_request');
+  const changed = await sessionAt(match, 7, greedyPolicy);
+  await assert.rejects(current.save(matchId, { session: changed }), error => error.code === 'conflict');
+  assert.deepEqual((await current.get(matchId)).session, session);
 });
 
 test('archive rejects stale, divergent and tampered saves without changing the record', async t => {

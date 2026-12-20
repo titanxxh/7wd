@@ -20,6 +20,7 @@ from tools.ai.ladder.progress import (
     Milestone, assess, paired_gates, progress_rows, s1_milestone, s2_review, save_actor,
 )
 from tools.ai.ladder import DEFAULT_RUN, S2_RUN
+from tools.ai.ladder.s3a import FROZEN_BOT_HASHES
 from tools.ai.ladder.selfplay import Lane
 from tools.ai.ladder.train import Schedule, checkpoint, initialize, main, restore
 
@@ -93,9 +94,15 @@ class S2Test(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "verified S1"):
                 s1_milestone(root, board)
             with patch("tools.ai.ladder.progress.S1_ACTOR_SHA256", digest):
-                self.assertEqual(s1_milestone(root, board), Milestone(
-                    str(actor), 192, 491520, 41139100, 856 / 1528,
-                ))
+                expected = Milestone(str(actor), 192, 491520, 41139100, 856 / 1528)
+                self.assertEqual(s1_milestone(root, board), expected)
+                archived = [dict(r, opponent_bot_hash=FROZEN_BOT_HASHES[r["opponent"]])
+                            for r in rows]
+                board.write_text("\n".join(map(json.dumps, archived)))
+                with self.assertRaisesRegex(ValueError, "evaluation record"):
+                    s1_milestone(root, board)
+                self.assertEqual(s1_milestone(root, board, bot_hashes=FROZEN_BOT_HASHES),
+                                 expected)
                 for edit in ({"score": 0.5602}, {"domain": "other"}, {"first_root": 17},
                              {"ci95": [0.57, 0.60]}, {"seat_scores": [0.55, 0.61]},
                              {"candidate": "another.ts"}, {"opponent_bot_hash": "changed"}):

@@ -40,7 +40,7 @@ std::string ExpectedIsmctsCanonicalBytes(
          "proof-transitions-per-root-action=" +
          std::to_string(proof_transitions_per_root_action) +
          "\nroot-guidance=one-step-all-actions-v2\n"
-         "root-guidance-policy=770259415840d80e\n"
+         "root-guidance-policy=09f3d0c6b4abdb83\n"
          "root-guidance-setup-worlds=1\n"
          "root-guidance-other-worlds=16\n"
          "root-guidance-gate=maximum-tactical-rank-v1\n"
@@ -524,13 +524,13 @@ int main() {
   Check(duel::evaluation::kUniformPolicyId ==
         0x554E49464F524D01ULL);
   Check(open_spiel::seven_wonders_duel::GreedyPolicyId() ==
-        0xA35B785804E78525ULL);
+        0x619757E46452CCA2ULL);
   Check(open_spiel::seven_wonders_duel::GreedyPolicyHash() ==
-        "a35b785804e78525");
+        "619757e46452cca2");
   Check(open_spiel::seven_wonders_duel::OneStepPolicyId() ==
-        0x770259415840D80EULL);
+        0x09F3D0C6B4ABDB83ULL);
   Check(open_spiel::seven_wonders_duel::OneStepPolicyHash() ==
-        "770259415840d80e");
+        "09f3d0c6b4abdb83");
 
   using open_spiel::seven_wonders_duel::GetIsmctsConfig;
   using open_spiel::seven_wonders_duel::IsmctsConfig;
@@ -553,13 +553,13 @@ int main() {
       IsmctsProfile::kL0, IsmctsProfile::kL1,
       IsmctsProfile::kL2, IsmctsProfile::kL3};
   const std::array<std::string_view, 4> hashes{
-      "46908ecc4a35137e69717f91df4a745dfe3deece2ebcda215aef120715220489",
-      "cf11748163f8378038ffbeaff4c19d7bf6538c9e56bc0fdf6645101ce776496b",
-      "a4080a20883121488cd6042022943a54106431bd2b79dc74c27d9cb4cb89c1e0",
-      "5c3bdda5804f50c56973cf9d299a76aba0cd05a2caada566c571a62004b0136d"};
+      "1ff5a4a6790eeec7c10c584493cebadf618bae3055f3a58f468a781cb87a6686",
+      "03f85f84091fcbe46feaafaa28679a814cb32a14b168d409dddac8973cf6c591",
+      "d8630106760b73a08c1ba13a98fa098f39cb4fce82e478ef7070ebe908cc018a",
+      "ddf357aad92db15ec6ac30a20eb801f2bb396b56e9157e3b1b765446d4ecc2b2"};
   const std::array<std::uint64_t, 4> ids{
-      0x46908ECC4A35137EULL, 0xCF11748163F83780ULL,
-      0xA4080A2088312148ULL, 0x5C3BDDA5804F50C5ULL};
+      0x1FF5A4A6790EEEC7ULL, 0x03F85F84091FCBE4ULL,
+      0xD8630106760B73A0ULL, 0xDDF357AAD92DB15EULL};
   const std::array<std::string_view, 4> margins{
       "0", "1/256", "1/256", "1/256"};
   const std::array<std::string_view, 4> uct_explorations{

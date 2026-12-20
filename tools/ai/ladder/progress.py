@@ -11,7 +11,7 @@ import torch
 
 from .__main__ import emit
 from .evaluation import BOTS, DOMAIN, FIRST_ROOT, ROOTS, bot_hash, evaluate
-from .opponents import TunedGreedy
+from .opponents import BOT_HASHES
 
 
 S1_ACTOR_SHA256 = "e9ffc41d4d1ca24b6802ddf7ff430d3dd01ad01f7b592bcea2a7d0e2514aee4e"
@@ -68,14 +68,14 @@ class Milestone:
     greedy_score: float
 
 
-def _check_development(row, opponent):
+def _check_development(row, expected_hash):
     """Check the paired sample before using a saved score as an S2 gate."""
     score = row["score"]
     wins, draws, losses = row["wdl"]
     lower, upper = row["ci95"]
     left, right = row["seat_scores"]
     if (row["domain"] != DOMAIN or row["first_root"] != FIRST_ROOT
-            or row["opponent_bot_hash"] != bot_hash(opponent)
+            or row["opponent_bot_hash"] != expected_hash
             or row["roots"] != ROOTS or row["games"] != 2 * ROOTS
             or min(wins, draws, losses) < 0 or wins + draws + losses != row["games"]
             or score != (wins + 0.5 * draws) / row["games"]
@@ -85,7 +85,7 @@ def _check_development(row, opponent):
         raise ValueError(f"invalid {row['stage']} evaluation record for {row['opponent']}")
 
 
-def s1_milestone(directory, board):
+def s1_milestone(directory, board, *, bot_hashes=BOT_HASHES):
     """Identify the accepted S1 run, including its unrounded Greedy score."""
     last = json.loads((directory / "updates.jsonl").read_text().splitlines()[-1])
     update = last["update"]
@@ -98,7 +98,7 @@ def s1_milestone(directory, board):
     for r in fixed:
         if r["candidate"] != str(actor) or r["train_games"] != last["train_games"]:
             raise ValueError("invalid S1 evaluation record")
-        _check_development(r, r["opponent"])
+        _check_development(r, bot_hashes[r["opponent"]])
     if not all(paired_gates(fixed).values()):
         raise ValueError("S1 gates not met")
     floor = next(r["score"] for r in fixed if r["opponent"] == "Greedy")
@@ -180,6 +180,17 @@ def assess(model, run_dir, board, runner, jobs, update, games, previous=None, *,
         previous = Path(s1.actor)
     candidate = run_dir / f"actor-{update:05}.ts"
     rows = progress_rows(board, run, stage)
+    # Check the entire series before exporting or appending a partial result.
+    # Older rows also feed the plot and the choice of rolling opponent.
+    hashes = dict(BOT_HASHES)
+    if tuned is not None:
+        hashes[str(tuned)] = bot_hash(tuned)
+    for record in rows:
+        name = record["opponent"]
+        if s1:
+            _check_development(record, hashes.get(name))
+        elif record.get("opponent_bot_hash") != hashes.get(name):
+            raise ValueError(f"{name} opponent changed after evaluation")
     prior = [r for r in rows if r["update"] == update]
     if prior:
         if not candidate.exists() or any(
@@ -201,14 +212,8 @@ def assess(model, run_dir, board, runner, jobs, update, games, previous=None, *,
         opponents.append(Path(previous))
 
     def include(opponent, rolling=False):
-        for record in prior:
-            if record["opponent"] == str(opponent):
-                if s1:
-                    _check_development(record, opponent)
-                elif (isinstance(opponent, TunedGreedy)
-                      and record["opponent_bot_hash"] != opponent.policy_hash):
-                    raise ValueError("tuned opponent changed after evaluation")
-                return
+        if any(r["opponent"] == str(opponent) for r in prior):
+            return
         if s1:
             label = "S1" if opponent == previous else "Previous" if rolling else str(opponent)
             path = run_dir / "evaluations" / f"{update:05}-{label}.jsonl.gz"

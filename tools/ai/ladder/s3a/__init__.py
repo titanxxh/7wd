@@ -23,7 +23,16 @@ WIDTHS = (192, 384, 512)
 REFERENCE_ROOTS = 64
 JOBS = 18
 VERSION = "s3a-704-gumbel16"
-STRATEGIST = "54278a74ffed0952"
+STRATEGIST = "3546ae6b2d64c1d3"
+
+# The read-only 704 acceptance board predates mixed hidden draft slots.
+# Validate its historical opponents separately from any new matchup.
+FROZEN_BOT_HASHES = {
+    "Random": "554e49464f524d01",
+    "Greedy": "a35b785804e78525",
+    "OneStep": "770259415840d80e",
+    "TunedGreedy": "ea6b0696d9072230",
+}
 
 
 def check(ok, message):
@@ -60,10 +69,11 @@ def load_704(device="cuda"):
     check(_ladder.strategist_hash() == REFERENCE_HASHES["Strategist"] == STRATEGIST,
           "S3a requires the pinned Strategist v9")
     board = FROZEN / "scoreboard.jsonl"
-    s1 = s1_milestone(DEFAULT_RUN, board)
+    s1 = s1_milestone(DEFAULT_RUN, board, bot_hashes=FROZEN_BOT_HASHES)
     rows = [r for r in progress_rows(board, S2_RUN.name, "S2") if r["update"] == 704]
     check(all(paired_gates(rows, greedy_floor=s1.greedy_score).values())
-          and all(r["domain"] == DOMAIN and r["first_root"] == FIRST_ROOT
+          and all(r["opponent_bot_hash"] == FROZEN_BOT_HASHES.get(r["opponent"])
+                  and r["domain"] == DOMAIN and r["first_root"] == FIRST_ROOT
                   and r["roots"] == ROOTS and r["candidate"] == str(S2_RUN / ACTOR)
                   and r["train_games"] == 1_802_240 for r in rows),
           "S2 milestone evidence changed")

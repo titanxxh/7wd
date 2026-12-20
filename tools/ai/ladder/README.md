@@ -26,9 +26,13 @@ dgx=tools/ai/run_ladder_dgx.sh
 `pyspiel.load_bot("duel_one_step", game, seat)` 创建内置对手。
 
 改动 C++ 陪练或评测程序后，先用 `"$dgx" build` 重建。训练中的进程已经
-加载了 pyspiel。要切换版本，可设置另一个 `DUEL_DGX_BUILD_DIR` 完成构建
-与检查，等当前更新写入 `updates.jsonl` 后停止原进程，再用新构建目录和
-相同的训练命令恢复。两个进程不能同时写同一训练目录。
+加载了 pyspiel。若只优化速度且策略标识不变，可设置另一个
+`DUEL_DGX_BUILD_DIR` 完成构建与检查，等当前更新写入 `updates.jsonl`
+后停止原进程，再用新构建目录和相同的训练命令恢复。两个进程不能同时
+写同一训练目录。若规则对手的策略标识变了，旧实验用原构建复现，
+新实验另开目录。S1 和 S2 的 `latest.pt` 记录实际加载的规则对手版本。
+原地续训时，若版本缺失或与当前构建不符，程序会在写入新记录前停止。
+读取冻结模型做独立评测不受此限制。评测会核对同一轮训练历次记录中的对手版本。
 训练调用普通 `Step`，省去生成决策详情的开销。需要解释选招时仍可用
 `StepVerbose`。评测程序按连续内存读取整行 logits，保留原来的双精度
 归一化、合法动作掩码和采样顺序。两处优化都随构建生效。
@@ -228,9 +232,13 @@ nvidia-smi --query-gpu=timestamp,utilization.gpu,utilization.memory,power.draw,c
 最后在固定 Development 上分别评测新对手对 Random、Greedy、OneStep 以及
 里程碑模型对新对手，追加到同一份记分表。判断强弱只看独立评测。
 
-训练、独立评测和审计都可用 `--tuned s1` 加入第 18 代选出的 TunedGreedy
-（`ea6b0696d9072230`），不需要本机调权文件。也可以用
-`--tuned /s1/tuning/champion.json` 指定另存的版本。启用时，
+训练、独立评测和审计都可用 `--tuned s1` 复用第 18 代选出的权重。
+2026 年 12 月 20 日修复暗牌位置泄漏后，同一时代的未知建筑、议员和
+大神庙会一起分配到未知牌位。Greedy、OneStep、Strategist 及调权版
+的策略标识都已更新。TunedGreedy 从 `ea6b0696d9072230` 变为
+`09a26c5d296645ef`。检查第 704 轮的冻结存档时，仍按当时的对手版本验证。
+若用 `--tuned /s1/tuning/champion.json` 指定文件，文件中的基础策略和
+调权策略标识需与当前构建匹配，旧版文件会被拒绝。启用时，
 每批 640 局规则对手分成 316 局原 Greedy、314 局调权版本和 10 局 OneStep。
 评测增加独立的 TunedGreedy 行。每个对手都覆盖两席，恢复存档时必须沿用
 同一组权重。不带该参数时保留 S1 原始配比。

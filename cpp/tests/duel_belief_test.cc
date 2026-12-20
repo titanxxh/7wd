@@ -227,9 +227,9 @@ void CheckHiddenOpponentKnowledgeIsCanonical(
         game::BeliefHash(counterfactual));
 }
 
-std::unique_ptr<game::DuelState> BuildCardinalityFixture(
+testing::DuelFixtureBuilder FixedMaterials(
     const std::shared_ptr<const open_spiel::Game>& game,
-    std::initializer_list<std::vector<game::MaterialRef>> groups) {
+    open_spiel::Player viewer) {
   testing::DuelFixtureBuilder builder(game);
   game::GlobalTracks tracks;
   tracks.age = 1;
@@ -241,7 +241,7 @@ std::unique_ptr<game::DuelState> BuildCardinalityFixture(
         *game::ToMaterialRef(material),
         {game::Zone::kBox, 0, -1, game::kKnownToBoth, 0});
   }
-  builder.SetCurrent({game::NodeKind::kPlayerTurn, 0})
+  builder.SetCurrent({game::NodeKind::kPlayerTurn, viewer})
       .SetTracks(tracks)
       .SetTerminal(
           {game::TerminalReason::kNone, open_spiel::kInvalidPlayer})
@@ -252,6 +252,13 @@ std::unique_ptr<game::DuelState> BuildCardinalityFixture(
           {game::Zone::kDraftPool, 1501, -1, game::kKnownToBoth,
            static_cast<game::MaterialFlags>(
                game::MaterialFlag::kFaceUp)});
+  return builder;
+}
+
+std::unique_ptr<game::DuelState> BuildCardinalityFixture(
+    const std::shared_ptr<const open_spiel::Game>& game,
+    std::initializer_list<std::vector<game::MaterialRef>> groups) {
+  auto builder = FixedMaterials(game, 0);
   std::int16_t position = 1;
   for (const std::vector<game::MaterialRef>& group : groups) {
     for (game::MaterialRef material : group) {
@@ -280,6 +287,82 @@ void CheckCardinality(const game::DuelState& state,
     total_weight += world.weight;
   }
   Check(std::abs(total_weight - 1.0L) <= 1e-12L);
+}
+
+// Fix every other material, the public turn and the visible history. These
+// are complete sets for the specified unseen slots only, not all histories.
+void CheckMixedDraft(const std::shared_ptr<const open_spiel::Game>& rules,
+                     open_spiel::Player viewer) {
+  const auto make = [&](std::initializer_list<std::int16_t> positions) {
+    auto builder = FixedMaterials(rules, viewer);
+    // Two age II buildings, two senators and one grand temple.
+    constexpr std::array<std::int16_t, 5> ids{25, 26, 78, 75, 87};
+    std::size_t i = 0;
+    for (auto position : positions) {
+      const auto zone = position ? game::Zone::kDraftPool : game::Zone::kBox;
+      builder.SetPlacement({game::MaterialKind::kBuilding, ids.at(i++)},
+                           {zone, position, -1, game::kKnownToNone, 0});
+    }
+    return builder.Build();
+  };
+  // Three age II slots give 3! assignments. The two ordinary buildings
+  // must not contribute another factor of 2! for their identical ages.
+  CheckCardinality(*make({2208, 2204, 2410}), 6);
+  // Now box one ordinary card and distribute the senators across II and III.
+  const auto left = make({2208, 0, 2410, 3205, 3207});
+  const auto right = make({2410, 0, 2208, 3207, 3205});
+  const auto before = left->Serialize();
+  Check(before != right->Serialize());
+  for (int p : {0, 1}) {
+    Check(left->InformationStateString(p) == right->InformationStateString(p));
+    Check(left->InformationStateTensor(p) == right->InformationStateTensor(p));
+  }
+  const game::DuelBeliefSampler sampler;
+  Check(sampler.Project(*left, viewer) == sampler.Project(*right, viewer));
+  // Box choice x senator assignment x the two independent slot permutations.
+  std::set<std::array<std::int16_t, 5>> expected;
+  for (bool box_first : {false, true}) {
+    for (bool senate_first : {false, true}) {
+      for (std::int16_t building : {2208, 2410}) {
+        for (std::int16_t temple : {3205, 3207}) {
+          std::array<std::int16_t, 5> positions{
+              building, 0,
+              static_cast<std::int16_t>(2208 + 2410 - building),
+              static_cast<std::int16_t>(3205 + 3207 - temple), temple};
+          if (box_first) std::swap(positions[0], positions[1]);
+          if (senate_first) std::swap(positions[2], positions[3]);
+          expected.insert(positions);
+        }
+      }
+    }
+  }
+  Check(expected.size() == 16);
+  const auto canonical = sampler.Sample(*left, viewer, 1).front().id;
+  for (std::size_t limit : {1, 2, 8, 16}) {
+    const auto a = sampler.Sample(*left, viewer, limit);
+    const auto b = sampler.Sample(*right, viewer, limit);
+    Check(a.size() == limit && b.size() == limit);
+    Check(game::BeliefHash(a) == game::BeliefHash(b));
+    auto remaining = expected;
+    bool seen_canonical = false;
+    for (std::size_t i = 0; i < limit; ++i) {
+      Check(a[i].state->Serialize() == b[i].state->Serialize());
+      Check(a[i].id == b[i].id && a[i].weight == 1.0 / limit);
+      seen_canonical |= a[i].id == canonical;
+      Check(a[i].state->InformationStateString(viewer) ==
+            left->InformationStateString(viewer));
+      Check(a[i].state->LegalActions() == left->LegalActions());
+      const auto& data = testing::DuelFixtureBuilder::Data(*a[i].state);
+      const auto pos = [&](std::int16_t id) {
+        return data.materials[*game::ToMaterialIndex(
+            {game::MaterialKind::kBuilding, id})].position;
+      };
+      Check(remaining.erase({pos(25), pos(26), pos(78), pos(75), pos(87)}) == 1);
+    }
+    Check(seen_canonical);
+    Check(remaining.size() == expected.size() - limit);
+  }
+  Check(left->Serialize() == before);
 }
 
 void CheckResamplingBoundaries(const game::DuelState& state) {
@@ -428,6 +511,7 @@ void CheckCompleteGameBeliefs(
 int main() {
   const std::shared_ptr<const open_spiel::Game> game =
       open_spiel::LoadGame("seven_wonders_duel");
+  for (int viewer : {0, 1}) CheckMixedDraft(game, viewer);
   const std::unique_ptr<open_spiel::State> initial =
       game->NewInitialState();
   const auto& duel_initial =

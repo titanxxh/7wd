@@ -9,8 +9,8 @@ export const sessionContracts = Object.freeze({
 
 export const greedyPolicy = Object.freeze({
   id: 'greedy:v1',
-  policyId: '11771134370497660197',
-  policyHash: 'a35b785804e78525',
+  policyId: '7032185981609626786',
+  policyHash: '619757e46452cca2',
 });
 
 export const uniformPolicy = Object.freeze({
@@ -31,21 +31,21 @@ export const ppo50mPolicy = Object.freeze({
 
 export const oneStepPolicy = Object.freeze({
   id: 'one_step:v1',
-  policyId: '8575514777655236622',
-  policyHash: '770259415840d80e',
+  policyId: '717146317535304579',
+  policyHash: '09f3d0c6b4abdb83',
 });
 
 // S1 selection winner, identical to tools/ai/ladder/opponents.py tuned_opponent("s1").
 export const tunedGreedyS1Policy = Object.freeze({
   id: 'greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000',
-  policyId: '16891602072339161648',
-  policyHash: 'ea6b0696d9072230',
+  policyId: '694236439950804463',
+  policyHash: '09a26c5d296645ef',
 });
 
 export const strategistPolicy = Object.freeze({
   id: 'strategist:v1',
-  policyId: '6063967658392226130',
-  policyHash: '54278a74ffed0952',
+  policyId: '3838947507726238163',
+  policyHash: '3546ae6b2d64c1d3',
 });
 
 // ISMCTS L0–L3 are not offered: their development stopped on 2026-07-25
