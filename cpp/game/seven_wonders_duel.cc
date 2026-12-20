@@ -2841,6 +2841,10 @@ void ApplyConspiratorAction(
   AppendPublicAction(data, actor, action);
   if (canonical.kind ==
       generated::ActionKind::kChooseConspiratorPlaceInfluence) {
+    if (data.senate_reserve[actor] == 0) {
+      ContinuePending(data);
+      return;
+    }
     data.current = {NodeKind::kPlaceInfluence, actor, source};
     data.terminal = {TerminalReason::kNone, kInvalidPlayer};
     return;

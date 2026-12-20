@@ -730,6 +730,49 @@ void ConspiratorCanPlaceOrConspire() {
         duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
 }
 
+void ConspiratorWithoutReserveResumesThePendingTurn() {
+  using A = generated::ActionKind;
+  using M = duel::MaterialKind;
+  const auto game = open_spiel::LoadGame("seven_wonders_duel");
+  for (int actor : {0, 1}) {
+    for (bool extra_turn : {false, true}) {
+      auto builder = TurnBuilder(game, actor);
+      builder.SetPlacement({M::kBuilding, 81}, Draft(1))
+          .SetPlacement({M::kBuilding, 1}, {})
+          .SetPlacement({M::kConspiracy, 4},
+                        {duel::Zone::kDeck, 1, -1, duel::kKnownToNone, 0})
+          .SetSenate(actor, {3, 3, 3, 3, 0, 0}, 0);
+      if (extra_turn) PlaceDecree(builder, 16, 1, 1, true);
+      auto state = builder.BuildWithChanceLedger();
+      state->ApplyAction(Action(A::kConstructBuilding, {81}));
+      const auto choose = Action(A::kChooseConspiratorPlaceInfluence);
+      Check(state->LegalActions() == Sorted({choose, Action(A::kConspire)}));
+      CheckRejectedAtomically(*state, Action(A::kPlaceInfluence, {1}));
+      const auto before = testing::DuelFixtureBuilder::Data(*state);
+      Check(before.pending_turn == duel::PendingTurn{actor, extra_turn});
+      state->ApplyAction(choose);
+
+      const auto& after = testing::DuelFixtureBuilder::Data(*state);
+      const int next = extra_turn ? actor : 1 - actor;
+      Check(after.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, next});
+      Check(!after.pending_turn && after.pending.empty());
+      Check(after.senate_influence == before.senate_influence);
+      Check(after.senate_reserve == before.senate_reserve);
+      for (int viewer : {0, 1}) {
+        const auto& events = after.visible_history[viewer];
+        Check(events.size() == before.visible_history[viewer].size() + 1);
+        Check(events.back().actor == actor && events.back().action == choose);
+        const auto view = Json::parse(state->ObservationString(viewer));
+        Check(view.at("current").at(1) == next);
+        Check(view.at("pending_turn").is_null());
+      }
+      CheckRejectedAtomically(*state, Action(A::kSkipMoveInfluence));
+      CheckRejectedAtomically(*state, Action(A::kPlaceInfluence, {1}));
+      CheckLegalActionsExecutable(*state);
+    }
+  }
+}
+
 void ConspiracyRemnantKnowledgeSurvivesTheDraw() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
   auto builder = TurnBuilder(game, 0);
@@ -1446,6 +1489,7 @@ int main() {
   PrepareConspiracyUsesAnAvailableBuildingAndEndsTheTurn();
   PreparedConspiracyIdentityStaysPrivate();
   ConspiratorCanPlaceOrConspire();
+  ConspiratorWithoutReserveResumesThePendingTurn();
   ConspiracyRemnantKnowledgeSurvivesTheDraw();
   DeterministicConspiracyDrawPreservesPriorKnowledge();
   PrivateConspiracyChoiceBreaksTrackingUntilRevealed();
