@@ -999,17 +999,67 @@ test('Minerva may share the Conflict pawn current Military Track space', async (
   assert.equal(result.snapshot.globals.minerva_pawn_position, position);
 });
 
-async function militaryTokenInterruptionFixture() {
+async function militaryTokenInterruptionFixture(actor = 1, reserve = 12, start = 2) {
   const turn = await completeWonderDraft(7);
-  const building = Object.values(turn.gamedatas.buildings).find(candidate => candidate.military >= 2);
+  const building = Object.values(turn.gamedatas.buildings).find(candidate => candidate.military === 2);
   assert.ok(building);
   const fixture = withAvailableBuilding(turn, building.id);
-  fixture.snapshot.activePlayerId = 1;
-  fixture.snapshot.currentPlayerId = 1;
-  fixture.snapshot.globals.conflict_pawn_position = 2;
-  fixture.snapshot.globals.military_token3 = 2;
-  fixture.snapshot.players[1].player_coins = 100;
+  const { snapshot } = fixture;
+  snapshot.activePlayerId = actor;
+  snapshot.currentPlayerId = actor;
+  snapshot.globals.conflict_pawn_position = actor === 1 ? start : -start;
+  snapshot.globals[actor === 1 ? 'military_token3' : 'military_token2'] = 2;
+  snapshot.players[actor].player_coins = 100;
+  const cubes = snapshot.decks.influence_cube.filter(cube => cube.type === actor);
+  assert.equal(cubes.length, 12);
+  for (const cube of cubes.slice(reserve)) cube.location = 'chamber1';
   return takeAction(fixture, 'actionConstructBuilding', { buildingId: building.id });
+}
+
+for (const actor of [1, 2]) {
+  test(`small military token with no cubes continues the turn for player ${actor}`, async () => {
+    for (const start of [2, 1]) {
+      const result = await militaryTokenInterruptionFixture(actor, 0, start);
+      assert.equal(result.ok, true, result.error);
+      const { snapshot, notifications } = result;
+      assert.equal(result.gamedatas.gamestate.name, 'playerTurn');
+      assert.equal(snapshot.activePlayerId, 3 - actor);
+      assert.equal(snapshot.globals.conflict_pawn_position, (actor === 1 ? 1 : -1) * (start + 2));
+      assert.equal(snapshot.globals[actor === 1 ? 'military_token3' : 'military_token2'], 0);
+      assert.equal(snapshot.globals.optional_place_influence, 0);
+      assert.deepEqual(JSON.parse(snapshot.globalVarchars[36]), []);
+      assert.equal(notifications.filter(n => n.type === 'placeInfluence').length, 0);
+      assert.equal(notifications.filter(n => n.type === 'militaryMovement').length, start === 2 ? 1 : 0);
+      assert.equal(notifications.filter(n => n.message.includes('no more Influence cubes')).length, 1);
+      for (const viewerId of [1, 2]) {
+        const view = await callRuntime({ type: 'view', snapshot, viewerId });
+        assert.equal(view.ok, true, view.error);
+        assert.equal(view.gamedatas.gamestate.name, 'playerTurn');
+        assert.equal(view.gamedatas.senateSituation.chambers[1][actor], 12);
+      }
+      const rejected = await takeAction(result, 'actionPlaceInfluence', { chamber: 2 });
+      assert.equal(rejected.ok, false);
+      assert.deepEqual(rejected.snapshot, snapshot);
+      assert.deepEqual(rejected.notifications, []);
+    }
+  });
+
+  test(`small military token with one cube still requires placement for player ${actor}`, async () => {
+    const result = await militaryTokenInterruptionFixture(actor, 1);
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.snapshot.activePlayerId, actor);
+    assert.equal(result.gamedatas.gamestate.name, 'placeInfluence');
+    assert.equal(result.snapshot.globals.optional_place_influence, 0);
+    const skipped = await takeAction(result, 'actionSkipMoveInfluence', {});
+    assert.equal(skipped.ok, false);
+    assert.deepEqual(skipped.snapshot, result.snapshot);
+    assert.deepEqual(skipped.notifications, []);
+    const resumed = await takeAction(result, 'actionPlaceInfluence', { chamber: 1 });
+    assert.equal(resumed.ok, true, resumed.error);
+    assert.equal(resumed.snapshot.globals.conflict_pawn_position, actor === 1 ? 4 : -4);
+    assert.equal(resumed.snapshot.activePlayerId, 3 - actor);
+    assert.equal(resumed.notifications.filter(n => n.type === 'placeInfluence').length, 1);
+  });
 }
 
 test('Agora military movement pauses at a token and resumes after its effect', async () => {

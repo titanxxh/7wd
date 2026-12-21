@@ -151,11 +151,10 @@ trait SenateActionsTrait {
                     }
                     continue;
                 }
-                if ($nextState == self::INTERNAL_STATE_PLACE_INFLUENCE_FORCED_NAME) {
-                    $this->setGameStateValue(self::VALUE_OPTIONAL_PLACE_INFLUENCE, 0);
-                    $this->setGlobalVarcharValue(self::GLOBAL_VARCHAR_STATE_STACK, json_encode($stack));
-                    $this->gamestate->nextState(self::STATE_PLACE_INFLUENCE_NAME);
-                    return;
+                // A military token requires placement only when a cube is available.
+                $forcedPlacement = $nextState == self::INTERNAL_STATE_PLACE_INFLUENCE_FORCED_NAME;
+                if ($forcedPlacement) {
+                    $nextState = self::STATE_PLACE_INFLUENCE_NAME;
                 }
                 $shouldSkipMethod = "shouldSkip" . ucfirst($nextState);
                 if (method_exists($this, $shouldSkipMethod) &&
@@ -173,7 +172,7 @@ trait SenateActionsTrait {
                     }
                     else {
                         if ($nextState == self::STATE_PLACE_INFLUENCE_NAME) {
-                            $this->setGameStateValue(self::VALUE_OPTIONAL_PLACE_INFLUENCE, 1);
+                            $this->setGameStateValue(self::VALUE_OPTIONAL_PLACE_INFLUENCE, $forcedPlacement ? 0 : 1);
                         }
                         // Save the state stack first.
                         $this->setGlobalVarcharValue(self::GLOBAL_VARCHAR_STATE_STACK, json_encode($stack));
