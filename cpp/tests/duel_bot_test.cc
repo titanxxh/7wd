@@ -4018,8 +4018,10 @@ void CheckStrategistCoinTiers(
 // Resource denial: each resource the opponent neither produces nor buys at
 // a fixed price is worth 0.8, 0.6 and 0.2 by age for one printed unit and
 // half as much again for a second; an opponent's single unit leaves 0.3 of
-// that, two leave nothing (v8 had no denial). Nobody has coins and the one
-// card is free, so the economy term is production and denial alone.
+// that, two leave nothing (v8 had no denial). Each yellow card owned adds
+// 2.4, 1.6 and 0.6 by age for the coin it adds to every later discard (v11
+// had none). Nobody has coins and the one card is free, so the economy term
+// is production, denial and that discard value alone.
 void CheckStrategistResources(
     const std::shared_ptr<const open_spiel::Game>& game) {
   const duel::StrategistEvaluator evaluator;
@@ -4051,15 +4053,17 @@ void CheckStrategistResources(
   // A resource choice (yellow 40: clay, wood or stone) covers half a unit
   // of each and denies nothing: only printed production raises the
   // opponent's price.
-  CheckNear(economy(1, {40}, {}), 3 * 0.5 * 3.0);
+  CheckNear(economy(1, {40}, {}), 3 * 0.5 * 3.0 + 2.4);
+  CheckNear(economy(2, {40}, {}), 3 * 0.5 * 2.0 + 1.6);
+  CheckNear(economy(3, {40}, {}), 3 * 0.5 * 0.4 + 0.6);
   // Two clay against the opponent's one: the opponent's unit leaves 0.3 of
   // the need, and the mover's two leave the opponent nothing to deny.
   CheckNear(economy(2, {26}, {3}), 2.0 + 1.2 + 0.6 * 0.3 * 1.5 - 2.0);
   // An opponent buying clay at a fixed price (yellow 19, worth 1.0 to it
   // without clay production) is not denied.
-  CheckNear(economy(1, {3}, {19}), 3.0 - 1.0);
+  CheckNear(economy(1, {3}, {19}), 3.0 - 1.0 - 2.4);
   // Half a unit from the opponent's choice still leaves the whole need.
-  CheckNear(economy(1, {3}, {40}), 3.0 + 0.8 - 3 * 0.5 * 3.0);
+  CheckNear(economy(1, {3}, {40}), 3.0 + 0.8 - 3 * 0.5 * 3.0 - 2.4);
 }
 
 // A wonder's buildability fades by 0.1 per coin still missing, down to 0.3
@@ -4127,11 +4131,32 @@ void CheckStrategistSenate(
   };
   CheckNear(card_access(0), 0.35 * 0.9);
   CheckNear(card_access(2), 0.35 * 0.9 * 2);
+
+  // Decree 12 (counts as two more blue cards: two Senate actions without
+  // blue) in chamber 1: held by a single cube in Ages I and II, only half
+  // its extra action counts (v11: all of it).
+  const auto decree12 = [&](int age, std::uint8_t own) {
+    auto builder = TurnBuilder(game, 0, age);
+    builder.SetSenate(0, {own, 0, 0, 0, 0, 0}, 12 - own)
+        .SetSenate(1, {0, 0, 0, 0, 0, 0}, 12)
+        .SetPlacement(
+            {duel::MaterialKind::kDecree, 12},
+            {duel::Zone::kBoard, 11, -1, duel::kKnownToBoth,
+             static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)})
+        .SetPlacement({duel::MaterialKind::kBuilding, 74},
+                      age == 2 ? Draft(2, 5, 5) : Draft(3, 7, 6));
+    return EvaluateBothSides(evaluator, *builder.Build()).card_access;
+  };
+  CheckNear(decree12(2, 1), 0.35 * 0.9 * 1.5);
+  CheckNear(decree12(2, 2), 0.35 * 0.9 * 2);
+  CheckNear(decree12(3, 1), 0.35 * 0.9 * 2);
 }
 
 // Every conspiracy owned is worth 2.5 for good, triggered or not (v8:
 // nothing once triggered); an untriggered one adds its potential, at 0.6
-// until prepared. A conspirator card is worth 3.5 (v8: 2.5).
+// until prepared. A conspirator card is worth 3.5 (v8: 2.5). Without a
+// target yet, Expropriation, Swindle, Foreclosure and Sabotage keep 0.8,
+// 0.6 and 0.3 of their potential by age (v11: a flat 0.5 or 0.3).
 void CheckStrategistConspiracies(
     const std::shared_ptr<const open_spiel::Game>& game) {
   const duel::StrategistEvaluator evaluator;
@@ -4175,11 +4200,85 @@ void CheckStrategistConspiracies(
     CheckNear(conspiracy(builder), 2.5 + 1.5);
   }
 
+  {
+    // Expropriation (3, potential 2.5) against no blue card and Sabotage
+    // (16, potential 2.0) against no built wonder, unprepared.
+    constexpr std::array<double, 3> kShare{0.8, 0.6, 0.3};
+    for (int age = 1; age <= 3; ++age) {
+      for (const auto& [id, potential] :
+           {std::pair{3, 2.5}, std::pair{16, 2.0}}) {
+        auto builder = TurnBuilder(game, 0, age);
+        builder.SetPlacement(
+            {duel::MaterialKind::kConspiracy, static_cast<std::int16_t>(id)},
+            {duel::Zone::kPlayerArea, 1, 0, duel::KnownToPlayer(0), 0});
+        CheckNear(EvaluateBothSides(evaluator, *WithFreeCard(builder, age))
+                      .conspiracy,
+                  2.5 + 0.6 * potential * kShare[age - 1]);
+      }
+    }
+  }
+
   // The mover's only card, a free conspirator (81), is its card access.
   auto builder = TurnBuilder(game, 0, 2);
   builder.SetPlacement({duel::MaterialKind::kBuilding, 81}, Draft(2, 5, 5));
   CheckNear(EvaluateBothSides(evaluator, *builder.Build()).card_access,
             0.35 * 3.5);
+}
+
+// Curia Julia (13) triggers an owned unprepared conspiracy: its effect is
+// 2 plus the best such conspiracy's 0.4 x potential + 1, or plus 1 with none
+// owned (v11: a flat 5). Extortion (1, potential 6) raises it by 2.4; once
+// prepared, it no longer counts.
+void CheckStrategistCuriaJulia(
+    const std::shared_ptr<const open_spiel::Game>& game) {
+  const duel::StrategistEvaluator evaluator;
+  const auto wonders = [&](std::optional<duel::MaterialFlags> extortion) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetPlacement({duel::MaterialKind::kWonder, 13}, Owned(1, 0));
+    if (extortion) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kConspiracy, 1},
+          {duel::Zone::kPlayerArea, 1, 0, duel::KnownToPlayer(0), *extortion});
+    }
+    return EvaluateBothSides(evaluator, *WithFreeCard(builder, 2)).wonders;
+  };
+  const double none = wonders(std::nullopt);
+  CheckNear(wonders(0) - none, 2.4);
+  CheckNear(
+      wonders(static_cast<duel::MaterialFlags>(duel::MaterialFlag::kPrepared)),
+      none);
+  CheckNear(none, 3.0 + 0.6 * generated::kWonders[12].item.victory_points);
+}
+
+// Ra (12) takes the opponent's best unbuilt wonder: it is worth that
+// wonder's effect and 0.6 per victory point, plus 1.5 for a play-again
+// (v11: a flat 5), or 0.5 with nothing to take. The opponent cannot afford
+// the Pantheon, so the term is the mover's Ra alone, net of a quarter of its
+// cost.
+void CheckStrategistRa(const std::shared_ptr<const open_spiel::Game>& game) {
+  const duel::StrategistEvaluator evaluator;
+  const auto pantheon = [&](std::optional<int> wonder) {
+    auto builder = TurnBuilder(game, 0, 2);
+    builder.SetCoins(1, 0).SetPlacement(
+        {duel::MaterialKind::kDivinity, 12},
+        {duel::Zone::kPantheon, 1, -1, duel::kKnownToBoth,
+         static_cast<duel::MaterialFlags>(duel::MaterialFlag::kFaceUp)});
+    if (wonder) {
+      builder.SetPlacement(
+          {duel::MaterialKind::kWonder, static_cast<std::int16_t>(*wonder)},
+          Owned(1, 1));
+    }
+    return EvaluateBothSides(evaluator, *WithFreeCard(builder, 2)).pantheon;
+  };
+  const auto points = [](int wonder) {
+    return 0.6 * generated::kWonders[wonder - 1].item.victory_points;
+  };
+  // Ra's cost leaves nothing of 0.5: without a wonder to take, no value.
+  CheckNear(pantheon(std::nullopt), 0.0);
+  const double pyramids = pantheon(1);
+  Check(pyramids > 0);
+  CheckNear(pantheon(4) - pyramids, 6.0 + points(4) + 1.5 - points(1));
+  CheckNear(pantheon(10) - pyramids, points(10) + 1.5 - points(1));
 }
 
 // Military defence (v10). The military threat follows the attacker's push
@@ -4345,7 +4444,7 @@ void CheckStrategistBot(const duel::DuelState& turn,
                         const duel::DuelState& terminal) {
   duel::StrategistBot strategist;
   Check(duel::kStrategistToken == "strategist:v1");
-  Check(duel::StrategistPolicyHash() == "d4f42f90fc988a04");
+  Check(duel::StrategistPolicyHash() == "9c3304c33e33df49");
   Check(duel::StrategistPolicyId() != duel::GreedyPolicyId());
   Check(duel::StrategistPolicyId() != duel::OneStepPolicyId());
   CheckThrows([&] { static_cast<void>(strategist.Step(chance)); });
@@ -4743,11 +4842,11 @@ void CheckStrategistEndOfAgeSearch(
                                                {7401, 107, 106},
                                                {7402, 38, 123},
                                                {7402, 39, 123},
+                                               {7402, 41, 123},
                                                {7402, 43, 102},
                                                {7402, 44, 131},
                                                {7402, 116, 168},
-                                               {7402, 117, 82},
-                                               {7406, 34, 1394}}));
+                                               {7402, 117, 82}}));
   Check(capped == (std::vector<Pin>{{7403, 37, 94}}));
   Check(outside_rank == (std::vector<Pin>{{7404, 120, 158}}));
 }
@@ -4864,9 +4963,9 @@ void CheckStrategistEndOfAgeTotals(
     const auto totals =
         duel::StrategistEndOfAgeTotalsForTesting(*builder.Build());
     const std::vector<std::pair<open_spiel::Action, double>> pinned{
-        {73, 5.98},        {74, 100007.66},   {75, 5.98},
-        {164, 100005.68},  {165, 100006.42},  {166, 5.9},
-        {1085, 100002.32}, {1101, 100002.06}, {1117, 100006.2}};
+        {73, 5.98},        {74, 100008.26},   {75, 5.98},
+        {164, 100005.08},  {165, 100007.02},  {166, 5.9},
+        {1085, 100002.32}, {1101, 100002.66}, {1117, 100006.2}};
     Check(totals.has_value() && totals->size() == pinned.size());
     for (std::size_t index = 0; index < pinned.size(); ++index) {
       Check((*totals)[index].first == pinned[index].first);
@@ -5543,6 +5642,8 @@ int main(int argc, char **argv) {
   CheckStrategistWonderBuildability(game);
   CheckStrategistSenate(game);
   CheckStrategistConspiracies(game);
+  CheckStrategistCuriaJulia(game);
+  CheckStrategistRa(game);
   CheckStrategistMilitaryDefence(game);
   CheckStrategistThroughStartChoice(game);
   CheckStrategistEndOfAgeSearch(game);

@@ -26,7 +26,7 @@ struct StrategistRoutes {
 
 class StrategistEvaluator final : public DuelEvaluator {
  public:
-  static constexpr std::string_view kVersion = "strategist-eval:v11";
+  static constexpr std::string_view kVersion = "strategist-eval:v12";
 
   EvaluationBreakdown EvaluateState(const DuelState& state,
                                     Player player) const override;

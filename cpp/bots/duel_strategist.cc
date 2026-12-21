@@ -137,11 +137,19 @@ constexpr std::array<double, 16> kWonderEffect{{
     0.0,  // 10 Sphinx: VP and extra turn only
     3.5,  // 11 Appian Way: +3/-3 coins
     2.0,  // 12 Circus Maximus: shield (push source), destroy a grey card
-    5.0,  // 13 Curia Julia: free conspiracy trigger
+    5.0,  // 13 Curia Julia: for Ra; its owner uses CuriaJuliaEffect
     4.5,  // 14 Knossos: place and move influence
     2.5,  // 15 Sanctuary: Pantheon discount
     6.0,  // 16 Divine Theater: free divinity
 }};
+
+// Ages I and II: decree 12 held by a single cube grants half its extra
+// Senate actions (one opposing cube ties the chamber).
+constexpr double kDecreeHoldOneCube = 0.5;
+
+// Value per owned yellow card of the coin it adds to every later discard,
+// scaled by age in YellowDiscardValue.
+constexpr double kYellowDiscardScale = 2.0;
 
 // Lasting value of every conspiracy owned, triggered or not.
 constexpr double kConspiracyHeld = 2.5;
@@ -233,6 +241,10 @@ struct Facts {
   std::array<std::array<bool, 5>, 2> fixed_price{};
   std::array<int, 2> blue{};
   std::array<int, 2> senate_actions{};
+  // Senate actions without decree 12, and the share of decree 12's extra
+  // actions that counts (half while one opposing cube would tie its chamber).
+  std::array<int, 2> senate_actions_bare{};
+  std::array<double, 2> senate_hold{1.0, 1.0};
   std::array<int, 2> senators{};
   std::array<int, 2> oriented_conflict{};
   std::array<bool, 2> strategy{};
@@ -324,6 +336,16 @@ Facts CollectFacts(const DuelStateData& data, bool push_sources = true) {
         facts.blue[player] + (rules::ControlsDecree(data, player, 12) ? 2 : 0);
     facts.senate_actions[player] =
         senate_blue >= 4 ? 3 : senate_blue >= 2 ? 2 : 1;
+    facts.senate_actions_bare[player] =
+        facts.blue[player] >= 4 ? 3 : facts.blue[player] >= 2 ? 2 : 1;
+    facts.senate_hold[player] = 1.0;
+    if (facts.age <= 2 && rules::ControlsDecree(data, player, 12)) {
+      const int chamber =
+          data.materials[Material(MaterialKind::kDecree, 12)].position / 10;
+      const int lead = data.senate_influence[player][chamber - 1] -
+                       data.senate_influence[1 - player][chamber - 1];
+      if (lead == 1) facts.senate_hold[player] = kDecreeHoldOneCube;
+    }
     facts.oriented_conflict[player] =
         player == facts.start ? data.tracks.conflict_position
                               : -data.tracks.conflict_position;
@@ -665,16 +687,36 @@ PoliticalNeed PoliticalDistance(const DuelStateData& data, Player player) {
   return need;
 }
 
-double PoliticalThreat(const DuelStateData& data, const Facts& facts,
-                       Player player) {
+// The Senate actions a player can count on: decree 12's extra actions
+// weighted by how firmly its chamber is held.
+double SenateActions(const Facts& facts, Player player) {
+  const double hold = facts.senate_hold[player];
+  return hold * facts.senate_actions[player] +
+         (1.0 - hold) * facts.senate_actions_bare[player];
+}
+
+double PoliticalThreatWith(const DuelStateData& data, const Facts& facts,
+                           Player player, int actions) {
   PoliticalNeed need = PoliticalDistance(data, player);
   if (need.cubes == 0) return 1.0;
   if (facts.prepared_maneuver[player]) need.cubes = std::max(1, need.cubes - 2);
-  const int actions = facts.senate_actions[player];
   int turns = std::max((need.cubes + actions - 1) / actions, need.sections);
   if (data.senate_reserve[player] < need.cubes) ++turns;
   if (facts.politicians_in_pool == 0) turns += 2;
   return TurnThreat(turns, RemainingTurns(facts));
+}
+
+// A decree 12 held by one cube may be lost before it is used: the threat
+// mixes the paces with and without its extra actions.
+double PoliticalThreat(const DuelStateData& data, const Facts& facts,
+                       Player player) {
+  const double hold = facts.senate_hold[player];
+  const double held = PoliticalThreatWith(data, facts, player,
+                                          facts.senate_actions[player]);
+  if (hold == 1.0) return held;
+  return hold * held +
+         (1.0 - hold) * PoliticalThreatWith(data, facts, player,
+                                            facts.senate_actions_bare[player]);
 }
 
 // Blog: when ahead, defend against the sudden deaths; when behind, they are
@@ -797,9 +839,20 @@ double DenialValue(const Facts& facts, Player player) {
   return denial;
 }
 
+int CountOwnedType(const DuelStateData& data, Player player,
+                   BuildingType type);
+
+// Each yellow card raises every later discard by one coin (video 2.1:
+// discarding is the Age I coin source), most of all early in the game.
+double YellowDiscardValue(const Facts& facts) {
+  return kYellowDiscardScale * AgeValue({1.2, 0.8, 0.3}, facts.age);
+}
+
 double EconomyValue(const DuelStateData& data, const Facts& facts,
                     Player player) {
-  return CoinValue(facts.coins[player], facts.age) +
+  return YellowDiscardValue(facts) *
+             CountOwnedType(data, player, BuildingType::kYellow) +
+         CoinValue(facts.coins[player], facts.age) +
          ProductionValue(facts, player) + ChainValue(data, player) +
          AffordabilityValue(data, facts, player) + DenialValue(facts, player);
 }
@@ -847,6 +900,24 @@ bool HasExtraTurn(const DuelStateData& data, Player player, int wonder_id) {
          OwnedBy(data, Material(MaterialKind::kProgress, 9), player);
 }
 
+// Curia Julia triggers an owned unprepared conspiracy: worth the best one
+// owned (unprepared counts 0.6 of it; the trigger makes it whole and saves
+// the preparing turn). With none owned, one may still be drawn.
+double CuriaJuliaEffect(const DuelStateData& data, Player player) {
+  double best = 1.0;
+  for (int id = 1; id <= 16; ++id) {
+    const MaterialPlacement& placement =
+        data.materials[Material(MaterialKind::kConspiracy, id)];
+    if (placement.zone != Zone::kPlayerArea || placement.owner != player ||
+        HasFlag(placement, MaterialFlag::kTriggered) ||
+        HasFlag(placement, MaterialFlag::kPrepared)) {
+      continue;
+    }
+    best = std::max(best, 0.4 * kConspiracyValue[id - 1] + 1.0);
+  }
+  return 2.0 + best;
+}
+
 double WonderValue(const DuelStateData& data, const Facts& facts,
                    Player player) {
   const double limit = WonderLimitFactor(facts);
@@ -854,8 +925,10 @@ double WonderValue(const DuelStateData& data, const Facts& facts,
       OwnedBy(data, Material(MaterialKind::kProgress, 2), player);
   double value = 0;
   for (int id : facts.unbuilt_wonders[player]) {
-    double effect = kWonderEffect[id - 1] +
-                    0.6 * generated::kWonders[id - 1].item.victory_points;
+    const double printed =
+        id == 13 ? CuriaJuliaEffect(data, player) : kWonderEffect[id - 1];
+    double effect =
+        printed + 0.6 * generated::kWonders[id - 1].item.victory_points;
     if (id == 15 && facts.age >= 3) effect = 0.5;  // Sanctuary after Age II
     if (architecture) effect += 1.2;
     // Buildability fades by 0.1 per coin still missing, down to 0.3.
@@ -2666,7 +2739,7 @@ double PoliticsValue(const DuelStateData& data, const Facts& facts,
     }
   }
   // Senate power: future politicians place 1/2/3 cubes for 0-1/2-3/4+ blue.
-  value += 0.6 * (facts.senate_actions[player] - 1) *
+  value += 0.6 * (SenateActions(facts, player) - 1) *
            std::min(facts.politicians_in_pool, 6);
   return value;
 }
@@ -2700,8 +2773,20 @@ double DivinityValue(const DuelStateData& data, const Facts& facts,
     case 10: return 4.5;  // Anubis
     case 11:              // Isis
       return facts.unbuilt_wonders[player].empty() ? 1.0 : 3.5;
-    case 12:              // Ra (a stolen play-again counts as a flip)
-      return facts.unbuilt_wonders[other].empty() ? 0.5 : 5.0;
+    case 12: {            // Ra
+      if (facts.unbuilt_wonders[other].empty()) return 0.5;
+      // The best wonder Ra can take from the opponent (its effect and
+      // points), plus 1.5 for a stolen play-again.
+      double best = 0;
+      for (int wonder : facts.unbuilt_wonders[other]) {
+        const generated::WonderData& taken = generated::kWonders[wonder - 1];
+        double value =
+            kWonderEffect[wonder - 1] + 0.6 * taken.item.victory_points;
+        if (taken.extra_turn) value += 1.5;
+        best = std::max(best, value);
+      }
+      return best;
+    }
     case 13: return 4.0;  // Mars
     case 14: return 2.0;  // Minerva
     case 15: {            // Neptune
@@ -2743,6 +2828,12 @@ double PantheonValue(const DuelStateData& data, const Facts& facts,
   return value + weight * first_pick * (best + 0.3 * second);
 }
 
+// A conspiracy whose target the opponent does not have yet keeps a share of
+// its value by age: targets still appear in later ages.
+double NoTarget(double potential, const Facts& facts) {
+  return potential * AgeValue({0.8, 0.6, 0.3}, facts.age);
+}
+
 double ConspiracyValue(const DuelStateData& data, const Facts& facts,
                        Player player) {
   const Player other = 1 - player;
@@ -2766,11 +2857,11 @@ double ConspiracyValue(const DuelStateData& data, const Facts& facts,
         potential += 0.3 * ((facts.coins[other] + 1) / 2);
         break;
       case 3:
-        if (facts.blue[other] == 0) potential = 0.5;
+        if (facts.blue[other] == 0) potential = NoTarget(potential, facts);
         break;
       case 4:
         if (CountOwnedType(data, other, BuildingType::kYellow) == 0) {
-          potential = 0.5;
+          potential = NoTarget(potential, facts);
         }
         break;
       case 12: {
@@ -2787,11 +2878,13 @@ double ConspiracyValue(const DuelStateData& data, const Facts& facts,
         if (CountOwnedType(data, other, BuildingType::kBrown) +
                 CountOwnedType(data, other, BuildingType::kGrey) ==
             0) {
-          potential = 0.5;
+          potential = NoTarget(potential, facts);
         }
         break;
       case 16:
-        if (facts.built_wonders[other] == 0) potential = 0.3;
+        if (facts.built_wonders[other] == 0) {
+          potential = NoTarget(potential, facts);
+        }
         break;
       default:
         break;
@@ -2838,6 +2931,9 @@ double CardValue(const DuelStateData& data, const Facts& facts, Player player,
       rules::MinimumPayment(data, player, material);
   if (payment.coin_cost > facts.spendable[player]) return -1;
   double value = building.item.victory_points + building.item.coins / 3.0;
+  if (building.type == BuildingType::kYellow) {
+    value += YellowDiscardValue(facts);
+  }
   const int shields =
       building.item.military +
       (facts.strategy[player] && building.type == BuildingType::kRed ? 1 : 0);
@@ -2859,7 +2955,7 @@ double CardValue(const DuelStateData& data, const Facts& facts, Player player,
              CoverageValue(before, slot < 3, facts.age);
   }
   if (building.subtype == BuildingSubtype::kPolitician) {
-    value += 0.9 * facts.senate_actions[player];
+    value += 0.9 * SenateActions(facts, player);
   } else if (building.subtype == BuildingSubtype::kConspirator) {
     value += 3.5;
   }

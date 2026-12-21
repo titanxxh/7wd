@@ -99,7 +99,7 @@ test('AI catalog exposes every local opponent contract in menu order', () => {
   });
   // Identities observed from the C++ serve ready lines (strategist v11 included).
   assert.deepEqual(policyContract(strategistPolicy), {
-    id: 'strategist:v1', policyId: '15344942130117773828', policyHash: 'd4f42f90fc988a04',
+    id: 'strategist:v1', policyId: '11255345130337722185', policyHash: '9c3304c33e33df49',
   });
   assert.deepEqual(policyContract(tunedGreedyS1Policy), {
     id: 'greedy-tuned:v1:67,8000,6873,4,370,408,2022,2060,233,1,8000',
