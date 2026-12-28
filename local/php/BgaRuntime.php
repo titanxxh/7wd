@@ -728,6 +728,8 @@ final class BgaRuntime
         }
         if (is_null($candidates)) {
             LocalStore::load($snapshot);
+            // The acting player's private arguments name their conspiracies.
+            LocalStore::setCurrentPlayerId(LocalStore::activePlayerId());
             $state = (new LocalSevenWondersDuel())->gamestate->state();
             $possibleActions = $state['possibleactions'] ?? [];
             if (!is_array($possibleActions)) {

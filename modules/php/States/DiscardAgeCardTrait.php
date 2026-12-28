@@ -35,12 +35,15 @@ trait DiscardAgeCardTrait {
         $currentAge = $this->getGameStateValue(self::VALUE_CURRENT_AGE);
         $buildingCards = $this->buildingDeck->getCardsInLocation("age{$currentAge}", $location);
         $buildingCard = array_shift($buildingCards);
+        if ($buildingCard === null) {
+            throw new \BgaUserException(clienttranslate("The building you selected is not available."));
+        }
         $building = Building::get($buildingCard['id']);
         $building->checkBuildingAvailable(false);
         $buildingRowCol = Draftpool::getBuildingRowCol($currentAge, $building->id);
 
         $draftpool = Draftpool::get();
-        $tokens = null;
+        $tokens = [];
         if ($currentAge == 1) {
             $tokens = $draftpool['mythologyTokens'];
         }

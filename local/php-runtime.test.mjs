@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import test from 'node:test';
 
 import { playDeterministicGame, scenarioSeeds } from './auto-player.mjs';
@@ -1807,6 +1807,59 @@ test('Coercion rejects matching-color cards outside the two players cities', asy
   });
 
   assert.equal(result.ok, false);
+  assert.deepEqual(result.snapshot, snapshot);
+  assert.deepEqual(result.notifications, []);
+});
+
+function discardAgeCard(snapshot, location) {
+  // The runtime client accepts a successful exit even when PHP emits warnings.
+  const { status, stdout, stderr } = spawnSync('php', ['-d', 'display_errors=stderr', 'local/php/BgaRuntime.php'], {
+    encoding: 'utf8',
+    input: JSON.stringify({
+      type: 'action', snapshot, viewerId: snapshot.activePlayerId, rulesOnly: true,
+      action: 'actionDiscardAgeCard', data: { location },
+    }),
+  });
+  assert.equal(status, 0, stderr);
+  assert.equal(stderr, '');
+  return JSON.parse(stdout);
+}
+
+test('Zeus discards a card without warnings and collects only the current Age token', async () => {
+  const { snapshot } = await callRuntime({ type: 'bootstrap', seed: 3, rulesOnly: true });
+  snapshot.stateId = 55; // discardAgeCard
+  snapshot.globalVarchars[36] = JSON.stringify(['playerTurn']);
+  for (const [age, location, tokenTypes, next] of [
+    [1, 4, ['mythology'], 'chooseAndPlaceDivinity'],
+    [2, 7, ['offering'], 'playerTurn'],
+    [3, 0, [], 'playerTurn'],
+  ]) {
+    snapshot.globals.current_age = age;
+    const target = snapshot.decks.building.find(card =>
+      card.location === `age${age}` && card.location_arg === location);
+    assert.ok(target);
+    const result = discardAgeCard(snapshot, location);
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.snapshot.decks.building.find(card => card.id === target.id).location, 'discard');
+    const taken = result.notifications.filter(n => n.type === 'takeToken');
+    assert.deepEqual(taken.map(n => n.args.type), tokenTypes);
+    assert.equal(result.gamedatas.gamestate.name, next);
+    if (age === 3) {
+      assert.deepEqual(result.snapshot.decks.mythology_token, snapshot.decks.mythology_token);
+      assert.deepEqual(result.snapshot.decks.offering_token, snapshot.decks.offering_token);
+    }
+  }
+});
+
+test('Zeus rejects an empty card position without a warning or a partial discard', async () => {
+  const { snapshot } = await callRuntime({ type: 'bootstrap', seed: 3, rulesOnly: true });
+  snapshot.stateId = 55;
+  snapshot.globals.current_age = 3;
+  const card = snapshot.decks.building.find(item => item.location === 'age3' && item.location_arg === 0);
+  card.location = 'discard';
+  const result = discardAgeCard(snapshot, 0);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /building you selected is not available/);
   assert.deepEqual(result.snapshot, snapshot);
   assert.deepEqual(result.notifications, []);
 });
