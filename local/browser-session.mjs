@@ -103,6 +103,24 @@ export function createBrowserSession({
     if (lifecycle.active !== true) throw new Error('AI session is no longer active');
   }
 
+  // A step from its first request to the rebuilt table. The lifecycle holds it
+  // because every rebuild creates a new session object.
+  function beginStep() {
+    let finish;
+    const step = new Promise(resolve => finish = resolve);
+    lifecycle.step = step;
+    return () => {
+      if (lifecycle.step === step) lifecycle.step = null;
+      finish();
+    };
+  }
+
+  // Resolves once no step is being applied. An AI that is only thinking does
+  // not count: its answer is ignored after dispose().
+  async function settle() {
+    while (lifecycle.step) await lifecycle.step;
+  }
+
   function assertBaseline(baseline) {
     assertActive();
     if (currentSession.sessionId !== baseline.sessionId
@@ -129,7 +147,7 @@ export function createBrowserSession({
     failure?.call(context, true, message, 'local');
   }
 
-  async function commit(result, canonicalActions, aiDecisions, baseline) {
+  async function commit(result, canonicalActions, aiDecisions, baseline, onAccepted = null) {
     if (!result.ok) throw new Error(result.error ?? 'Local action failed');
     assertBaseline(baseline);
     const viewerId = currentSession.humanSeat + 1;
@@ -145,6 +163,14 @@ export function createBrowserSession({
     currentSession = nextSession;
     try {
       onCommitted?.(nextSession);
+    } catch (error) {
+      onNotificationError?.(error);
+    }
+    // As on BGA, the request's callback runs before its notifications and the
+    // next state. It clears the finished state's controls by element ID, so
+    // after the rebuild it would clear those of the new state instead.
+    try {
+      onAccepted?.();
     } catch (error) {
       onNotificationError?.(error);
     }
@@ -173,6 +199,7 @@ export function createBrowserSession({
       if (pendingAction || currentSession.snapshot.activePlayerId !== currentSession.humanSeat + 1) return;
 
       pendingAction = true;
+      const finishStep = beginStep();
       let continueWithAi = false;
       let paymentOpen = false;
       let paymentSaved = false;
@@ -230,12 +257,13 @@ export function createBrowserSession({
             || canonicalActions.some((value, index) => value !== expectedActions[index])) {
           throw new Error('Local action canonical history is invalid');
         }
-        await commit(result, canonicalActions, 0, baseline);
+        await commit(result, canonicalActions, 0, baseline, () => {
+          success?.call(context, { ok: true, local: true, action });
+        });
         paymentSaved = true;
         assertActive();
         continueWithAi = !terminal
           && currentSession.snapshot.activePlayerId !== currentSession.humanSeat + 1;
-        success?.call(context, { ok: true, local: true, action });
       } catch (error) {
         fail(error, context, failure);
       } finally {
@@ -246,6 +274,7 @@ export function createBrowserSession({
           finishPayment(paymentSymbol, saved);
         }
         pendingAction = false;
+        finishStep();
       }
       if (continueWithAi) await playAiTurn();
     };
@@ -340,7 +369,12 @@ export function createBrowserSession({
             result.error ?? 'Local action failed',
           );
         }
-        await commit(result, canonicalActions, canonicalActions.length, baseline);
+        const finishStep = beginStep();
+        try {
+          await commit(result, canonicalActions, canonicalActions.length, baseline);
+        } finally {
+          finishStep();
+        }
         clearAiPause();
         attempt = null;
         acted = true;
@@ -398,5 +432,6 @@ export function createBrowserSession({
     install,
     playAiTurn,
     retryAiTurn,
+    settle,
   };
 }

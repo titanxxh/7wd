@@ -9,6 +9,7 @@
 //   node local/local-play-e2e.mjs position    --base URL --out FILE --position FILE
 //   node local/local-play-e2e.mjs bga-replay  --base URL --out FILE --table ID
 //   node local/local-play-e2e.mjs fork        --base URL --out FILE [--via button|continue]
+//   node local/local-play-e2e.mjs undo        --base URL --out FILE [--policy ID]
 //
 // Run it against an isolated server (for example a separate compose project
 // with its own LOCAL_PLAY_DATA). It starts new matches and writes archives,
@@ -900,6 +901,74 @@ async function forkViaContinue({ pageA, pageB, matchId, stateA, archivedB, moveA
   };
 }
 
+// Undo takes back the last human move and the AI's replies, twice in a row and
+// while the AI is thinking; a second browser that still holds the undone
+// steps follows the match after a reload.
+async function runUndo(policyId) {
+  const browser = await openBrowser();
+  try {
+    const contextA = await browser.newContext();
+    const pageA = await openPage(contextA);
+    let state = await startMatch(pageA, policyId);
+    const trace = [];
+    const positions = [];
+    for (let turn = 0; turn < 5; turn += 1) {
+      state = await waitForHumanTurn(pageA);
+      positions.push(state);
+      await humanMove(pageA, trace);
+    }
+    state = await waitForHumanTurn(pageA);
+    await waitArchived(pageA, state.revision);
+    const played = state;
+
+    const contextB = await browser.newContext({ storageState: await contextA.storageState() });
+    const pageB = await openPage(contextB);
+    assert.equal((await waitForHumanTurn(pageB)).sessionId, played.sessionId);
+
+    const undo = async expected => {
+      const from = (await tableState(pageA)).sessionId;
+      const started = Date.now();
+      await pageA.click('#local-undo');
+      const undone = await waitFor(async () => {
+        const current = await tableState(pageA);
+        const enabled = await pageA.evaluate(() => !document.getElementById('local-undo').disabled);
+        return current.sessionId !== from && !current.busy && enabled ? current : null;
+      }, 'the undone position', 120000);
+      assert.equal(undone.revision, expected.revision);
+      assert.equal(undone.state, expected.state);
+      assert.equal(undone.error, '');
+      assert.equal(undone.activePlayerId, undone.humanSeat + 1);
+      await waitArchived(pageA, undone.revision);
+      return { sessionId: undone.sessionId, revision: undone.revision, seconds: (Date.now() - started) / 1000 };
+    };
+    const first = await undo(positions[4]);
+    const second = await undo(positions[3]);
+    await shot(pageA, 'after-undo');
+
+    await pageB.reload();
+    await pageB.evaluate(() => window.localSevenWondersDuelReady);
+    const followed = await waitForHumanTurn(pageB);
+    assert.equal(followed.sessionId, second.sessionId);
+    assert.equal(followed.revision, second.revision);
+
+    // Undo right after a move, before or during the AI's reply.
+    await humanMove(pageA, []);
+    const whileBusy = await undo(positions[3]);
+    // The table is still playable.
+    await humanMove(pageA, []);
+    const last = await waitForHumanTurn(pageA);
+    await waitArchived(pageA, last.revision);
+    const listed = (await fetchJson(pageA, '/local/matches')).body.matches.map(match => match.matchId);
+    assert.ok(listed.includes(last.sessionId));
+    for (const old of [played.sessionId, first.sessionId, second.sessionId]) assert.ok(!listed.includes(old));
+    assert.deepEqual(pageA.errors, []);
+    assert.deepEqual(pageB.errors, []);
+    return { policy: policyId, played: played.sessionId, playedRevision: played.revision, first, second, whileBusy, lastRevision: last.revision };
+  } finally {
+    await browser.close();
+  }
+}
+
 // The original BGA replay viewer still opens a capture by table ID (served
 // from LOCAL_PLAY_BGA_REPLAYS) and from a file.
 async function runBgaReplay(tableId) {
@@ -955,6 +1024,7 @@ else if (command === 'replay') result = await runReplay(option('match'));
 else if (command === 'continue') result = await runContinue(option('match'));
 else if (command === 'slow') result = await runSlow();
 else if (command === 'fork') result = await runFork(option('via', 'button'));
+else if (command === 'undo') result = await runUndo(option('policy', 'greedy:v1'));
 else if (command === 'position') result = await runPosition(option('position'));
 else if (command === 'bga-replay') result = await runBgaReplay(option('table'));
 else throw new Error(`Unknown command ${command}`);

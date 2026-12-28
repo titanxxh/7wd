@@ -879,7 +879,7 @@ export async function runAiFirstTurnSmoke() {
         '/sevenwondersduel/sevenwondersduel/' + action + '.html',
         data,
         game,
-        resolve,
+        () => window.localSevenWondersDuelSession.settle().then(resolve),
         (_isError, message) => reject(new Error(message)),
       );
     }))(${JSON.stringify(rollbackChoice)})`);
@@ -1074,7 +1074,7 @@ async function performAction(client, action, data, responseIndex) {
       \`/sevenwondersduel/sevenwondersduel/\${action}.html\`,
       data,
       game,
-      resolve,
+      () => window.localSevenWondersDuelSession.settle().then(resolve),
       (_isError, message) => reject(new Error(message)),
     );
   }))(${request})`);

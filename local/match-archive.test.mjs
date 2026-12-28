@@ -200,6 +200,63 @@ test('a save that diverges from the archive is a conflict, never dropped as stal
   assert.equal(await readFile(path, 'utf8'), before);
 });
 
+test('undo continues the match under a new ID and keeps the undone line', async t => {
+  const match = await getFullMatch();
+  const { archive } = await archiveIn(t);
+  // A position after an AI reply, so the undo also takes back AI steps.
+  const revision = match.steps.findIndex((step, index) => index > 12
+    && step.actorSeat === match.humanSeat && match.steps[index - 1].actorSeat !== match.humanSeat);
+  const target = match.steps.slice(0, revision).findLastIndex(step => step.actorSeat === match.humanSeat);
+  assert.ok(target > 0 && target < revision - 1);
+  await archive.save(matchId, { session: await sessionAt(match, target) });
+  const createdAt = (await archive.get(matchId)).createdAt;
+
+  // The current step was not archived yet: the undo stores it first.
+  const session = await sessionAt(match, revision);
+  const undone = await archive.undo(matchId, { session });
+  const next = undone.session.sessionId;
+  assert.notEqual(next, matchId);
+  assert.deepEqual(undone.session, { ...(await sessionAt(match, target)), sessionId: next });
+  const record = await archive.get(next);
+  assert.equal(record.undoneFrom, matchId);
+  assert.equal(record.createdAt, createdAt);
+  assert.deepEqual(record.session, undone.session);
+
+  const old = await archive.get(matchId);
+  assert.equal(old.supersededBy, next);
+  assert.deepEqual(old.session, session);
+  assert.deepEqual((await archive.list()).matches.map(entry => entry.matchId), [next]);
+
+  // An old tab: its known steps are still accepted as saved, new ones are a
+  // conflict it can keep as a new match, and it cannot undo a second time.
+  assert.equal((await archive.save(matchId, { session })).unchanged, true);
+  await assert.rejects(archive.save(matchId, { session: await sessionAt(match, revision + 1) }),
+    error => error.status === 409 && error.code === 'conflict');
+  await assert.rejects(archive.undo(matchId, { session }), error => error.code === 'conflict');
+  assert.deepEqual((await archive.get(matchId)).session, session);
+
+  // The same moves can be played again in the new match.
+  const again = { ...session, sessionId: next };
+  assert.equal((await archive.save(next, { session: again })).summary.revision, revision);
+});
+
+test('undo of a finished match keeps the result; without a human move it is refused', async t => {
+  const match = await getFullMatch();
+  const { archive } = await archiveIn(t);
+  const session = await sessionAt(match, match.steps.length);
+  const undone = await archive.undo(matchId, { session });
+  assert.equal(undone.summary.status, 'in_progress');
+  const listed = (await archive.list()).matches;
+  assert.equal(listed.length, 2);
+  assert.equal(listed.find(entry => entry.matchId === matchId).status, 'finished');
+
+  const openingId = '0b7f3c1e-6a52-4f19-9d3e-2c5a8e4b1f01';
+  const opening = { ...(await sessionAt(match, 0)), sessionId: openingId };
+  await assert.rejects(archive.undo(openingId, { session: opening }),
+    error => error.status === 409 && error.code === 'nothing_to_undo');
+  assert.equal((await archive.get(openingId)).supersededBy, undefined);
+});
+
 test('concurrent saves of one match serialize and keep the newest revision', async t => {
   const match = await getFullMatch();
   const { archive } = await archiveIn(t);

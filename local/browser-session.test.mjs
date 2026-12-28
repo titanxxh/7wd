@@ -168,12 +168,12 @@ test('successful human actions persist before notifications and keep the human v
     'runtime:action',
     'runtime:view',
     'persist',
+    'success',
     'log:First move',
     'notif:first',
     'log:Second move',
     'notif:second',
     'rebuild',
-    'success',
   ]);
   assert.deepEqual(stored, [{
     key: aiSessionStorageKey,
@@ -375,6 +375,83 @@ test('notification animation errors do not block the canonical rebuild', async (
     'rebuild',
   ]);
   assert.equal(session.getSnapshot(), newSnapshot);
+});
+
+test('a success callback cannot hide the controls of the next state', async () => {
+  // Turn of Events: the first discard's callback resets the Skip button by
+  // element ID, and entering the second round shows it.
+  const oldSnapshot = { activePlayerId: 1, chance: { cursor: 0, tape: [] } };
+  const newSnapshot = { activePlayerId: 1, marker: 'round 2', chance: { cursor: 0, tape: [] } };
+  let skipDisplay = 'none';
+  const errors = [];
+  const game = { ajaxcall() {} };
+  const session = createBrowserSession({
+    game,
+    session: aiSession(oldSnapshot),
+    storage: null,
+    onNotificationError(error) { errors.push(error.message); },
+    async callRuntime(request) {
+      return request.type === 'action'
+        ? { ok: true, snapshot: newSnapshot, canonicalAction: 'discard_available_card(buildingId=39)', notifications: [] }
+        : { ok: true, snapshot: newSnapshot, gamedatas: { gamestate: { name: 'discardAvailableCard' } } };
+    },
+    async rebuild() { skipDisplay = 'block'; },
+  });
+  session.install();
+  await game.ajaxcall(
+    '/sevenwondersduel/sevenwondersduel/actionDiscardAvailableCard.html',
+    { buildingId: 39 },
+    {},
+    () => {
+      skipDisplay = '';
+      throw new Error('callback failed');
+    },
+  );
+  assert.equal(skipDisplay, 'block');
+  assert.deepEqual(errors, ['callback failed']);
+  assert.equal(session.getSnapshot(), newSnapshot);
+});
+
+test('settle waits for a step being applied but not for a thinking AI', async () => {
+  const human = { activePlayerId: 1, chance: { cursor: 0, tape: [] } };
+  const ai = { activePlayerId: 2, chance: { cursor: 0, tape: [] } };
+  let releaseRebuild;
+  const rebuilding = new Promise(resolve => releaseRebuild = resolve);
+  let releaseAi;
+  const thinking = new Promise(resolve => releaseAi = resolve);
+  let runtimeCalls = 0;
+  const game = { ajaxcall() {} };
+  const session = createBrowserSession({
+    game,
+    session: aiSession(human),
+    storage: null,
+    callAi: () => thinking,
+    async callRuntime(request) {
+      runtimeCalls += 1;
+      return request.type === 'action'
+        ? { ok: true, snapshot: ai, canonicalAction: 'select_wonder(wonderId=1)', notifications: [] }
+        : { ok: true, snapshot: ai, gamedatas: { gamestate: { name: 'selectWonder' } } };
+    },
+    rebuild: () => rebuilding,
+  });
+  session.install();
+  await session.settle();
+  const move = game.ajaxcall('/sevenwondersduel/sevenwondersduel/actionSelectWonder.html', { wonderId: 1 });
+  let settled = false;
+  const settling = session.settle().then(() => settled = true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(settled, false);
+  releaseRebuild();
+  await settling;
+  assert.equal(session.getSession().revision, 1);
+
+  // The undo disposes the session; the late AI answer must not be applied.
+  session.dispose();
+  const before = runtimeCalls;
+  releaseAi({ ok: true });
+  await move;
+  assert.equal(runtimeCalls, before);
+  assert.equal(session.getSession().revision, 1);
 });
 
 test('local actions are locked until the pending request settles', async () => {

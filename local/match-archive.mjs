@@ -10,6 +10,10 @@
 // archive); a save whose history diverges is a conflict that the browser keeps
 // until it is resolved, so an old tab or browser can neither erase moves nor
 // have its own moves dropped.
+//
+// Undo follows the same rule. The match continues under a new match ID from
+// before the last human step; the old record keeps every step and names its
+// successor in `supersededBy`, so other browsers can follow it.
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -254,88 +258,146 @@ export function createMatchArchive({
             `This browser's moves diverge from the saved match (saved at step ${stored.revision})`,
             { storedRevision: stored.revision });
         }
+        if (stored.supersededBy) {
+          throw new MatchArchiveError(409, 'conflict',
+            `Steps of this match were undone; it continues as match ${stored.supersededBy}`,
+            { storedRevision: stored.revision });
+        }
       }
+      const record = await writeSession(session, policy, stored);
+      return { ok: true, unchanged: false, summary: summary(record) };
+    });
+  }
 
+  // Replays the session, then writes it as the match's record. `stored` is the
+  // record it continues: the match's own, or the one an undo starts from.
+  async function writeSession(session, policy, stored, extra = {}) {
+    const matchId = session.sessionId;
+    const view = await callRuntime({
+      type: 'replay',
+      rootSeed: session.rootSeed,
+      canonicalHistory: session.canonicalHistory,
+      viewerId: session.humanSeat + 1,
+      rulesOnly: true,
+    });
+    if (!view?.ok || !sameJson(view.snapshot, session.snapshot)) {
+      throw new MatchArchiveError(422, 'replay_mismatch',
+        `PHP replay does not reproduce the saved table${view?.error ? `: ${view.error}` : ''}`);
+    }
+    const replayed = await replaySteps(session);
+    if (replayed.length !== session.revision) {
+      throw new MatchArchiveError(422, 'replay_mismatch', 'Replayed step count does not match the revision');
+    }
+    const timestamp = now();
+    let historyIndex = 0;
+    const steps = replayed.map((step, index) => {
+      const canonicalActions = session.canonicalHistory.slice(historyIndex, historyIndex + step.actionCount);
+      historyIndex += step.actionCount;
+      const previous = stored?.steps?.[index];
+      return {
+        step: index + 1,
+        actor: step.actorId === session.humanSeat + 1 ? 'human' : 'ai',
+        seat: step.actorId - 1,
+        playerId: step.actorId,
+        canonicalActions,
+        // When the archive first stored this step. A step saved after an
+        // outage shares the time of the save that delivered it.
+        archivedAt: previous && sameJson(previous.canonicalActions, canonicalActions)
+          ? previous.archivedAt
+          : timestamp,
+      };
+    });
+    const aiDecisions = steps
+      .filter(step => step.actor === 'ai')
+      .reduce((total, step) => total + step.canonicalActions.length, 0);
+    if (aiDecisions !== session.nextAiDecisionIndex) {
+      throw new MatchArchiveError(422, 'replay_mismatch', 'AI decision count does not match the replay');
+    }
+    const terminal = terminalFrom(view, session.humanSeat);
+    const description = policy ? describePolicy(policy) : { label: session.ai.id };
+    const record = {
+      format: matchArchiveFormat,
+      formatVersion: matchArchiveFormatVersion,
+      matchId,
+      createdAt: stored?.createdAt ?? timestamp,
+      updatedAt: timestamp,
+      status: terminal ? 'finished' : 'in_progress',
+      rulesets: ['base', 'pantheon', 'agora'],
+      rootSeed: session.rootSeed,
+      humanSeat: session.humanSeat,
+      seats: [0, 1].map(seat => ({
+        seat,
+        playerId: seat + 1,
+        controller: seat === session.humanSeat ? 'human' : 'ai',
+      })),
+      // The identity seen when the match opened is kept; fields that were
+      // not known yet (for example before a policy preflight) are added.
+      ai: {
+        ...session.ai,
+        ...description,
+        ...(stored?.ai ?? {}),
+        id: session.ai.id,
+      },
+      contracts: session.contracts,
+      revision: session.revision,
+      nextAiDecisionIndex: session.nextAiDecisionIndex,
+      canonicalHistory: session.canonicalHistory,
+      steps,
+      chance: {
+        tape: session.snapshot.chance.tape,
+        cursor: session.snapshot.chance.cursor,
+        invocations: session.snapshot.chance.invocations,
+      },
+      terminal,
+      ...extra,
+      session,
+    };
+    await writeAtomic(matchId, record);
+    return record;
+  }
+
+  // Take back the last human step and every AI step after it. The browser
+  // sends its current session, so a step that was not archived yet is kept too.
+  async function undo(matchId, body) {
+    await save(matchId, body);
+    return withLock(matchId, async () => {
+      const source = await read(matchId);
+      if (!source || source.supersededBy || source.revision !== body.session.revision) {
+        throw new MatchArchiveError(409, 'conflict', 'The saved match changed before the undo');
+      }
+      const revision = source.steps.findLastIndex(step => step.actor === 'human');
+      if (revision < 0) {
+        throw new MatchArchiveError(409, 'nothing_to_undo', 'You have not made a move to undo');
+      }
+      const kept = source.steps.slice(0, revision);
+      const canonicalHistory = kept.flatMap(step => step.canonicalActions);
       const view = await callRuntime({
         type: 'replay',
-        rootSeed: session.rootSeed,
-        canonicalHistory: session.canonicalHistory,
-        viewerId: session.humanSeat + 1,
+        rootSeed: source.rootSeed,
+        canonicalHistory,
+        viewerId: source.humanSeat + 1,
         rulesOnly: true,
       });
-      if (!view?.ok || !sameJson(view.snapshot, session.snapshot)) {
-        throw new MatchArchiveError(422, 'replay_mismatch',
-          `PHP replay does not reproduce the saved table${view?.error ? `: ${view.error}` : ''}`);
+      if (!view?.ok) {
+        throw new MatchArchiveError(422, 'replay_failed', `PHP replay rejected the undo: ${view?.error ?? 'unknown error'}`);
       }
-      const replayed = await replaySteps(session);
-      if (replayed.length !== session.revision) {
-        throw new MatchArchiveError(422, 'replay_mismatch', 'Replayed step count does not match the revision');
-      }
-      const timestamp = now();
-      let historyIndex = 0;
-      const steps = replayed.map((step, index) => {
-        const canonicalActions = session.canonicalHistory.slice(historyIndex, historyIndex + step.actionCount);
-        historyIndex += step.actionCount;
-        const previous = stored?.steps?.[index];
-        return {
-          step: index + 1,
-          actor: step.actorId === session.humanSeat + 1 ? 'human' : 'ai',
-          seat: step.actorId - 1,
-          playerId: step.actorId,
-          canonicalActions,
-          // When the archive first stored this step. A step saved after an
-          // outage shares the time of the save that delivered it.
-          archivedAt: previous && sameJson(previous.canonicalActions, canonicalActions)
-            ? previous.archivedAt
-            : timestamp,
-        };
-      });
-      const aiDecisions = steps
-        .filter(step => step.actor === 'ai')
-        .reduce((total, step) => total + step.canonicalActions.length, 0);
-      if (aiDecisions !== session.nextAiDecisionIndex) {
-        throw new MatchArchiveError(422, 'replay_mismatch', 'AI decision count does not match the replay');
-      }
-      const terminal = terminalFrom(view, session.humanSeat);
-      const description = policy ? describePolicy(policy) : { label: session.ai.id };
-      const record = {
-        format: matchArchiveFormat,
-        formatVersion: matchArchiveFormatVersion,
-        matchId,
-        createdAt: stored?.createdAt ?? timestamp,
-        updatedAt: timestamp,
-        status: terminal ? 'finished' : 'in_progress',
-        rulesets: ['base', 'pantheon', 'agora'],
-        rootSeed: session.rootSeed,
-        humanSeat: session.humanSeat,
-        seats: [0, 1].map(seat => ({
-          seat,
-          playerId: seat + 1,
-          controller: seat === session.humanSeat ? 'human' : 'ai',
-        })),
-        // The identity seen when the match opened is kept; fields that were
-        // not known yet (for example before a policy preflight) are added.
-        ai: {
-          ...session.ai,
-          ...description,
-          ...(stored?.ai ?? {}),
-          id: session.ai.id,
-        },
-        contracts: session.contracts,
-        revision: session.revision,
-        nextAiDecisionIndex: session.nextAiDecisionIndex,
-        canonicalHistory: session.canonicalHistory,
-        steps,
-        chance: {
-          tape: session.snapshot.chance.tape,
-          cursor: session.snapshot.chance.cursor,
-          invocations: session.snapshot.chance.invocations,
-        },
-        terminal,
-        session,
+      const session = {
+        ...source.session,
+        sessionId: randomUUID(),
+        revision,
+        nextAiDecisionIndex: kept
+          .filter(step => step.actor === 'ai')
+          .reduce((total, step) => total + step.canonicalActions.length, 0),
+        canonicalHistory,
+        snapshot: view.snapshot,
       };
-      await writeAtomic(matchId, record);
-      return { ok: true, unchanged: false, summary: summary(record) };
+      const policy = policies.find(candidate => sameJson(policyContract(candidate), session.ai));
+      const record = await writeSession(session, policy, source, { undoneFrom: matchId });
+      // A finished match stays in the history as a result of its own.
+      if (source.status === 'in_progress') {
+        await writeAtomic(matchId, { ...source, supersededBy: session.sessionId });
+      }
+      return { ok: true, session, summary: summary(record) };
     });
   }
 
@@ -348,7 +410,7 @@ export function createMatchArchive({
       const matchId = name.slice(0, -5);
       try {
         const record = await read(matchId);
-        if (record) records.push(summary(record));
+        if (record && !record.supersededBy) records.push(summary(record));
       } catch (error) {
         errors.push({ matchId, error: error.message });
       }
@@ -416,5 +478,5 @@ export function createMatchArchive({
     return frameCache.get(key);
   }
 
-  return { directory: matchesDirectory, save, list, get, frames };
+  return { directory: matchesDirectory, save, undo, list, get, frames };
 }

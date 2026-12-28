@@ -86,7 +86,7 @@ export function actorSidecarPath(actorPath, suffix) {
 export function matchArchiveRoute(requestTarget) {
   const pathname = requestPath(requestTarget);
   if (pathname === '/local/matches') return { kind: 'list' };
-  const match = pathname?.match(/^\/local\/matches\/([0-9a-f-]{36})(?:\/(replay|export))?$/);
+  const match = pathname?.match(/^\/local\/matches\/([0-9a-f-]{36})(?:\/(replay|export|undo))?$/);
   if (!match) return null;
   return { kind: match[2] ?? 'record', matchId: match[1] };
 }
@@ -346,8 +346,19 @@ function serveMatchArchive(request, response, route, archive) {
       .catch(fail);
     return;
   }
-  if (request.method !== 'GET') {
-    send(response, 405, 'Method Not Allowed', { allow: route.kind === 'record' ? 'GET, PUT' : 'GET' });
+  if (route.kind === 'undo' && request.method === 'POST') {
+    readJsonBody(request)
+      .catch(error => {
+        throw new MatchArchiveError(400, 'invalid_request', error.message);
+      })
+      .then(body => archive.undo(route.matchId, body))
+      .then(result => sendJson(request, response, 200, result))
+      .catch(fail);
+    return;
+  }
+  if (route.kind === 'undo' || request.method !== 'GET') {
+    const allow = { record: 'GET, PUT', undo: 'POST' }[route.kind] ?? 'GET';
+    send(response, 405, 'Method Not Allowed', { allow });
     return;
   }
   const task = route.kind === 'list'

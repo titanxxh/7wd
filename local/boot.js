@@ -18,6 +18,7 @@ import {
 import { createMatchArchiveClient, historyExtends } from './match-archive-client.mjs';
 
 const errorPanel = document.getElementById('local-runtime-error');
+const undoButton = document.getElementById('local-undo');
 const newGameButton = document.getElementById('local-new-game');
 const openReplayButton = document.getElementById('local-open-replay');
 const setupOpenReplayButton = document.getElementById('local-ai-open-replay');
@@ -54,6 +55,7 @@ new ResizeObserver(() => {
 }).observe(gameLogEntries);
 let playArea = document.getElementById('game_play_area');
 let productionWindowListeners = [];
+let undoing = false;
 let replacementBaseline = null;
 let pausedSession = null;
 let activeReplay = null;
@@ -161,6 +163,77 @@ async function saveLiveMatchAsNew() {
 archiveForkButton.addEventListener('click', () => {
   saveLiveMatchAsNew().catch(showError);
 });
+
+function updateUndoButton() {
+  const session = window.localSevenWondersDuelSession?.getSession?.();
+  undoButton.disabled = undoing || !session
+    || session.canonicalHistory.length === session.nextAiDecisionIndex;
+}
+
+// Take back the last human move and every AI move after it, also while the AI
+// is thinking. The server keeps the undone line and returns the match under a
+// new ID.
+async function undoLastMove() {
+  if (undoing || !window.localSevenWondersDuelSession) return;
+  undoing = true;
+  updateUndoButton();
+  try {
+    await window.localSevenWondersDuelSession.settle();
+    const live = window.localSevenWondersDuelSession;
+    const session = live?.getSession();
+    if (!session) return;
+    const aiToMove = session.snapshot.activePlayerId !== session.humanSeat + 1;
+    live.dispose();
+    document.getElementById('pagemaintitletext').textContent = 'Undoing your last move…';
+    let failure = null;
+    try {
+      const response = await fetch(`/local/matches/${session.sessionId}/undo`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ session }),
+      });
+      const body = await response.json();
+      if (!response.ok || !body.ok) throw new Error(body.error?.message ?? `Undo failed (HTTP ${response.status})`);
+      if (storedMatchSession()?.sessionId !== session.sessionId) {
+        throw new Error('Another tab opened a different match');
+      }
+      localStorage.setItem(aiSessionStorageKey, JSON.stringify(body.session));
+      appendGameLog(`Undo: back to step ${body.session.revision} (from step ${session.revision})`);
+    } catch (error) {
+      failure = error;
+    }
+    // A worker that is still thinking about the undone position would hold up
+    // the reopened match, so it is replaced.
+    window.localSevenWondersDuelReady = resumeStoredMatch({ restartWorker: aiToMove });
+    await window.localSevenWondersDuelReady;
+    if (failure) showError(failure);
+  } finally {
+    undoing = false;
+    updateUndoButton();
+  }
+}
+undoButton.addEventListener('click', () => {
+  undoLastMove().catch(showError);
+});
+
+// Another browser may have undone steps of this match, which then continues
+// under a new ID. Moves that the old record does not hold are never replaced.
+async function followUndo(session) {
+  let current = session;
+  try {
+    for (;;) {
+      const response = await fetch(`/local/matches/${current.sessionId}`);
+      const { match } = await response.json();
+      if (!match?.supersededBy
+          || !historyExtends(current.canonicalHistory, match.canonicalHistory)) return current;
+      const next = await (await fetch(`/local/matches/${match.supersededBy}`)).json();
+      if (!next.match) return current;
+      current = next.match.session;
+    }
+  } catch {
+    return current;
+  }
+}
 
 function startThinkingClock(node, policy, decisionIndex) {
   const key = `${policy.id}:${decisionIndex}`;
@@ -494,7 +567,8 @@ async function build(response, aiSession, { beforePublish = null, readOnly = fal
     game.updatePageTitle();
 
     const sameSession = !readOnly
-      && previous.session?.getSession().sessionId === aiSession.sessionId;
+      && previous.session?.getSession().sessionId === aiSession.sessionId
+      && previous.session.getLifecycle().active;
     const sessionPlayArea = playArea;
     const sessionPageTitleText = document.getElementById('pagemaintitletext');
     const sessionGeneralActions = document.getElementById('generalactions');
@@ -566,6 +640,7 @@ async function build(response, aiSession, { beforePublish = null, readOnly = fal
     document.documentElement.dataset.localRuntimeReady = 'true';
     window.localSevenWondersDuel = game;
     window.localSevenWondersDuelSession = session;
+    updateUndoButton();
     if (!session?.getPaused()) showAiPause(null, session);
     return game;
   } catch (error) {
@@ -827,19 +902,26 @@ async function startNewMatch() {
   }
 }
 
-async function resumeStoredMatch() {
-  const serialized = localStorage.getItem(aiSessionStorageKey);
+async function resumeStoredMatch({ restartWorker = false } = {}) {
+  let serialized = localStorage.getItem(aiSessionStorageKey);
   if (serialized === null) {
     openSetup();
     return null;
   }
   document.documentElement.dataset.localRuntimeReady = 'false';
   try {
+    const stored = storedMatchSession();
+    const current = stored?.sessionId ? await followUndo(stored) : stored;
+    if (current !== stored) {
+      serialized = JSON.stringify(current);
+      localStorage.setItem(aiSessionStorageKey, serialized);
+      appendGameLog(`Undo: this match continues from step ${current.revision}`);
+    }
     const policies = await refreshPolicies();
     const recovered = await recoverAiSession({
       serialized,
       callRuntime,
-      callAi,
+      callAi: payload => callAi(payload, { restartWorker }),
       policies,
     });
     if (setupDialog.open) setupDialog.close();

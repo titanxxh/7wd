@@ -98,6 +98,15 @@ seed and actions through the PHP rules reproduces the same table. Each file is
 written atomically. Unsent steps wait in the browser and are retried; the
 **Archive** readout in the header shows the save state.
 
+**Undo** in the header takes back your last move and every AI move after it. It
+can be repeated, and it also works while the AI is thinking. The match
+continues under a new match ID with the same seed, so the same moves draw the
+same cards again. The old record keeps the undone moves, names the new match in
+`supersededBy` and is no longer listed in **History**. Another browser that
+still holds the undone moves follows to the new match when it is reloaded.
+After a finished match, **Undo** opens a new unfinished match and the result
+stays in **History**.
+
 If the same match is continued in two browsers:
 
 - A browser that is merely behind the archive shows **Behind · archive at step N**.
@@ -182,6 +191,7 @@ node local/local-play-e2e.mjs opponents  --base http://127.0.0.1:5191 --out /tmp
 node local/local-play-e2e.mjs full-match --base http://127.0.0.1:5191 --out /tmp/e2e-full.json
 node local/local-play-e2e.mjs replay     --base http://127.0.0.1:5191 --match <id> --out /tmp/e2e-replay.json
 node local/local-play-e2e.mjs fork       --base http://127.0.0.1:5191 --via continue --out /tmp/e2e-fork.json
+node local/local-play-e2e.mjs undo       --base http://127.0.0.1:5191 --out /tmp/e2e-undo.json
 # Slow and timed-out AI turns: add -f local/docker/test/compose.slow-ai.yaml, then
 node local/local-play-e2e.mjs slow       --base http://127.0.0.1:5191 --out /tmp/e2e-slow.json
 docker compose -p swd-local-test down

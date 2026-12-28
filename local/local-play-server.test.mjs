@@ -202,6 +202,8 @@ test('archive route parsing only accepts UUID match IDs', () => {
   assert.deepEqual(matchArchiveRoute('/local/matches'), { kind: 'list' });
   assert.deepEqual(matchArchiveRoute('/local/matches/0b7f3c1e-6a52-4f19-9d3e-2c5a8e4b1f00/replay'),
     { kind: 'replay', matchId: '0b7f3c1e-6a52-4f19-9d3e-2c5a8e4b1f00' });
+  assert.deepEqual(matchArchiveRoute('/local/matches/0b7f3c1e-6a52-4f19-9d3e-2c5a8e4b1f00/undo'),
+    { kind: 'undo', matchId: '0b7f3c1e-6a52-4f19-9d3e-2c5a8e4b1f00' });
   assert.equal(matchArchiveRoute('/local/matches/../../etc/passwd'), null);
   assert.equal(matchArchiveRoute('/local/matches/x/replay'), null);
 });
