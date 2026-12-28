@@ -26,6 +26,7 @@ import { callRuntime } from './runtime-client.mjs';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 const runnerPath = process.env.DUEL_AI_RUNNER;
+const builtinPolicyIds = new Set(aiPolicies.filter(policy => !policy.runnerToken).map(policy => policy.id));
 
 async function createPolicyStatusRunner(t, { markerPath = null, ppoError = null } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'sevenwondersduel-policy-runner-'));
@@ -114,6 +115,15 @@ test('/local/ resolves to the local entry page', () => {
   assert.equal(resolveStaticPath('/local/'), `${projectRoot}local/index.html`);
 });
 
+test('the AI menu follows catalog order and keeps Greedy selected by default', async () => {
+  const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+  const inputs = [...html.matchAll(/<input type="radio" name="local-ai" value="([^"]+)"[^>]*>/g)];
+  assert.deepEqual(inputs.map(match => match[1]), aiPolicies.map(policy => policy.id));
+  assert.deepEqual(inputs.filter(match => match[0].includes('checked')).map(match => match[1]), [greedyPolicy.id]);
+  assert.match(html, /<strong>DinoBoard 专家<\/strong>/);
+  assert.match(html, /data-policy-reason="dinoboard-expert"/);
+});
+
 test('local entry exposes an accessible AI pause overlay and recovery actions', async () => {
   const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
   assert.match(html, /id="local-ai-paused"[^>]+role="alert"[^>]+aria-live="assertive"[^>]+hidden/);
@@ -158,6 +168,12 @@ test('static path resolution exposes only local runtime assets', () => {
     '/package.json',
     '/MAINTAINER_GUIDE.md',
     '/local/php/runtime.txt',
+    '/local/dino/serve.py',
+    '/local/dino/dinoboard_engine.so',
+    '/local/dino/sevenwondersduel_2p.onnx',
+    '/local/dino/sevenwondersduel_belief_2p%2Eonnx',
+    '/artifacts/local-play/models/dinoboard/sevenwondersduel_2p.onnx',
+    '/models/dinoboard/sevenwondersduel_2p.onnx',
   ]) {
     assert.equal(resolveStaticPath(path), null, path);
   }
@@ -261,7 +277,7 @@ test('AI policy status keeps built-ins available when the PPO checkpoint is miss
     assert.deepEqual(body.policies.map(policy => policy.id), aiPolicies.map(policy => policy.id));
     assert.equal(body.policies.some(policy => Object.hasOwn(policy, 'runnerToken')), false);
     assert.deepEqual(
-      body.policies.filter(policy => ![ppo50mPolicy.id, 's2-602', 's2-704'].includes(policy.id))
+      body.policies.filter(policy => builtinPolicyIds.has(policy.id))
         .map(policy => policy.available),
       Array(5).fill(true),
     );
@@ -285,7 +301,7 @@ test('AI policy status isolates a PPO checkpoint hash mismatch', async t => {
     const body = await (await fetch(`${baseUrl}/local/ai-policies`)).json();
 
     assert.deepEqual(
-      body.policies.filter(policy => ![ppo50mPolicy.id, 's2-602', 's2-704'].includes(policy.id))
+      body.policies.filter(policy => builtinPolicyIds.has(policy.id))
         .map(policy => policy.available),
       Array(5).fill(true),
     );
@@ -305,7 +321,7 @@ test('AI policy status isolates a PPO load failure', async t => {
     const body = await (await fetch(`${baseUrl}/local/ai-policies?verify=ppo-50m`)).json();
 
     assert.deepEqual(
-      body.policies.filter(policy => ![ppo50mPolicy.id, 's2-602', 's2-704'].includes(policy.id))
+      body.policies.filter(policy => builtinPolicyIds.has(policy.id))
         .map(policy => policy.available),
       Array(5).fill(true),
     );

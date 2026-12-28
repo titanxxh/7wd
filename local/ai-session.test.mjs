@@ -8,6 +8,7 @@ import {
   createAiReplayValidationRequest,
   createAiSession,
   defaultPpoPolicyPath,
+  dinoBoardExpertPolicy,
   drawHumanSeat,
   drawRootSeed,
   greedyPolicy,
@@ -15,10 +16,16 @@ import {
   parseAiSession,
   policyCatalog,
   policyContract,
+  policyLabel,
+  resolveSessionPolicy,
   policyTimeoutMs,
   ppo50mPolicy,
   s2Update602Policy,
   s2Update704Policy,
+  v2U81BarePolicy,
+  v2U81CheckpointSha256,
+  v2U81G32Policy,
+  v2U81G64Policy,
   sessionContracts,
   strategistPolicy,
   tunedGreedyS1Policy,
@@ -85,6 +92,10 @@ test('AI catalog exposes every local opponent contract in menu order', () => {
     'strategist:v1',
     's2-602',
     's2-704',
+    'v2-u81-g64',
+    'v2-u81-g32',
+    'v2-u81-bare',
+    'dinoboard-expert',
     'ppo-50m',
   ]);
   assert.equal(aiPolicies[0], uniformPolicy);
@@ -126,6 +137,23 @@ test('AI catalog exposes every local opponent contract in menu order', () => {
     logits: true,
   });
   assert.notEqual(s2Update704Policy.policyHash, s2Update602Policy.policyHash);
+  // The V2 opponents play one pinned checkpoint; the ID and policy ID say
+  // whether a match was played with G64 search, G32 search or bare sampling.
+  assert.equal(v2U81CheckpointSha256,
+    'c1550aae4d2733662169866e3347f36e6a0a805b480aab6a9e5b8d9ea9b143f8');
+  const v2Policies = [v2U81G64Policy, v2U81G32Policy, v2U81BarePolicy];
+  assert.deepEqual(v2Policies.map(({ id, policyId, search }) => [id, policyId, search]), [
+    ['v2-u81-g64', '2026121664', 'g64'],
+    ['v2-u81-g32', '2026121632', 'g32'],
+    ['v2-u81-bare', '2026121600', 'bare'],
+  ]);
+  for (const policy of v2Policies) assert.equal(policy.policyHash, v2U81CheckpointSha256);
+  assert.deepEqual(policyContract(dinoBoardExpertPolicy), {
+    id: 'dinoboard-expert',
+    policyId: '2026122801',
+    policyHash: 'fc3011e2283084993697c7f7bad60a644316fcc30a2380571b707fef3cf1327f',
+  });
+  assert.equal(policyTimeoutMs(dinoBoardExpertPolicy), 60_000);
   for (const policy of aiPolicies) assert.ok(policyCatalog[policy.id]?.label, policy.id);
   assert.ok(policyTimeoutMs(strategistPolicy) >= 60000);
 });
@@ -151,6 +179,54 @@ test('every catalog policy identity survives session revisions and parsing', () 
     assert.deepEqual(parseAiSession(JSON.stringify(next)), next);
     assert.deepEqual(next.ai, policyContract(policy));
   }
+});
+
+test('DinoBoard budgets belong to one match and legacy sessions keep their original identity', () => {
+  const args = {
+    snapshot: {
+      stateId: 5, activePlayerId: 1,
+      chance: { mode: 'record', cursor: 0, tape: [], invocations: [] },
+    },
+    rootSeed: 7, humanSeat: 1,
+  };
+  const legacy = createAiSession({ ...args, ai: dinoBoardExpertPolicy });
+  assert.equal(Object.hasOwn(legacy.ai, 'simulations'), false);
+  assert.equal(Object.hasOwn(legacy.ai, 'worldCap'), false);
+  assert.deepEqual(parseAiSession(JSON.stringify(legacy)), legacy);
+  for (const simulations of [1, 37, 100, 500, 1000]) {
+    const ai = { ...dinoBoardExpertPolicy, simulations };
+    const session = createAiSession({ ...args, ai });
+    assert.deepEqual(session.ai, { ...legacy.ai, simulations });
+    assert.equal(policyLabel(session.ai), `DinoBoard 专家 · ${simulations} 次`);
+    const saved = parseAiSession(JSON.stringify(session));
+    assert.equal(createAiActionRequest(saved).policy.simulations, simulations);
+    assert.equal(createAiReplayValidationRequest(saved).policy.simulations, simulations);
+    assert.equal(resolveSessionPolicy(saved.ai).runnerToken, dinoBoardExpertPolicy.runnerToken);
+  }
+  for (const simulations of [0, -1, 1001, 12.5, '50', null, true]) {
+    const ai = { ...legacy.ai, simulations };
+    assert.equal(resolveSessionPolicy(ai), null);
+    assert.throws(() => createAiSession({ ...args, ai }));
+    assert.throws(() => parseAiSession(JSON.stringify({ ...legacy, ai })));
+  }
+  for (const worldCap of [0, 1, 8, 32, 73, 1000]) {
+    const ai = { ...legacy.ai, simulations: 50, worldCap };
+    const saved = parseAiSession(JSON.stringify(createAiSession({ ...args, ai })));
+    assert.deepEqual(saved.ai, ai);
+    assert.equal(policyLabel(saved.ai), `DinoBoard 专家 · 50 次 · ${worldCap ? worldCap + ' 组' : '采样不限'}`);
+    assert.equal(createAiActionRequest(saved).policy.worldCap, worldCap);
+    assert.equal(createAiReplayValidationRequest(saved).policy.worldCap, worldCap);
+  }
+  for (const worldCap of [-1, 1001, 1.5, '8', null, true]) {
+    const ai = { ...legacy.ai, simulations: 100, worldCap };
+    assert.equal(resolveSessionPolicy(ai), null);
+    assert.throws(() => createAiSession({ ...args, ai }));
+    assert.throws(() => parseAiSession(JSON.stringify({ ...legacy, ai })));
+  }
+  assert.equal(resolveSessionPolicy({ ...policyContract(greedyPolicy), worldCap: 8 }), null);
+  assert.equal(resolveSessionPolicy({ ...policyContract(greedyPolicy), simulations: 50 }), null);
+  assert.equal(resolveSessionPolicy({ ...legacy.ai, simulations: 20, world_cap: 32 }), null);
+  assert.equal(resolveSessionPolicy({ ...legacy.ai, policyHash: 'other', simulations: 5 }), null);
 });
 
 test('PPO session identity is independent of its server-side checkpoint path', () => {
@@ -338,6 +414,13 @@ test('stored AI sessions reject impossible decision counts and unrecognized poli
     assert.throws(() => parseAiSession(JSON.stringify(session)), /stored AI session/i);
     session.ai = policyContract(policy);
     assert.equal(parseAiSession(JSON.stringify(session)).ai.policyHash, policy.policyHash);
+  }
+  // The V2 modes share the checkpoint hash, so a mixed ID is refused too.
+  for (const [policy, other] of [[v2U81G32Policy, v2U81G64Policy], [v2U81G64Policy, v2U81BarePolicy], [v2U81BarePolicy, v2U81G32Policy]]) {
+    session.ai = { ...policyContract(policy), policyId: other.policyId };
+    assert.throws(() => parseAiSession(JSON.stringify(session)), /stored AI session/i);
+    session.ai = policyContract(policy);
+    assert.equal(parseAiSession(JSON.stringify(session)).ai.id, policy.id);
   }
 });
 

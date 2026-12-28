@@ -4,6 +4,7 @@ import {
   aiSessionStorageKey,
   createAiActionRequest,
   createRandomId,
+  matchesPolicyResponse,
 } from './ai-session.mjs';
 
 export function parseActionUrl(url) {
@@ -317,8 +318,7 @@ export function createBrowserSession({
             || typeof decision.canonical_action !== 'string') {
           throw aiFailure('invalid_request', 'AI decision response does not match its request');
         }
-        if (decision.policy_id !== baseline.ai.policyId
-            || decision.policy_hash !== baseline.ai.policyHash) {
+        if (!matchesPolicyResponse(baseline.ai, decision)) {
           throw aiFailure('policy_unavailable', 'AI decision policy contract does not match the session');
         }
         assertBaseline(baseline);

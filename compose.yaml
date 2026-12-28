@@ -75,12 +75,46 @@ services:
           create_host_path: false
     restart: "no"
 
+  # One-shot, idempotent: checks the pinned V2 u81 checkpoint by SHA-256 and
+  # copies it unchanged into the models directory for both V2 opponents. It
+  # always exits 0; a problem only disables V2 u81.
+  v2-u81-install:
+    <<: *image
+    network_mode: none
+    command:
+      - python
+      - -B
+      - local/docker/install_v2_u81.py
+      - --source
+      - /source/${V2_U81_SOURCE:-artifacts/restart-s3/arch-v2/phase3-search/3b-2/runs/g03/u0081/state.pt}
+      - --output
+      - /models/v2-u81/state.pt
+    environment:
+      HOME: /tmp
+    volumes:
+      # The checkout that holds the training artifacts, not the file itself: a
+      # missing file bind would stop the whole stack.
+      - type: bind
+        source: ${V2_U81_SOURCE_ROOT:-.}
+        target: /source
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LOCAL_PLAY_MODELS:-./artifacts/local-play/models}
+        target: /models
+        bind:
+          create_host_path: false
+    restart: "no"
+
   table:
     <<: *image
     depends_on:
       s2-602-export:
         condition: service_completed_successfully
       s2-704-install:
+        condition: service_completed_successfully
+      v2-u81-install:
         condition: service_completed_successfully
     ports:
       - "${LOCAL_PLAY_BIND:-127.0.0.1}:${LOCAL_PLAY_PORT:-5101}:5101"

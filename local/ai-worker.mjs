@@ -50,6 +50,7 @@ export class AiWorker {
         '--policy-hash', this.policy.policyHash,
       );
     }
+    if (this.policy.search) args.push('--search', this.policy.search);
     this.child = spawn(this.runnerPath, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     this.lines = createInterface({ input: this.child.stdout });
     this.stderr = '';
@@ -105,14 +106,13 @@ export class AiWorker {
     pending.resolve(payload);
   }
 
-  async request(payload) {
+  async request(payload, timeoutMs = this.timeoutMs) {
     const requestId = payload?.request_id;
     if (typeof requestId !== 'string' || requestId === '' || this.pending.has(requestId)) {
       throw new AiWorkerError('invalid_request', 'AI request ID is invalid or pending');
     }
     await this.start();
-    const remainingMs = this.timeoutMs;
-    if (remainingMs <= 0) {
+    if (timeoutMs <= 0) {
       this.close();
       throw new AiWorkerError('worker_failed', 'AI worker request timed out');
     }
@@ -121,10 +121,10 @@ export class AiWorker {
         this.pending.delete(requestId);
         reject(new AiWorkerError(
           'worker_failed',
-          `AI worker request timed out after ${Math.round(this.timeoutMs / 1000)} seconds`,
+          `AI worker request timed out after ${Math.round(timeoutMs / 1000)} seconds`,
         ));
         this.close();
-      }, remainingMs);
+      }, timeoutMs);
       this.pending.set(requestId, { resolve, reject, timer });
       this.child.stdin.write(`${JSON.stringify(payload)}\n`, error => {
         if (!error) return;

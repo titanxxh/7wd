@@ -48,6 +48,16 @@ unchanged to `models/s2-704/`. 704 is not re-exported. It fails the same way as
 602: an installed copy with the formal SHA-256 stays in use, otherwise only 704
 is disabled, with the reason (`docker compose logs s2-704-install`).
 
+The one-shot `v2-u81-install` service does the same for the V2 u81 checkpoint
+(`V2_U81_SOURCE` below `V2_U81_SOURCE_ROOT`). It copies the file to
+`models/v2-u81/`, and a problem only disables the three V2 opponents
+(`docker compose logs v2-u81-install`). In a worktree without the training
+artifacts, set `V2_U81_SOURCE_ROOT` to the main checkout.
+
+For [DinoBoard 专家](../dino/README.md), install the optional CPU extension
+and both ONNX files under `$LOCAL_PLAY_MODELS/dinoboard`. The table mounts
+the directory read-only. Restart the table after replacing a running model.
+
 ## Opponents
 
 | Menu | Runner policy | Identity checked |
@@ -59,6 +69,10 @@ is disabled, with the reason (`docker compose logs s2-704-install`).
 | Strategist v12 | `strategist:v1` | `9c3304c33e33df49` |
 | S2 update 602 | `--policy-logits` actor, policy ID `2026121601` | source checkpoint `2b848e9e…f6b`, exported actor SHA-256 from its manifest |
 | S2 update 704 | `--policy-logits` actor, policy ID `2026121601` | formal export `actor-00704.ts`, SHA-256 `3ca8d6fe…d07b` (`artifacts/restart-s2/milestone.sha256`) |
+| V2 u81 (G64) | `local/v2/serve.py --search g64`, policy ID `2026121664` | Phase 3b-2 checkpoint `u0081/state.pt`, SHA-256 `c1550aae…43f8` |
+| V2 u81 (G32) | `local/v2/serve.py --search g32`, policy ID `2026121632` | the same file |
+| V2 u81 (Bare) | `local/v2/serve.py --search bare`, policy ID `2026121600` | the same file |
+| DinoBoard 专家 | `local/dino/serve.py`, policy ID `2026122801` | main and belief ONNX files, combined SHA-256 `fc3011e2…327f` |
 | 50M PPO (legacy) | `PPO_POLICY_PATH` | `8b0103…f809`; disabled with the reason when the file is absent |
 
 When the runner starts, it reports its policy ID, policy hash and token. The
@@ -83,8 +97,30 @@ Only the policy hash tells the two apart. Two runner checks compare serve with t
   payment is compared with the ladder's choice at the payment node.
 - `--mode atomic-payment` checks the same on a fixed Decree position.
 
-Strategist may think for several seconds. Each move has 300 seconds
-(30 seconds for the other policies), and the page shows the elapsed time. If a
+The V2 opponents use one checkpoint and `local/v2/serve.py`, a separate worker
+that speaks the runner's protocol:
+
+- It runs on the CPU only, with one thread by default (`--threads` or
+  `V2_U81_THREADS`), and hides every GPU before it loads Torch.
+- It also checks the parameter digest and the material table. Each mode accepts
+  only its own policy ID, so an archived match names the mode it was played with.
+- G32 and G64 are the exact Gumbel searches of Phase 3b-3: budget 32, depth 7
+  and budget 64, depth 9; both with kmax 8, political reply on and `c_scale`
+  0.45. Bare samples once from the softmax over legal logits.
+- Until December 26, 2026 G32 used the training value, `c_scale` 0.10, under the
+  same policy ID. Phase 3b-3 measured 68.0% (G32) and 73.4% (G64) against
+  Strategist v12 with 0.45, over 512 games each.
+- All three draw from `PolicyWord(KnowledgeHash, seat, 20261216, 0)`. The same
+  position, as the AI knows it, always gives the same move.
+- `local/v2/frozen/` and `local/v2/native/frozen/` are unmodified copies of the
+  sealed Phase 3b-2 and 3b-3 sources. Do not edit them. `local/v2/native/module.cc` holds the
+  protocol and is built as `duel_v2_engine.so` in the image.
+
+Strategist may think for several seconds. The timeout is 300 seconds for
+Strategist and for DinoBoard budgets above 100 simulations per search.
+DinoBoard allows 60 seconds at lower budgets, including the default of 100.
+The other policies allow 30 seconds.
+The page shows the elapsed time. If a
 decision fails or times out, the table pauses. **Retry same decision** asks a
 fresh worker for the same decision, and nothing is committed until it
 succeeds.
@@ -156,9 +192,11 @@ Details:
 | --- | --- |
 | `LOCAL_PLAY_BIND` / `LOCAL_PLAY_PORT` | `127.0.0.1` / `5101` |
 | `LOCAL_PLAY_DATA` | `./artifacts/local-play/data` (must exist) |
-| `LOCAL_PLAY_MODELS` | `./artifacts/local-play/models` (must exist; 602 export, 704 copy, optional `ppo-50m/policy.ts`) |
+| `LOCAL_PLAY_MODELS` | `./artifacts/local-play/models` (must exist; 602 export, 704 and V2 u81 copies, optional `ppo-50m/policy.ts`) |
 | `S2_602_CHECKPOINT` | `artifacts/restart-s2/paused-602/latest.pt`, relative to the repository root (read-only) |
 | `S2_704_SOURCE` | `artifacts/restart-s2/ppo-s2/actor-00704.ts`, relative to the repository root (read-only) |
+| `V2_U81_SOURCE_ROOT` | `.`; checkout that holds the training artifacts (read-only, must exist) |
+| `V2_U81_SOURCE` | `artifacts/restart-s3/arch-v2/phase3-search/3b-2/runs/g03/u0081/state.pt`, relative to `V2_U81_SOURCE_ROOT` |
 | `LOCAL_PLAY_BGA_REPLAYS` | `./local/docker/no-bga-replays` (empty), for example `./training-games/bga` |
 | `LOCAL_PLAY_UID` / `LOCAL_PLAY_GID` | `1000` |
 | `LOCAL_PLAY_BUILD_PARALLEL` | `4` compile jobs for the runner |
@@ -180,6 +218,8 @@ to point to the formal export (default `artifacts/local-play/models/s2-704/actor
 and a runner built from
 a tree that includes `--policy-logits` serve support. `tools/ai/run_ladder_dgx.sh`
 does not expose `artifacts/` to the runner, so 602 and 704 show as unavailable there.
+V2 u81 needs `V2_U81_CHECKPOINT`, and `DUEL_V2_ENGINE_DIR` pointing to a
+`duel_v2_engine.so` built with `-DSEVEN_WONDERS_DUEL_BUILD_LOCAL_V2=ON`.
 
 ## Checks
 

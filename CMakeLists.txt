@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 project(seven_wonders_duel LANGUAGES C CXX)
 
 option(SEVEN_WONDERS_DUEL_BUILD_EVALUATION_RUNNER "Build the LibTorch evaluation runner" OFF)
+option(SEVEN_WONDERS_DUEL_BUILD_LOCAL_V2 "Build the local table's CPU-only V2 engine module" OFF)
 
 if(
   NOT CMAKE_C_COMPILER_ID STREQUAL "Clang"
@@ -390,3 +391,8 @@ set_tests_properties(
   duel_benchmark_uppercase_profile_test
   PROPERTIES WILL_FAIL TRUE
 )
+
+if(SEVEN_WONDERS_DUEL_BUILD_LOCAL_V2)
+  find_package(Threads REQUIRED)
+  add_subdirectory(local/v2)
+endif()

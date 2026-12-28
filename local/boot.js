@@ -10,9 +10,12 @@ import {
   aiSessionStorageKey,
   createAiSession,
   createRandomId,
+  defaultDinoSimulations,
+  defaultDinoWorldCap,
+  dinoBoardExpertPolicy,
   drawHumanSeat,
   drawRootSeed,
-  policyContract,
+  maxDinoSimulations,
   policyLabel,
 } from './ai-session.mjs';
 import { createMatchArchiveClient, historyExtends } from './match-archive-client.mjs';
@@ -30,6 +33,31 @@ const replayPosition = document.getElementById('local-replay-position');
 const setupDialog = document.getElementById('local-ai-setup');
 const setupError = document.getElementById('local-ai-setup-error');
 const startButton = document.getElementById('local-ai-start');
+const dinoSimulations = document.getElementById('local-dino-simulations');
+const dinoWorldCap = document.getElementById('local-dino-world-cap');
+
+function bindDinoPresets(input, defaultValue) {
+  input.max = String(maxDinoSimulations);
+  input.defaultValue = String(defaultValue);
+  const buttons = input.closest('.local-dino-budget').querySelectorAll('button');
+  function update() {
+    for (const button of buttons) {
+      button.setAttribute('aria-pressed', String(Number(button.value) === input.valueAsNumber));
+    }
+  }
+  for (const button of buttons) {
+    if (!button.value) button.value = button.textContent;
+    button.addEventListener('click', () => {
+      input.value = button.value;
+      update();
+    });
+  }
+  input.addEventListener('input', update);
+  update();
+}
+bindDinoPresets(dinoSimulations, defaultDinoSimulations);
+bindDinoPresets(dinoWorldCap, defaultDinoWorldCap);
+
 const paymentDialog = document.getElementById('local-payment-choice');
 const paymentOptions = document.getElementById('local-payment-options');
 const pausedOverlay = document.getElementById('local-ai-paused');
@@ -833,6 +861,11 @@ function clearReplayMode() {
 }
 
 async function startNewMatch() {
+  const selectedId = setupDialog.querySelector('input[name="local-ai"]:checked')?.value;
+  const isDino = selectedId === dinoBoardExpertPolicy.id;
+  if (isDino && (!dinoSimulations.reportValidity() || !dinoWorldCap.reportValidity())) return null;
+  const simulations = dinoSimulations.valueAsNumber;
+  const worldCap = dinoWorldCap.valueAsNumber;
   const storageBaseline = localStorage.getItem(aiSessionStorageKey);
   if (storageBaseline !== null && replacementBaseline !== storageBaseline) {
     if (!window.confirm('Replace the current recoverable AI match?')) {
@@ -845,7 +878,6 @@ async function startNewMatch() {
   document.documentElement.dataset.localRuntimeReady = 'false';
   clearError();
   try {
-    const selectedId = setupDialog.querySelector('input[name="local-ai"]:checked')?.value;
     const policies = await refreshPolicies(selectedId);
     const available = policies.find(policy => policy.id === selectedId && policy.available === true);
     if (!available) {
@@ -870,7 +902,7 @@ async function startNewMatch() {
       snapshot: view.snapshot,
       humanSeat,
       rootSeed,
-      ai: policyContract(available),
+      ai: isDino ? { ...available, simulations, worldCap } : available,
     });
     const game = await build(view, aiSession, {
       beforePublish() {

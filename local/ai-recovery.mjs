@@ -1,6 +1,7 @@
 import {
   createAiReplayValidationRequest,
   createRandomId,
+  matchesPolicyResponse,
   parseAiSession,
 } from './ai-session.mjs';
 
@@ -48,8 +49,7 @@ export async function recoverAiSession({
     const expectedActor = terminal ? null : session.snapshot.activePlayerId - 1;
     const validation = replay.validation;
     if (replay.request_id !== requestId
-        || replay.policy_id !== session.ai.policyId
-        || replay.policy_hash !== session.ai.policyHash
+        || !matchesPolicyResponse(session.ai, replay)
         || validation?.terminal !== terminal
         || validation?.actor !== expectedActor
         || validation?.ai_decision_count !== session.nextAiDecisionIndex

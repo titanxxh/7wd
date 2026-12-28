@@ -1,7 +1,7 @@
 // End-to-end check of the local human-vs-AI table in a real browser.
 //
 //   node local/local-play-e2e.mjs opponents   --base URL --out FILE
-//   node local/local-play-e2e.mjs full-match  --base URL --out FILE [--policy ID]
+//   node local/local-play-e2e.mjs full-match  --base URL --out FILE [--policy ID] [--simulations N] [--world-cap N]
 //   node local/local-play-e2e.mjs replay      --base URL --out FILE --match ID
 //   node local/local-play-e2e.mjs continue    --base URL --out FILE --match ID
 //   node local/local-play-e2e.mjs slow        --base URL --out FILE
@@ -47,6 +47,9 @@ const opponentIds = [
   'strategist:v1',
   's2-602',
   's2-704',
+  'v2-u81-g64',
+  'v2-u81-g32',
+  'v2-u81-bare',
 ];
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -129,7 +132,7 @@ async function waitForHumanTurn(page, timeoutMs = 600000) {
   return { ...state, thinkingTitles: [...titles] };
 }
 
-async function startMatch(page, policyId) {
+async function startMatch(page, policyId, simulations, worldCap) {
   await page.evaluate(() => {
     if (!document.getElementById('local-ai-setup').open) document.getElementById('local-new-game').click();
   });
@@ -138,6 +141,28 @@ async function startMatch(page, policyId) {
     const input = document.querySelector(`input[name="local-ai"][value="${CSS.escape(id)}"]`);
     return input && !input.disabled;
   }, policyId);
+  if (simulations !== undefined || worldCap !== undefined) {
+    assert.equal(policyId, 'dinoboard-expert');
+    await page.check('input[value="dinoboard-expert"]');
+    const field = page.locator('#local-dino-simulations');
+    const cap = page.locator('#local-dino-world-cap');
+    assert.equal(await field.inputValue(), '100');
+    assert.equal(await cap.inputValue(), '32');
+    await page.locator('#local-dino-presets').getByText('500', { exact: true }).click();
+    assert.equal(await field.inputValue(), '500');
+    assert.equal(await cap.inputValue(), '32');
+    const presets = page.locator('#local-dino-world-presets');
+    await presets.getByText('8', { exact: true }).click();
+    assert.equal(await cap.inputValue(), '8');
+    await presets.getByText('不限', { exact: true }).click();
+    assert.equal(await cap.inputValue(), '0');
+    assert.equal(await field.inputValue(), '500');
+    await field.fill(String(simulations ?? 100));
+    await cap.fill(String(worldCap ?? 32));
+    assert.ok(await field.evaluate(input => input.checkValidity()));
+    assert.ok(await cap.evaluate(input => input.checkValidity()));
+    await shot(page, 'budget');
+  }
   await page.evaluate(id => {
     document.querySelector(`input[name="local-ai"][value="${CSS.escape(id)}"]`).checked = true;
     document.getElementById('local-ai-start').click();
@@ -219,8 +244,9 @@ async function checkCatalog(page) {
     disabled: input.disabled,
     reason: document.querySelector(`[data-policy-reason="${CSS.escape(input.value)}"]`).textContent,
   })));
-  assert.deepEqual(catalog.map(entry => entry.id), [...opponentIds, 'ppo-50m']);
+  assert.deepEqual(catalog.map(entry => entry.id), [...opponentIds, 'dinoboard-expert', 'ppo-50m']);
   for (const entry of catalog.slice(0, opponentIds.length)) assert.equal(entry.disabled, false, `${entry.id}: ${entry.reason}`);
+  if (catalog.at(-2).disabled) assert.match(catalog.at(-2).reason, /DinoBoard/);
   assert.equal(catalog.at(-1).disabled, true);
   assert.match(catalog.at(-1).reason, /PPO/);
   await shot(page, 'setup');
@@ -235,7 +261,7 @@ async function runOpponents() {
     const page = await openPage(context);
     const catalog = await checkCatalog(page);
     const policies = (await fetchJson(page, '/local/ai-policies?verify=all')).body.policies;
-    for (const policyId of opponentIds) {
+    for (const { id: policyId } of catalog.filter(entry => !entry.disabled)) {
       const started = Date.now();
       let state = await startMatch(page, policyId);
       const trace = [];
@@ -300,13 +326,19 @@ async function runFullMatch(policyId) {
     const context = await browser.newContext();
     let page = await openPage(context);
     await checkCatalog(page);
-    let state = await startMatch(page, policyId);
+    const simulations = option('simulations');
+    const worldCap = option('world-cap');
+    let state = await startMatch(page, policyId, simulations, worldCap);
     const matchId = state.sessionId;
     evidence.matchId = matchId;
     evidence.humanSeat = state.humanSeat;
     await waitArchived(page, 0).catch(() => null);
     const opening = (await fetchJson(page, `/local/matches/${matchId}`)).body.match;
     assert.equal(opening.matchId, matchId);
+    if (policyId === 'dinoboard-expert') {
+      assert.equal(opening.session.ai.simulations, Number(simulations ?? 100));
+      assert.equal(opening.session.ai.worldCap, Number(worldCap ?? 32));
+    }
     evidence.events.push({ event: 'opening archived', revision: opening.revision });
     const trace = [];
     let humanSteps = 0;
@@ -344,6 +376,8 @@ async function runFullMatch(policyId) {
         state = await waitForHumanTurn(page);
         assert.equal(state.sessionId, before.sessionId);
         assert.equal(state.revision, before.revision);
+        const restoredAi = await page.evaluate(() => window.localSevenWondersDuelSession.getSession().ai);
+        assert.deepEqual(restoredAi, opening.session.ai);
         evidence.events.push({ event: 'reload recovered', revision: state.revision });
       }
       if (humanSteps === 6) {
@@ -451,6 +485,12 @@ async function runFullMatch(policyId) {
     assert.match(exported.disposition, /attachment/);
     assert.deepEqual(exported.body.canonicalHistory, record.canonicalHistory);
     assert.equal(exported.body.rootSeed, record.rootSeed);
+    if (policyId === 'dinoboard-expert') {
+      assert.equal(exported.body.ai.simulations, Number(simulations ?? 100));
+      assert.equal(exported.body.session.ai.simulations, Number(simulations ?? 100));
+      assert.equal(exported.body.ai.worldCap, Number(worldCap ?? 32));
+      assert.equal(exported.body.session.ai.worldCap, Number(worldCap ?? 32));
+    }
     evidence.export = { disposition: exported.disposition, steps: exported.body.steps.length };
 
     // Leaving the replay returns to the live second match, unchanged.

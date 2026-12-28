@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { recoverAiSession } from './ai-recovery.mjs';
 import {
   aiPolicies,
   createAiSession,
+  dinoBoardExpertPolicy,
   greedyPolicy,
   oneStepPolicy,
   policyTimeoutMs,
@@ -17,6 +19,9 @@ import {
   strategistPolicy,
   tunedGreedyS1Policy,
   uniformPolicy,
+  v2U81BarePolicy,
+  v2U81G32Policy,
+  v2U81G64Policy,
 } from './ai-session.mjs';
 import { AiWorker } from './ai-worker.mjs';
 import { chooseAction } from './auto-player.mjs';
@@ -24,6 +29,7 @@ import { callRuntime } from './runtime-client.mjs';
 import { atomicPaymentHistory } from './fixtures/atomic-payment-history.mjs';
 
 const runnerPath = process.env.DUEL_AI_RUNNER;
+const dinoEnabled = Boolean(process.env.DUEL_DINO_RUNNER && process.env.DINO_MODEL_DIR);
 
 async function runMatch(worker, policy, { humanSeat, rootSeed }) {
   const bootstrap = await callRuntime({
@@ -162,6 +168,23 @@ async function runMatch(worker, policy, { humanSeat, rootSeed }) {
 
   assert.equal(response.gamedatas.gamestate.name, 'gameEnd');
   assert.ok(history.length <= 240);
+  if (policy.id === dinoBoardExpertPolicy.id) {
+    const session = {
+      ...createAiSession({ snapshot: response.snapshot, humanSeat, rootSeed, ai: policy }),
+      // Each compared turn commits one revision, including any atomic payment.
+      revision: legalSetComparisonsBySeat[0] + legalSetComparisonsBySeat[1],
+      nextAiDecisionIndex: aiActions,
+      canonicalHistory: history,
+    };
+    const recovered = await recoverAiSession({
+      serialized: JSON.stringify(session),
+      callRuntime: request => callRuntime({ ...request, rulesOnly: true }),
+      callAi: payload => worker.request(payload.request),
+    });
+    assert.deepEqual(recovered.session, session);
+    assert.equal(recovered.terminal, true);
+    assert.equal(recovered.shouldPlayAi, false);
+  }
   return {
     policy: policy.id,
     humanSeat,
@@ -179,25 +202,49 @@ async function runMatch(worker, policy, { humanSeat, rootSeed }) {
 }
 
 test('real PHP and all AI workers complete fixed-view matches from both human seats', {
-  skip: runnerPath ? false : 'DUEL_AI_RUNNER is required for the real complete-match gate',
+  skip: runnerPath || dinoEnabled ? false : 'Set DUEL_AI_RUNNER or both DUEL_DINO_RUNNER and DINO_MODEL_DIR',
 }, async () => {
   const results = [];
-  // Every menu opponent; the legacy PPO checkpoint only when it is present.
+  const selected = process.env.LOCAL_AI_MATCH_POLICIES?.split(';')
+    ?? (runnerPath ? undefined : [dinoBoardExpertPolicy.id]);
+  // DinoBoard needs both paths explicitly set. The legacy PPO needs its checkpoint.
   const policies = aiPolicies
+    .filter(policy => policy.id !== dinoBoardExpertPolicy.id || dinoEnabled)
+    .map(policy => (policy.id === dinoBoardExpertPolicy.id
+      ? { ...policy, runnerToken: process.env.DINO_MODEL_DIR }
+      : policy))
     .filter(policy => policy.id !== ppo50mPolicy.id || existsSync(ppo50mPolicy.runnerToken))
     .map(policy => (policy.id === s2Update602Policy.id && process.env.S2_602_ACTOR
       ? { ...policy, runnerToken: process.env.S2_602_ACTOR }
       : policy))
     .map(policy => (policy.id === s2Update704Policy.id && process.env.S2_704_ACTOR
       ? { ...policy, runnerToken: process.env.S2_704_ACTOR }
-      : policy));
+      : policy))
+    .map(policy => (policy.search && process.env.V2_U81_CHECKPOINT
+      ? { ...policy, runnerToken: process.env.V2_U81_CHECKPOINT }
+      : policy))
+    // Optional semicolon-separated subset, so separate processes can share the gate.
+    .filter(policy => !selected || selected.includes(policy.id));
+  assert.ok(policies.length > 0 && (!selected || policies.length === selected.length));
   for (const policy of policies) {
     if (policy.id === s2Update704Policy.id) {
       // The runner echoes the hash it is given; only the file proves it is 704.
       assert.equal(createHash('sha256').update(readFileSync(policy.runnerToken)).digest('hex'),
         policy.policyHash, `${policy.runnerToken} is not the formal 704 export`);
     }
-    const worker = new AiWorker({ runnerPath, policy, timeoutMs: policyTimeoutMs(policy) });
+    if (policy.id === dinoBoardExpertPolicy.id) {
+      const hash = createHash('sha256');
+      for (const name of ['sevenwondersduel_2p.onnx', 'sevenwondersduel_belief_2p.onnx']) {
+        hash.update(readFileSync(join(policy.runnerToken, name)));
+      }
+      assert.equal(hash.digest('hex'), policy.policyHash, 'DinoBoard network pair SHA256 mismatch');
+    }
+    const worker = new AiWorker({
+      runnerPath: policy.id === dinoBoardExpertPolicy.id ? process.env.DUEL_DINO_RUNNER
+        : policy.search ? process.env.DUEL_V2_RUNNER ?? 'local/v2/serve.py' : runnerPath,
+      policy,
+      timeoutMs: policyTimeoutMs(policy),
+    });
     try {
       for (const match of [
         { humanSeat: 0, rootSeed: 7 },
@@ -224,7 +271,9 @@ test('real PHP and all AI workers complete fixed-view matches from both human se
   for (const policy of [
     uniformPolicy, greedyPolicy, tunedGreedyS1Policy, oneStepPolicy,
     strategistPolicy, s2Update602Policy, s2Update704Policy,
-  ]) {
+    v2U81G64Policy, v2U81G32Policy, v2U81BarePolicy,
+    ...(dinoEnabled ? [dinoBoardExpertPolicy] : []),
+  ].filter(policy => !selected || selected.includes(policy.id))) {
     const matches = results.filter(result => result.policy === policy.id);
     assert.deepEqual(matches.map(result => result.humanSeat), [0, 1], policy.id);
   }

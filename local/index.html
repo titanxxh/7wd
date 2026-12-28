@@ -157,6 +157,65 @@
         </span>
       </label>
       <label class="local-ai-option">
+        <input type="radio" name="local-ai" value="v2-u81-g64">
+        <span>
+          <strong>V2 u81 (G64)</strong>
+          <small>V2 network with 64 simulations per move.</small>
+          <small data-policy-reason="v2-u81-g64"></small>
+        </span>
+      </label>
+      <label class="local-ai-option">
+        <input type="radio" name="local-ai" value="v2-u81-g32">
+        <span>
+          <strong>V2 u81 (G32)</strong>
+          <small>The same network with 32-simulation search; answers in half the time.</small>
+          <small data-policy-reason="v2-u81-g32"></small>
+        </span>
+      </label>
+      <label class="local-ai-option">
+        <input type="radio" name="local-ai" value="v2-u81-bare">
+        <span>
+          <strong>V2 u81 (Bare)</strong>
+          <small>The same network without search; answers at once.</small>
+          <small data-policy-reason="v2-u81-bare"></small>
+        </span>
+      </label>
+      <div class="local-dino-option" lang="zh-Hans">
+        <label class="local-ai-option">
+          <input type="radio" name="local-ai" value="dinoboard-expert">
+          <span>
+            <strong>DinoBoard 专家</strong>
+            <small>每次搜索可模拟 1 到 1000 次。</small>
+            <small data-policy-reason="dinoboard-expert"></small>
+          </span>
+        </label>
+        <div class="local-dino-budget">
+          <label for="local-dino-simulations">搜索预算</label>
+          <input id="local-dino-simulations" type="number" inputmode="numeric" min="1" step="1" required>
+          <span>次模拟</span>
+          <div role="group" aria-label="常用模拟次数" id="local-dino-presets">
+            <button type="button">50</button>
+            <button type="button">100</button>
+            <button type="button">200</button>
+            <button type="button">500</button>
+            <button type="button">1000</button>
+          </div>
+        </div>
+        <div class="local-dino-budget">
+          <label for="local-dino-world-cap" title="world_cap">采样上限</label>
+          <input id="local-dino-world-cap" type="number" inputmode="numeric" min="0" step="1" required
+                 aria-describedby="local-dino-world-unit">
+          <span id="local-dino-world-unit">组（0 不限）</span>
+          <div role="group" aria-label="常用采样上限" id="local-dino-world-presets">
+            <button type="button">8</button>
+            <button type="button">16</button>
+            <button type="button">32</button>
+            <button type="button">64</button>
+            <button type="button" value="0">不限</button>
+          </div>
+        </div>
+      </div>
+      <label class="local-ai-option">
         <input type="radio" name="local-ai" value="ppo-50m">
         <span>
           <strong>50M PPO (legacy)</strong>

@@ -10,17 +10,100 @@ import { promisify } from 'node:util';
 
 import {
   defaultPpoPolicyPath,
+  dinoBoardExpertPolicy,
   greedyPolicy,
   oneStepPolicy,
   ppo50mPolicy,
   sessionContracts,
   uniformPolicy,
+  v2U81BarePolicy,
+  v2U81G32Policy,
+  v2U81G64Policy,
 } from './ai-session.mjs';
 import { AiWorker } from './ai-worker.mjs';
+import {
+  v2AtomicPaymentDecisionIndex,
+  v2AtomicPaymentHistory,
+} from './fixtures/atomic-payment-history.mjs';
 import { callRuntime } from './runtime-client.mjs';
 
 const runnerPath = process.env.DUEL_AI_RUNNER;
 const execFileAsync = promisify(execFile);
+const v2RunnerPath = process.env.DUEL_V2_RUNNER;
+const v2CheckpointPath = process.env.V2_U81_CHECKPOINT;
+const v2Policies = [v2U81G32Policy, v2U81BarePolicy, v2U81G64Policy]
+  .map(policy => ({ ...policy, runnerToken: v2CheckpointPath }));
+const skipV2 = v2RunnerPath && v2CheckpointPath
+  ? false
+  : 'DUEL_V2_RUNNER and V2_U81_CHECKPOINT are required for the real V2 gate';
+
+function v2Arguments(policy, mode) {
+  return ['--mode', mode, '--policy', policy.runnerToken, '--policy-id', policy.policyId,
+    '--policy-hash', policy.policyHash, '--search', policy.search];
+}
+
+function serveRequest(snapshot, fields) {
+  return {
+    game_action_registry_version: sessionContracts.gameActionRegistryVersion,
+    game_action_registry_sha256: sessionContracts.gameActionRegistrySha256,
+    chance_scope_registry_version: sessionContracts.chanceScopeRegistryVersion,
+    chance_scope_registry_sha256: sessionContracts.chanceScopeRegistrySha256,
+    ai_seat: snapshot.activePlayerId - 1,
+    chance_tape: snapshot.chance.tape.slice(0, snapshot.chance.cursor),
+    ...fields,
+  };
+}
+
+test('DinoBoard commits a Decree payment and validates the resulting PHP history', {
+  skip: process.env.DUEL_DINO_RUNNER && process.env.DINO_MODEL_DIR
+    ? false : 'DUEL_DINO_RUNNER and DINO_MODEL_DIR are required for DinoBoard',
+}, async t => {
+  const worker = new AiWorker({
+    runnerPath: process.env.DUEL_DINO_RUNNER,
+    policy: { ...dinoBoardExpertPolicy, runnerToken: process.env.DINO_MODEL_DIR },
+    timeoutMs: 60000,
+  });
+  t.after(() => worker.close());
+  const replayed = await callRuntime({
+    type: 'replay', rootSeed: 2, canonicalHistory: v2AtomicPaymentHistory, viewerId: 1, rulesOnly: true,
+  });
+  assert.equal(replayed.ok, true, replayed.error);
+  const request = serveRequest(replayed.snapshot, {
+    request_id: 'dino-payment',
+    root_seed: 2,
+    decision_index: v2AtomicPaymentDecisionIndex,
+    history: v2AtomicPaymentHistory,
+  });
+  for (const [change, code] of [
+    [{ game_action_registry_sha256: 'other' }, 'invalid_request'],
+    [{ snapshot: {} }, 'invalid_request'],
+    [{ decision_index: 0 }, 'replay_mismatch'],
+    [{ chance_tape: request.chance_tape.slice(1) }, 'replay_mismatch'],
+  ]) {
+    const failed = await worker.request({ ...request, ...change });
+    assert.equal(failed.error.code, code);
+  }
+  const result = await worker.request(request);
+  assert.equal(result.ok, true, result.error?.message);
+  assert.equal(result.canonical_actions.length, 2);
+  assert.equal(result.canonical_action, 'construct_building(buildingId=40)');
+  assert.match(result.canonical_actions[1], /^choose_payment_symbol\(/);
+  const committed = await callRuntime({
+    type: 'canonical_action', snapshot: replayed.snapshot, viewerId: 1, rulesOnly: true,
+    actionId: result.action_id, canonicalAction: result.canonical_action,
+    paymentActionId: result.action_ids[1], paymentCanonicalAction: result.canonical_actions[1],
+  });
+  assert.equal(committed.ok, true, committed.error);
+  assert.deepEqual(committed.canonicalActions, result.canonical_actions);
+  const restored = await worker.request(serveRequest(committed.snapshot, {
+    request_id: 'dino-recover', root_seed: 2, ai_seat: request.ai_seat, validate_only: true,
+    decision_index: request.decision_index + 2,
+    history: [...request.history, ...result.canonical_actions],
+  }));
+  assert.equal(restored.ok, true, restored.error?.message);
+  assert.equal(restored.validation.actor, committed.snapshot.activePlayerId - 1);
+  assert.equal(restored.validation.ai_decision_count, request.decision_index + 2);
+});
 
 function send(child, lines, request) {
   child.stdin.write(`${JSON.stringify(request)}\n`);
@@ -498,6 +581,137 @@ test('all policies choose the same action across the four information-boundary f
         'agora_senate_endgame',
       ]));
       assert.ok(result.pairs.every(pair => pair.left_action === pair.right_action));
+    });
+  }
+});
+
+test('V2 u81 workers follow the serve protocol and its error codes', { skip: skipV2 }, async t => {
+  const start = await callRuntime({
+    type: 'bootstrap', seed: 7, chance: { mode: 'record' }, rulesOnly: true,
+  });
+  const request = serveRequest(start.snapshot, { root_seed: 7, decision_index: 0, history: [] });
+  for (const policy of v2Policies) {
+    await t.test(policy.id, async () => {
+      const worker = new AiWorker({ runnerPath: v2RunnerPath, policy, timeoutMs: 30000 });
+      let count = 0;
+      const ask = fields => worker.request({ ...request, request_id: `${policy.id}-${count += 1}`, ...fields });
+      try {
+        assert.deepEqual(await ask({ request_id: 'validate', validate_only: true }), {
+          ok: true,
+          request_id: 'validate',
+          validation: {
+            terminal: false,
+            actor: request.ai_seat,
+            ai_decision_count: 0,
+            history_size: 0,
+            chance_cursor: request.chance_tape.length,
+          },
+          policy_id: policy.policyId,
+          policy_hash: policy.policyHash,
+          policy_token: policy.runnerToken,
+        });
+        const first = await ask({ include_legal_actions: true });
+        // The action depends on what the AI knows, not on the root seed.
+        const retry = await ask({ root_seed: 8 });
+        assert.equal(first.ok, true, first.error?.message);
+        assert.deepEqual(retry.action_ids, first.action_ids);
+        assert.deepEqual(first.action_ids, [first.action_id]);
+        assert.deepEqual(first.canonical_actions, [first.canonical_action]);
+        assert.equal(first.legal_action_count, first.legal_actions.length);
+        assert.ok(first.legal_actions.includes(first.canonical_action));
+        assert.equal(Object.hasOwn(retry, 'legal_actions'), false);
+        const failures = [
+          [{ snapshot: {} }, 'invalid_request'],
+          [{ game_action_registry_sha256: 'other' }, 'invalid_request'],
+          [{ chance_scope_registry_version: 2 }, 'invalid_request'],
+          [{ validate_only: 1 }, 'invalid_request'],
+          [{ decision_index: 1 }, 'replay_mismatch'],
+          [{ history: ['not_an_action()'] }, 'replay_mismatch'],
+          [{ chance_tape: [] }, 'replay_mismatch'],
+          [{ ai_seat: 1 - request.ai_seat }, 'not_ai_turn'],
+        ];
+        for (const [fields, code] of failures) {
+          const failed = await ask(fields);
+          assert.equal(failed.ok, false);
+          assert.equal(failed.error.code, code, JSON.stringify(fields));
+        }
+        assert.deepEqual((await ask({})).action_ids, first.action_ids);
+      } finally {
+        worker.close();
+      }
+    });
+  }
+  await t.test('refuses a mode, hash or file that is not the pinned policy', async () => {
+    const [g32, bare, g64] = v2Policies;
+    for (const policy of [
+      { ...g32, search: bare.search },
+      { ...g32, search: g64.search },
+      { ...g32, policyHash: ppo50mPolicy.policyHash },
+      { ...g32, runnerToken: v2RunnerPath },
+    ]) {
+      const worker = new AiWorker({ runnerPath: v2RunnerPath, policy });
+      await assert.rejects(worker.start(), error => error.code === 'policy_unavailable');
+    }
+  });
+});
+
+test('V2 u81 workers choose the same action across the four information-boundary fixtures', {
+  skip: skipV2,
+}, async t => {
+  for (const policy of v2Policies) {
+    await t.test(policy.id, async () => {
+      const { stdout } = await execFileAsync(v2RunnerPath, v2Arguments(policy, 'information-boundary'));
+      const result = JSON.parse(stdout);
+      assert.equal(result.ok, true);
+      assert.equal(result.policy_id, policy.policyId);
+      assert.equal(result.policy_hash, policy.policyHash);
+      assert.deepEqual(new Set(result.pairs.map(pair => pair.fixture)), new Set([
+        'age_three_hidden_building',
+        'private_conspiracy',
+        'pantheon_private_selection',
+        'agora_senate_endgame',
+      ]));
+      assert.ok(result.pairs.every(pair => pair.left_action === pair.right_action
+        && pair.simulations === { g32: 32, g64: 64, bare: 0 }[policy.search]));
+    });
+  }
+});
+
+test('V2 u81 workers batch a Decree payment that PHP commits with its construction', {
+  skip: skipV2,
+}, async t => {
+  const replayed = await callRuntime({
+    type: 'replay', rootSeed: 2, canonicalHistory: v2AtomicPaymentHistory, viewerId: 1, rulesOnly: true,
+  });
+  assert.equal(replayed.ok, true, replayed.error);
+  const request = serveRequest(replayed.snapshot, {
+    request_id: 'payment',
+    root_seed: 2,
+    decision_index: v2AtomicPaymentDecisionIndex,
+    history: v2AtomicPaymentHistory,
+  });
+  for (const policy of v2Policies) {
+    await t.test(policy.id, async () => {
+      const child = spawn(v2RunnerPath, v2Arguments(policy, 'atomic-payment'));
+      const lines = createInterface({ input: child.stdout });
+      const result = await send(child, lines, request);
+      child.stdin.end();
+      assert.equal(result.ok, true);
+      assert.equal(result.ladder_agrees, true);
+      assert.deepEqual(result.ladder_action_ids, result.action_ids);
+      assert.equal(result.canonical_actions[0], 'construct_building(buildingId=40)');
+      assert.match(result.canonical_actions[1], /^choose_payment_symbol\(/);
+      const committed = await callRuntime({
+        type: 'canonical_action',
+        snapshot: replayed.snapshot,
+        viewerId: replayed.snapshot.activePlayerId,
+        actionId: result.action_ids[0],
+        canonicalAction: result.canonical_actions[0],
+        paymentActionId: result.action_ids[1],
+        paymentCanonicalAction: result.canonical_actions[1],
+        rulesOnly: true,
+      });
+      assert.equal(committed.ok, true, committed.error);
     });
   }
 });

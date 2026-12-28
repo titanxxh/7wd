@@ -18,7 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { parseAiSession, policyContract } from './ai-session.mjs';
+import { parseAiSession, resolveSessionPolicy } from './ai-session.mjs';
 
 export const matchArchiveFormat = 'seven-wonders-duel-local-match';
 export const matchArchiveFormatVersion = 1;
@@ -229,7 +229,7 @@ export function createMatchArchive({
     if (session.sessionId !== matchId) {
       throw new MatchArchiveError(400, 'invalid_request', 'Match ID does not match the session');
     }
-    const policy = policies.find(candidate => sameJson(policyContract(candidate), session.ai));
+    const policy = resolveSessionPolicy(session.ai, policies);
     return withLock(matchId, async () => {
       const stored = await read(matchId);
       if (stored) {
@@ -391,7 +391,7 @@ export function createMatchArchive({
         canonicalHistory,
         snapshot: view.snapshot,
       };
-      const policy = policies.find(candidate => sameJson(policyContract(candidate), session.ai));
+      const policy = resolveSessionPolicy(session.ai, policies);
       const record = await writeSession(session, policy, source, { undoneFrom: matchId });
       // A finished match stays in the history as a result of its own.
       if (source.status === 'in_progress') {

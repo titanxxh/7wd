@@ -86,6 +86,51 @@ export const s2Update704Policy = Object.freeze({
   logits: true,
 });
 
+// V2 u81, the Phase 3b-2 champion: one pinned checkpoint, three opponents. The
+// policy hash is that file's SHA-256; the ID and policy ID tell G32 search, G64
+// search and bare sampling apart, so an archived match names the one it played. `search`
+// selects local/v2/serve.py, which runs on the CPU only.
+export const v2U81CheckpointSha256 =
+  'c1550aae4d2733662169866e3347f36e6a0a805b480aab6a9e5b8d9ea9b143f8';
+export const defaultV2U81CheckpointPath =
+  'artifacts/local-play/models/v2-u81/state.pt';
+
+export const v2U81G32Policy = Object.freeze({
+  id: 'v2-u81-g32',
+  policyId: '2026121632',
+  policyHash: v2U81CheckpointSha256,
+  runnerToken: defaultV2U81CheckpointPath,
+  search: 'g32',
+});
+
+export const v2U81G64Policy = Object.freeze({
+  id: 'v2-u81-g64',
+  policyId: '2026121664',
+  policyHash: v2U81CheckpointSha256,
+  runnerToken: defaultV2U81CheckpointPath,
+  search: 'g64',
+});
+
+export const v2U81BarePolicy = Object.freeze({
+  id: 'v2-u81-bare',
+  policyId: '2026121600',
+  policyHash: v2U81CheckpointSha256,
+  runnerToken: defaultV2U81CheckpointPath,
+  search: 'bare',
+});
+
+export const defaultDinoSimulations = 100;
+export const defaultDinoWorldCap = 32;
+export const maxDinoSimulations = 1000;
+
+// SHA-256 of the main network bytes followed by the belief network bytes.
+export const dinoBoardExpertPolicy = Object.freeze({
+  id: 'dinoboard-expert',
+  policyId: '2026122801',
+  policyHash: 'fc3011e2283084993697c7f7bad60a644316fcc30a2380571b707fef3cf1327f',
+  runnerToken: 'artifacts/local-play/models/dinoboard',
+});
+
 export const aiPolicies = Object.freeze([
   uniformPolicy,
   greedyPolicy,
@@ -94,6 +139,10 @@ export const aiPolicies = Object.freeze([
   strategistPolicy,
   s2Update602Policy,
   s2Update704Policy,
+  v2U81G64Policy,
+  v2U81G32Policy,
+  v2U81BarePolicy,
+  dinoBoardExpertPolicy,
   ppo50mPolicy,
 ]);
 
@@ -109,14 +158,26 @@ export const policyCatalog = Object.freeze({
   'strategist:v1': { label: 'Strategist v12', timeoutMs: searchTimeoutMs },
   's2-602': { label: 'S2 update 602', timeoutMs: fastTimeoutMs },
   's2-704': { label: 'S2 update 704', timeoutMs: fastTimeoutMs },
+  'v2-u81-g64': { label: 'V2 u81 (G64)', timeoutMs: fastTimeoutMs },
+  'v2-u81-g32': { label: 'V2 u81 (G32)', timeoutMs: fastTimeoutMs },
+  'v2-u81-bare': { label: 'V2 u81 (Bare)', timeoutMs: fastTimeoutMs },
+  'dinoboard-expert': { label: 'DinoBoard 专家', timeoutMs: 60_000 },
   'ppo-50m': { label: '50M PPO (legacy)', timeoutMs: fastTimeoutMs },
 });
 
 export function policyLabel(policy) {
-  return policyCatalog[policy?.id]?.label ?? policy?.id ?? 'AI';
+  const label = policyCatalog[policy?.id]?.label ?? policy?.id ?? 'AI';
+  if (policy?.id !== dinoBoardExpertPolicy.id) return label;
+  const parts = [label];
+  if (policy.simulations !== undefined) parts.push(`${policy.simulations} 次`);
+  if (policy.worldCap !== undefined) parts.push(policy.worldCap === 0 ? '采样不限' : `${policy.worldCap} 组`);
+  return parts.join(' · ');
 }
 
 export function policyTimeoutMs(policy) {
+  if (policy?.id === dinoBoardExpertPolicy.id && policy.simulations > defaultDinoSimulations) {
+    return searchTimeoutMs;
+  }
   return policyCatalog[policy?.id]?.timeoutMs ?? fastTimeoutMs;
 }
 
@@ -148,12 +209,44 @@ function sameContract(value, expected) {
     && Object.entries(expected).every(([key, expectedValue]) => value[key] === expectedValue);
 }
 
+function validBudget({ id, simulations, worldCap }) {
+  if (simulations === undefined && worldCap === undefined) return true;
+  return id === dinoBoardExpertPolicy.id
+    && (simulations === undefined
+      || (Number.isInteger(simulations) && simulations >= 1 && simulations <= maxDinoSimulations))
+    && (worldCap === undefined
+      || (Number.isInteger(worldCap) && worldCap >= 0 && worldCap <= maxDinoSimulations));
+}
+
 export function policyContract(policy) {
+  if (policy && !validBudget(policy)) {
+    throw new RangeError('Invalid DinoBoard search budget');
+  }
   return {
     id: policy?.id,
     policyId: policy?.policyId,
     policyHash: policy?.policyHash,
+    ...(policy?.simulations === undefined ? {} : { simulations: policy.simulations }),
+    ...(policy?.worldCap === undefined ? {} : { worldCap: policy.worldCap }),
   };
+}
+
+// Keep legacy archives intact. Only apply missing defaults for the worker.
+export function resolveSessionPolicy(identity, policies = aiPolicies) {
+  if (!isObject(identity) || !validBudget(identity)) return null;
+  const policy = policies.find(candidate => candidate.id === identity.id);
+  if (!policy) return null;
+  const resolved = { ...policy };
+  if (identity.simulations !== undefined) resolved.simulations = identity.simulations;
+  if (identity.worldCap !== undefined) resolved.worldCap = identity.worldCap;
+  return sameContract(identity, policyContract(resolved)) ? resolved : null;
+}
+
+export function matchesPolicyResponse(ai, response) {
+  return response.policy_id === ai.policyId && response.policy_hash === ai.policyHash
+    && (ai.id !== dinoBoardExpertPolicy.id
+      || (response.simulations === (ai.simulations ?? defaultDinoSimulations)
+        && response.world_cap === (ai.worldCap ?? defaultDinoWorldCap)));
 }
 
 export function parseAiSession(serialized, { policies = aiPolicies } = {}) {
@@ -164,7 +257,7 @@ export function parseAiSession(serialized, { policies = aiPolicies } = {}) {
   } catch {
     throw new TypeError('Stored AI session is not valid JSON');
   }
-  const policy = policies.find(candidate => sameContract(session?.ai, policyContract(candidate)));
+  const policy = resolveSessionPolicy(session?.ai, policies);
   const chance = session?.snapshot?.chance;
   const expectedRevision = Array.isArray(session?.canonicalHistory)
     ? session.canonicalHistory.filter(action => typeof action === 'string'

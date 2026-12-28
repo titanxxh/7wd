@@ -76,3 +76,11 @@ export const atomicPaymentHistory = Object.freeze([
   'construct_building(buildingId=40)',
   'choose_payment_symbol(coin)',
 ]);
+
+// The same match cut short, with its last move changed (AI seat 0, AI decision
+// 41), so that every V2 u81 opponent answers with a construction and its payment.
+export const v2AtomicPaymentHistory = Object.freeze([
+  ...atomicPaymentHistory.slice(0, 71),
+  'activate_divinity(divinityId=10,offeringTokenIds=[])',
+]);
+export const v2AtomicPaymentDecisionIndex = 41;
