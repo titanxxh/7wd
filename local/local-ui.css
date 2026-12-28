@@ -777,3 +777,21 @@ body#ebd-body {
   text-transform: uppercase;
   cursor: pointer;
 }
+
+/* The game's hover tooltips (dijit on BGA). */
+.dijitTooltip {
+  position: fixed;
+  z-index: 1500;
+  max-width: 100vw;
+  padding: 10px 12px;
+  border: 1px solid #8a6d3b;
+  border-radius: 6px;
+  background: #fffdf6;
+  color: #222;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 45%);
+  pointer-events: none;
+}
+
+.dijitTooltip[hidden] {
+  display: none;
+}

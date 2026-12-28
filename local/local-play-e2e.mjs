@@ -6,6 +6,7 @@
 //   node local/local-play-e2e.mjs continue    --base URL --out FILE --match ID
 //   node local/local-play-e2e.mjs slow        --base URL --out FILE
 //       (server started with local/docker/test/compose.slow-ai.yaml)
+//   node local/local-play-e2e.mjs tooltips    --base URL --out FILE
 //   node local/local-play-e2e.mjs position    --base URL --out FILE --position FILE
 //   node local/local-play-e2e.mjs bga-replay  --base URL --out FILE --table ID
 //   node local/local-play-e2e.mjs fork        --base URL --out FILE [--via button|continue]
@@ -969,6 +970,115 @@ async function runUndo(policyId) {
   }
 }
 
+// Hovering a face-up draft card shows both construction costs, also while the
+// card is covered and while the table is locked (a replay, like an AI turn).
+async function runTooltips() {
+  const browser = await openBrowser();
+  try {
+    const page = await openPage(await browser.newContext());
+    let state = await startMatch(page, 'greedy:v1');
+    const trace = [];
+    for (let turn = 0; turn < 40; turn += 1) {
+      state = await waitForHumanTurn(page);
+      if (state.state === 'playerTurn') break;
+      await humanMove(page, trace);
+    }
+    assert.equal(state.state, 'playerTurn');
+    await waitArchived(page, state.revision);
+
+    const popup = () => page.evaluate(() => {
+      const node = document.getElementById('dijit__MasterTooltip_0');
+      if (!node || node.hidden) return null;
+      const box = node.getBoundingClientRect();
+      return {
+        text: node.textContent.replace(/\s+/g, ' ').trim(),
+        inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+      };
+    });
+    // A point where the card itself is on top: a covered card shows only a part.
+    const point = id => page.evaluate(id => {
+      const area = document.getElementById('game_play_area');
+      const locked = area.inert;
+      area.inert = false;
+      const node = document.querySelector(`#draftpool [data-building-id="${id}"]`);
+      node.scrollIntoView({ block: 'center' });
+      const box = node.getBoundingClientRect();
+      let found = null;
+      for (let y = box.top + 4; y < box.bottom && !found; y += 4) {
+        for (let x = box.left + 4; x < box.right && !found; x += 4) {
+          if (document.elementFromPoint(x, y)?.closest('[data-building-id]') === node) found = { x, y };
+        }
+      }
+      area.inert = locked;
+      // Scrolling closes a tooltip, so let its event pass first.
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(found))));
+    }, id);
+    const leave = async () => {
+      await page.mouse.move(2, 2);
+      await waitFor(async () => !(await popup()), 'the tooltip to close', 5000, 50);
+    };
+    const checkCards = async label => {
+      const cards = await page.evaluate(() => window.localSevenWondersDuel.gamedatas.draftpool.cards
+        .filter(card => card.building !== undefined)
+        .map(card => ({ building: card.building, available: card.available, cost: card.cost })));
+      const human = await page.evaluate(() => Number(window.localSevenWondersDuel.me_id));
+      const show = cost => (Number(cost) === 0 ? '✓' : String(cost));
+      const checked = [];
+      for (const available of [false, true]) {
+        for (const card of cards.filter(candidate => candidate.available === available).slice(0, 3)) {
+          const at = await point(card.building);
+          assert.ok(at, `card ${card.building} is not visible`);
+          await page.mouse.move(at.x, at.y);
+          const shown = await waitFor(popup, `the tooltip of card ${card.building}`, 5000, 50);
+          assert.match(shown.text, /Current construction cost for opponent.*Current construction cost for you/);
+          const totals = await page.evaluate(() => [...document.querySelectorAll('#dijit__MasterTooltip_0 .cardinfos .coin')]
+            .filter(coin => /Total/.test(coin.previousElementSibling?.textContent ?? '')).map(coin => coin.textContent.trim()));
+          assert.deepEqual(totals, [show(card.cost[3 - human]), show(card.cost[human])], `card ${card.building}`);
+          assert.equal(shown.inside, true);
+          // Only a card that can be taken shows its costs on the card itself.
+          assert.equal(await page.evaluate(id => getComputedStyle(document.querySelector(
+            `#draftpool [data-building-id="${id}"] .draftpool_building_cost.me`)).display, card.building),
+          available ? 'block' : 'none');
+          if (checked.length === 0) await shot(page, label);
+          checked.push({ ...card, totals });
+          await leave();
+        }
+      }
+      assert.ok(checked.some(card => !card.available) && checked.some(card => card.available));
+      return checked;
+    };
+    const live = await checkCards('covered-card');
+
+    // A click closes the tooltip; a rebuilt table does not keep an old one.
+    const covered = await point(live[0].building);
+    await page.mouse.move(covered.x, covered.y);
+    await waitFor(popup, 'the tooltip before the click', 5000, 50);
+    await page.mouse.click(covered.x, covered.y);
+    assert.equal(await popup(), null);
+    await leave();
+    await page.mouse.move(covered.x, covered.y);
+    await waitFor(popup, 'the tooltip before the move', 5000, 50);
+    await humanMove(page, trace);
+    state = await waitForHumanTurn(page);
+    assert.equal(await popup(), null);
+
+    await waitArchived(page, state.revision);
+    await page.click('#local-open-history');
+    await page.click(`#local-history-list li[data-match-id="${state.sessionId}"] button:has-text("Replay")`);
+    await page.waitForFunction(() => document.documentElement.dataset.localArchiveReady === 'true');
+    await page.click('#local-archive-last');
+    await page.waitForFunction(() => document.documentElement.dataset.localArchiveReady === 'true'
+      && window.localSevenWondersDuelArchiveReplay.cursor === window.localSevenWondersDuelArchiveReplay.total);
+    assert.equal(await page.evaluate(() => document.getElementById('game_play_area').inert), true);
+    const locked = await checkCards('locked-table');
+    assert.equal(await page.evaluate(() => document.getElementById('game_play_area').inert), true);
+    assert.deepEqual(page.errors, []);
+    return { matchId: state.sessionId, live, locked };
+  } finally {
+    await browser.close();
+  }
+}
+
 // The original BGA replay viewer still opens a capture by table ID (served
 // from LOCAL_PLAY_BGA_REPLAYS) and from a file.
 async function runBgaReplay(tableId) {
@@ -1025,6 +1135,7 @@ else if (command === 'continue') result = await runContinue(option('match'));
 else if (command === 'slow') result = await runSlow();
 else if (command === 'fork') result = await runFork(option('via', 'button'));
 else if (command === 'undo') result = await runUndo(option('policy', 'greedy:v1'));
+else if (command === 'tooltips') result = await runTooltips();
 else if (command === 'position') result = await runPosition(option('position'));
 else if (command === 'bga-replay') result = await runBgaReplay(option('table'));
 else throw new Error(`Unknown command ${command}`);

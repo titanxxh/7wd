@@ -1407,6 +1407,24 @@ test('Glassworks accepts the string building ID sent by the browser', async () =
   assert.equal(result.ok, true, result.error);
 });
 
+test('every face-up draft card shows both costs, also while covered; face-down cards show nothing', async () => {
+  const turn = await completeWonderDraft();
+  const { cards } = turn.gamedatas.gamestate.args.draftpool;
+  const faceUp = cards.filter(card => card.building !== undefined);
+  assert.ok(faceUp.some(card => !card.available));
+  assert.ok(faceUp.length < cards.length);
+  for (const card of faceUp) {
+    for (const playerId of [1, 2]) {
+      const steps = card.payment[playerId].steps;
+      assert.equal(card.cost[playerId], steps.reduce((total, step) => total + step.cost, 0));
+      assert.equal(typeof card.hasLinkedBuilding[playerId], 'boolean');
+    }
+  }
+  for (const card of cards.filter(candidate => candidate.building === undefined)) {
+    assert.deepEqual(Object.keys(card).sort(), ['column', 'location', 'row', 'spriteXY']);
+  }
+});
+
 test('constructing the cheapest available building pays its exact cost', async () => {
   const turn = await completeWonderDraft();
   const playerId = turn.snapshot.activePlayerId;

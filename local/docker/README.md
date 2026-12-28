@@ -107,6 +107,10 @@ still holds the undone moves follows to the new match when it is reloaded.
 After a finished match, **Undo** opens a new unfinished match and the result
 stays in **History**.
 
+Hover a card to read its tooltip. A face-up draft card shows the construction
+cost for both players, also while it is still covered, while the AI is
+thinking and in a replay.
+
 If the same match is continued in two browsers:
 
 - A browser that is merely behind the archive shows **Behind · archive at step N**.
@@ -192,6 +196,7 @@ node local/local-play-e2e.mjs full-match --base http://127.0.0.1:5191 --out /tmp
 node local/local-play-e2e.mjs replay     --base http://127.0.0.1:5191 --match <id> --out /tmp/e2e-replay.json
 node local/local-play-e2e.mjs fork       --base http://127.0.0.1:5191 --via continue --out /tmp/e2e-fork.json
 node local/local-play-e2e.mjs undo       --base http://127.0.0.1:5191 --out /tmp/e2e-undo.json
+node local/local-play-e2e.mjs tooltips   --base http://127.0.0.1:5191 --out /tmp/e2e-tooltips.json
 # Slow and timed-out AI turns: add -f local/docker/test/compose.slow-ai.yaml, then
 node local/local-play-e2e.mjs slow       --base http://127.0.0.1:5191 --out /tmp/e2e-slow.json
 docker compose -p swd-local-test down

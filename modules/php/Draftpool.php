@@ -247,19 +247,17 @@ class Draftpool extends Base
                             $position['building'] = $building->id;
                             $position['spriteXY'] = $building->spriteXY;
 
-                            if ($available) {
-                                // Cost and payment plan for each player
-                                $position['cost'] = [];
-                                $position['discardGain'] = [];
-                                $position['payment'] = [];
-                                $position['hasLinkedBuilding'] = [];
-                                foreach (Players::get() as $tmpPlayer) {
-                                    $payment = $tmpPlayer->getPaymentPlan($building);
-                                    $position['cost'][$tmpPlayer->id] = $payment->totalCost();
-                                    $position['payment'][$tmpPlayer->id] = $payment;
-                                    $position['hasLinkedBuilding'][$tmpPlayer->id] = $tmpPlayer->hasBuilding($building->linkedBuilding)
-                                        || ($tmpPlayer->hasDecree(15) && $tmpPlayer->getOpponent()->hasBuilding($building->linkedBuilding));
-                                }
+                            // Cost and payment plan for each player, also for face-up cards that are still covered (shown in the tooltip).
+                            $position['cost'] = [];
+                            $position['discardGain'] = [];
+                            $position['payment'] = [];
+                            $position['hasLinkedBuilding'] = [];
+                            foreach (Players::get() as $tmpPlayer) {
+                                $payment = $tmpPlayer->getPaymentPlan($building);
+                                $position['cost'][$tmpPlayer->id] = $payment->totalCost();
+                                $position['payment'][$tmpPlayer->id] = $payment;
+                                $position['hasLinkedBuilding'][$tmpPlayer->id] = $tmpPlayer->hasBuilding($building->linkedBuilding)
+                                    || ($tmpPlayer->hasDecree(15) && $tmpPlayer->getOpponent()->hasBuilding($building->linkedBuilding));
                             }
                         }
                         else {

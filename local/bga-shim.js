@@ -485,11 +485,114 @@
     title.textContent = substitute(template, { ...(state.args || {}), you: 'You', actplayer: activeName });
   };
 
+  // dijit.Tooltip with delegated selectors. All tooltips share one popup. When
+  // several match the pointer, the one registered last wins, so a card's full
+  // tooltip is shown instead of the short label of the coin on it.
+  let tooltips = [];
+  let hovered = null;
+  let tooltipTimer = null;
+  let hoverFrame = null;
+  let tooltipListeners = false;
+
+  function tooltipAt(target) {
+    for (let index = tooltips.length - 1; index >= 0; index -= 1) {
+      const root = node(tooltips[index].connectId);
+      const anchor = target?.closest?.(tooltips[index].selector);
+      if (anchor && root === tooltips[index].root && root.contains(anchor)) {
+        return { tooltip: tooltips[index], anchor };
+      }
+    }
+    return null;
+  }
+
+  function hideTooltip() {
+    clearTimeout(tooltipTimer);
+    const popup = node('dijit__MasterTooltip_0');
+    if (popup) popup.hidden = true;
+  }
+
+  function placeTooltip(popup, anchor, positions = ['above', 'below', 'after', 'before']) {
+    const gap = 8;
+    const box = anchor.getBoundingClientRect();
+    const { width, height } = popup.getBoundingClientRect();
+    const [viewWidth, viewHeight] = [document.documentElement.clientWidth, window.innerHeight];
+    const centerX = box.left + (box.width - width) / 2;
+    const centerY = box.top + (box.height - height) / 2;
+    const places = {
+      above: [centerX, box.top - height - gap, box.top - height - gap >= 0],
+      below: [centerX, box.bottom + gap, box.bottom + gap + height <= viewHeight],
+      before: [box.left - width - gap, centerY, box.left - width - gap >= 0],
+      after: [box.right + gap, centerY, box.right + gap + width <= viewWidth],
+    };
+    const wanted = [...positions, 'above', 'below', 'after', 'before'].map(name => places[name.split('-')[0]]);
+    const [left, top] = wanted.find(place => place[2]) ?? wanted[0];
+    popup.style.left = `${Math.max(0, Math.min(left, viewWidth - width))}px`;
+    popup.style.top = `${Math.max(0, Math.min(top, viewHeight - height))}px`;
+  }
+
+  function showTooltip({ tooltip, anchor }) {
+    if (!anchor.isConnected) return;
+    let content;
+    try {
+      content = tooltip.getContent ? tooltip.getContent(anchor) : tooltip.label;
+    } catch (error) {
+      console.warn('Tooltip failed:', error);
+    }
+    if (!content) return;
+    let popup = node('dijit__MasterTooltip_0');
+    if (!popup) {
+      popup = document.createElement('div');
+      popup.id = 'dijit__MasterTooltip_0';
+      popup.className = 'dijitTooltip';
+      popup.setAttribute('role', 'tooltip');
+      document.body.append(popup);
+    }
+    popup.innerHTML = `<div class="dijitTooltipContents">${content}</div>`;
+    popup.hidden = false;
+    placeTooltip(popup, anchor, tooltip.position);
+  }
+
+  function hoverTooltip(target) {
+    const next = tooltipAt(target);
+    if (next?.anchor === hovered?.anchor && next?.tooltip === hovered?.tooltip) return;
+    hideTooltip();
+    hovered = next;
+    if (next) tooltipTimer = setTimeout(showTooltip, next.tooltip.showDelay ?? 400, next);
+  }
+
+  // The table is inert while the AI thinks and in replays, so it gets no
+  // pointer events. Costs are still worth reading then: look up the element
+  // under the pointer as if the table were not inert.
+  function onPointerMove(event) {
+    const area = node('game_play_area');
+    if (!area?.inert) {
+      hoverTooltip(event.target);
+      return;
+    }
+    cancelAnimationFrame(hoverFrame);
+    hoverFrame = requestAnimationFrame(() => {
+      if (!area.inert) return;
+      area.inert = false;
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      area.inert = true;
+      hoverTooltip(target);
+    });
+  }
+
   function Tooltip(options = {}) {
     Object.assign(this, options);
+    this.root = node(this.connectId);
+    if (!tooltipListeners) {
+      tooltipListeners = true;
+      document.addEventListener('mousemove', onPointerMove, true);
+      document.addEventListener('scroll', () => hoverTooltip(null), true);
+      document.documentElement.addEventListener('mouseleave', () => hoverTooltip(null));
+    }
+    tooltips.push(this);
   }
-  Tooltip.prototype.close = function close() {};
-  Tooltip.prototype.open = function open() {};
+  Tooltip.prototype.close = function close() {
+    if (hovered?.tooltip === this) hideTooltip();
+  };
 
   function moduleUrl(dependency) {
     if (moduleRegistry.has(dependency)) return dependency;
@@ -548,6 +651,7 @@
     activePlayerId: null,
     loadAmdModule,
     beginEventScope() {
+      hoverTooltip(null);
       const scope = {
         eventHandles: eventHandles.splice(0),
         subscriptions: new Map(
@@ -559,6 +663,7 @@
     },
     commitEventScope(scope) {
       scope.eventHandles.forEach(dojo.disconnect);
+      tooltips = tooltips.filter(tooltip => tooltip.root?.isConnected);
     },
     rollbackEventScope(scope) {
       eventHandles.splice(0).forEach(dojo.disconnect);

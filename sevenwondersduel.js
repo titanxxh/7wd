@@ -1063,7 +1063,7 @@ define([
                             data.jsId = position.building;
                             data.jsName = _(buildingData.name);
                             data.jsType = buildingData.type;
-                            if (position.available) {
+                            if (position.cost) {
                                 data.jsDisplayCostMe = position.available ? 'block' : 'none',
                                 data.jsCostColorMe = this.getCostColor(position.cost[this.me_id], this.getPlayerCoins(this.me_id, true)),
                                 data.jsCostMe = this.getCostValue(position.cost[this.me_id]);
