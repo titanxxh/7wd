@@ -17,6 +17,12 @@
     </div>
     <dl class="local-runtime-readout">
       <div><dt id="local-active-player-label">Human</dt><dd id="local-active-player">Not seated</dd></div>
+      <div id="local-view-picker" hidden>
+        <dt><label for="local-replay-view">View</label></dt>
+        <dd><select id="local-replay-view"></select>
+          <button id="local-replay-secrets" type="button" hidden>Hidden cards</button>
+        </dd>
+      </div>
       <div><dt>State</dt><dd id="local-game-state">Bootstrap</dd></div>
       <div><dt>Archive</dt><dd id="local-archive-status" data-state="idle">—</dd></div>
     </dl>
@@ -228,6 +234,30 @@
     <button id="local-ai-start" type="button">Draw seat &amp; start</button>
     <button id="local-ai-open-history" type="button">Match history</button>
     <button id="local-ai-open-replay" type="button">Open BGA replay</button>
+  </dialog>
+  <dialog id="local-hidden-cards" class="local-history" aria-labelledby="hidden-title">
+    <form method="dialog"><button>Close</button></form>
+    <h2 id="hidden-title">Hidden cards</h2>
+    <p class="local-history-status"></p>
+    <dl></dl>
+  </dialog>
+  <dialog id="replay-library" class="local-history" aria-labelledby="library-title">
+    <div class="local-ai-kicker">BGA · Pantheon + Agora</div>
+    <h2 id="library-title">Replay library</h2>
+    <div class="library-tools">
+      <select id="library-player" aria-label="Player"></select>
+      <select id="library-sort" aria-label="Sort by">
+        <option value="time">Newest first</option>
+        <option value="elo">Average Elo</option>
+      </select>
+      <button type="button" id="library-picks" aria-pressed="false">Top 10 · 30 days</button>
+    </div>
+    <p id="library-count" class="local-history-status" role="status"></p>
+    <div id="library-rows"></div>
+    <div class="local-history-actions">
+      <button type="button" id="library-file">Open JSON file</button>
+      <button type="button" id="library-close">Close</button>
+    </div>
   </dialog>
   <dialog id="local-history" class="local-history" aria-labelledby="local-history-title">
     <div class="local-ai-kicker">Saved automatically</div>

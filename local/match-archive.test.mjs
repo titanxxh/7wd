@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { aiPolicies, createAiSession, greedyPolicy, policyContract, uniformPolicy } from './ai-session.mjs';
 import { chooseAction } from './auto-player.mjs';
-import { callPhpRuntime } from './dev-server.mjs';
+import { callPhpRuntime, createServer } from './dev-server.mjs';
 import { atomicPaymentHistory } from './fixtures/atomic-payment-history.mjs';
 import { createMatchArchive, isMatchId } from './match-archive.mjs';
 
@@ -394,6 +394,83 @@ for (const humanSeat of [0, 1]) {
     }
   });
 }
+
+test('a live archive only accepts the human replay view', async t => {
+  const { archive, directory } = await archiveIn(t);
+  const opening = { rootSeed: 31337, humanSeat: 1, steps: [] };
+  await archive.save(matchId, { session: await sessionAt(opening, 0) });
+  const server = createServer({ archiveDirectory: directory });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/local/matches/${matchId}/replay`;
+  for (const [view, status] of [['all', 403], ['1', 403], ['3', 400], ['', 400]]) {
+    const response = await fetch(`${url}?view=${view}`);
+    assert.equal(response.status, status, view);
+    assert.equal((await response.json()).frames, undefined);
+  }
+  const replay = await (await fetch(`${url}?view=2`)).json();
+  assert.equal(replay.viewerId, 2);
+  assert.equal(replay.frames[0].hiddenDecks, undefined);
+  const runtime = await callPhpRuntime({
+    type: 'replay_frames', rootSeed: opening.rootSeed, viewerId: 2, canonicalHistory: [], omniscient: true,
+  });
+  assert.equal(runtime.ok, false);
+  assert.equal(runtime.frames, undefined);
+});
+
+test('finished replays isolate player views and reveal the true hidden cards on request', async t => {
+  const match = await playMatch(31337, 1);
+  const { archive, directory } = await archiveIn(t);
+  await archive.save(matchId, { session: await sessionAt(match, match.steps.length) });
+  const server = createServer({ archiveDirectory: directory });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/local/matches/${matchId}/replay`;
+  const response = await fetch(`${url}?view=all`, { headers: { 'accept-encoding': 'gzip' } });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-encoding'), 'gzip');
+  const all = await response.json();
+  assert.equal(all.viewerId, 2);
+  assert.equal(all.frames.length, match.steps.length + 1);
+  const opening = all.frames[0];
+  const card = opening.gamedatas.gamestate.args.draftpool.cards[3];
+  assert.equal(card.hidden, true);
+  assert.equal(card.building, 13);
+  assert.deepEqual(card.spriteXY, opening.gamedatas.buildings[card.building].spriteXY);
+  assert.equal(card.available, false);
+  const decree = opening.gamedatas.decreesSituation.find(d => d.hidden);
+  assert.equal(decree.id, opening.hiddenDecks.decree.find(d =>
+    d.location === 'board' && d.location_arg === decree.location_arg).id);
+  assert.ok(all.frames.some(frame => Object.values(frame.gamedatas.divinitiesSituation.spaces)
+    .some(space => space.hidden && space.id > 0)));
+  assert.ok(all.frames.some(frame => frame.gamedatas.conspiraciesSituation[2]
+    .some(row => row.hidden && row.conspiracy < 17)));
+  const notifications = all.frames.flatMap(frame => frame.notifications);
+  const opponentChoices = all.frames.find(frame => frame.activePlayerId === 1
+    && frame.gamedatas.gamestate.args._private?.divinities);
+  assert.ok(opponentChoices);
+  for (const id of [1, 2]) {
+    assert.ok(notifications.some(n => Number(n.player_id) === id));
+    const replay = await (await fetch(`${url}?view=${id}`)).json();
+    assert.equal(replay.viewerId, id);
+    assert.equal(replay.frames.length, all.frames.length);
+    assert.ok(replay.frames.every(frame => frame.hiddenDecks === undefined
+      && frame.gamedatas.me_id === id
+      && frame.notifications.every(n => n.player_id === undefined || Number(n.player_id) === id)));
+    assert.equal(replay.frames[0].gamedatas.gamestate.args.draftpool.cards[3].building, undefined);
+    const choices = replay.frames[opponentChoices.step].gamedatas.gamestate.args._private?.divinities;
+    assert.deepEqual(choices, id === 1 ? opponentChoices.gamedatas.gamestate.args._private.divinities : undefined);
+    if (id === all.viewerId) {
+      for (const frame of replay.frames) {
+        assert.deepEqual(all.frames[frame.step].gamedatas.gamestate.args._private?.myConspiracies,
+          frame.gamedatas.gamestate.args._private?.myConspiracies);
+      }
+    }
+  }
+  const human = await (await fetch(url)).json();
+  assert.equal(human.viewerId, 2);
+  assert.equal(human.frames[0].hiddenDecks, undefined);
+});
 
 test('replay refuses a record whose history no longer reaches the saved table', async t => {
   const match = await getFullMatch();

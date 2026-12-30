@@ -1,9 +1,13 @@
+import { setupLibrary } from './replay-library.mjs';
 import { createBrowserSession } from './browser-session.mjs';
 import {
-  createReplayFrames,
+  replayView,
   parseBgaReplay,
   stateFromNotification,
 } from './bga-replay.mjs';
+import {
+  flipReplayBoard, markHiddenCards, openHiddenCards, prepareReplayState, setupOmniscientBoard,
+} from './replay-perspective.mjs';
 import { dispatchNotifications } from './notification-flow.mjs';
 import { recoverAiSession } from './ai-recovery.mjs';
 import {
@@ -26,6 +30,9 @@ const newGameButton = document.getElementById('local-new-game');
 const openReplayButton = document.getElementById('local-open-replay');
 const setupOpenReplayButton = document.getElementById('local-ai-open-replay');
 const replayFileInput = document.getElementById('local-replay-file');
+const replayPicker = document.getElementById('local-view-picker');
+const viewSelect = document.getElementById('local-replay-view');
+const secretsButton = document.getElementById('local-replay-secrets');
 const replayControls = document.getElementById('local-replay-controls');
 const replayPreviousButton = document.getElementById('local-replay-previous');
 const replayNextButton = document.getElementById('local-replay-next');
@@ -451,13 +458,14 @@ function openSetup() {
   refreshPolicies().catch(showError);
 }
 
-function installViewHtml(html) {
+function installViewHtml(html, flipPlayers) {
   const template = document.createElement('template');
   template.innerHTML = html.replace(/@import\s+(?:url\()?[^;]+;/gi, '');
   for (const script of template.content.querySelectorAll('script')) {
     (0, eval)(script.textContent);
     script.remove();
   }
+  if (flipPlayers) flipReplayBoard(template.content, flipPlayers);
   playArea.replaceChildren(template.content.cloneNode(true));
 }
 
@@ -479,7 +487,8 @@ function updateShell(response, session, readOnly = false) {
     const seatNode = document.getElementById(`local-seat-${playerId}`);
     if (nameNode) nameNode.textContent = name;
     if (scoreNode) scoreNode.textContent = score;
-    if (seatNode) seatNode.textContent = `${Number(playerId) === 1 ? 'South seat' : 'North seat'} · ${name}`;
+    const south = readOnly ? human : Number(playerId) === 1;
+    if (seatNode) seatNode.textContent = `${south ? 'South seat' : 'North seat'} · ${name}`;
     // The game labels the "who begins the next Age" buttons with the BGA
     // player names; use the same names as the player panels.
     const startButtonLabel = document.querySelector(
@@ -561,7 +570,7 @@ async function build(response, aiSession, { beforePublish = null, readOnly = fal
   try {
     window.g_archive_mode = readOnly;
     window.localBga.activePlayerId = response.snapshot.activePlayerId;
-    installViewHtml(response.viewHtml);
+    installViewHtml(response.viewHtml, response.flipPlayers);
 
     const animatorClasses = [];
     for (const name of animatorNames) {
@@ -572,6 +581,8 @@ async function build(response, aiSession, { beforePublish = null, readOnly = fal
     game = new Game();
     game.player_id = aiSession.humanSeat + 1;
     game.instantaneousMode = readOnly;
+    if (readOnly) prepareReplayState(response.gamedatas.gamestate);
+    if (readOnly && response.omniscient) setupOmniscientBoard(game);
     const getAvailableDimensions = game.getAvailableDimensions.bind(game);
     game.getAvailableDimensions = () => {
       const dimensions = getAvailableDimensions();
@@ -714,7 +725,36 @@ async function build(response, aiSession, { beforePublish = null, readOnly = fal
   }
 }
 
+function updateViewPicker() {
+  const replay = activeReplay ?? archiveReplay;
+  const visible = Boolean(replay?.names);
+  replayPicker.hidden = !visible;
+  document.getElementById('local-active-player').parentElement.hidden = visible;
+  if (replay?.view !== 'all') document.querySelector('#local-hidden-cards dl').replaceChildren();
+  if (!visible) return;
+  const selected = replay.view;
+  if (viewSelect.dataset.source !== replay.source) {
+    viewSelect.replaceChildren(
+      new Option('P1 · ' + replay.names[1], '1'),
+      new Option('P2 · ' + replay.names[2], '2'),
+      new Option('Omniscient', 'all'),
+    );
+    viewSelect.dataset.source = replay.source;
+  }
+  viewSelect.value = selected;
+  viewSelect.disabled = replay.busy;
+  secretsButton.hidden = selected !== 'all';
+  secretsButton.disabled = replay.busy;
+}
+
+secretsButton.addEventListener('click', () => {
+  const replay = activeReplay ?? archiveReplay;
+  if (!replay || replay.busy || replay.view !== 'all') return;
+  openHiddenCards(window.localSevenWondersDuel, replay);
+});
+
 function updateReplayControls() {
+  updateViewPicker();
   if (!activeReplay) {
     replayControls.hidden = true;
     document.documentElement.dataset.localReplayReady = 'false';
@@ -722,25 +762,27 @@ function updateReplayControls() {
     return;
   }
   replayControls.hidden = false;
-  replayPreviousButton.disabled = activeReplay.cursor === 0;
-  replayNextButton.disabled = activeReplay.cursor === activeReplay.frames.length;
+  replayPreviousButton.disabled = activeReplay.busy || activeReplay.cursor === 0;
+  replayNextButton.disabled = activeReplay.busy || activeReplay.cursor === activeReplay.frames.length;
   replayPosition.textContent = `${activeReplay.cursor} / ${activeReplay.frames.length}`;
   const moveId = activeReplay.cursor === 0
     ? activeReplay.capture.replay.initial_move_id
     : activeReplay.frames[activeReplay.cursor - 1].move_id;
   window.localSevenWondersDuelReplay = {
     tableId: activeReplay.capture.source.table_id,
+    view: activeReplay.view,
     cursor: activeReplay.cursor,
     moveId,
     total: activeReplay.frames.length,
   };
-  document.documentElement.dataset.localReplayReady = 'true';
+  document.documentElement.dataset.localReplayReady = String(!activeReplay.busy);
 }
 
 function applyReplayState(game, notification) {
   const state = stateFromNotification(game.gamedatas, notification);
   if (!state) return;
   game.onLeavingState?.(game.gamedatas.gamestate.name);
+  prepareReplayState(state);
   game.gamedatas.gamestate = state;
   window.localBga.activePlayerId = state.active_player;
   document.body.classList.toggle('current_player_is_active', game.isCurrentPlayerActive());
@@ -765,53 +807,78 @@ function applyReplayState(game, notification) {
 
 async function applyReplayFrame(game, frame) {
   await dispatchNotifications(game, frame.notifications, appendGameLog, true);
+  // Public reveals animate the decree but don't replace the initial board data.
+  for (const { args } of frame.notifications) {
+    for (const chamber of Object.values(args.senateAction?.chambers ?? {})) {
+      for (const { position } of chamber.revealDecrees ?? []) {
+        const card = game.gamedatas.decreesSituation?.find(d => String(d.location_arg) === String(position));
+        if (card?.hidden) delete card.hidden;
+      }
+    }
+  }
   for (const state of frame.states) applyReplayState(game, state);
 }
 
-function replayResponse(capture) {
-  const gamedatas = structuredClone(
-    capture.replay.initial_states[capture.replay.viewer_id],
-  );
+function replayResponse(replay) {
+  const gamedatas = structuredClone(replay.initial);
   return {
     ok: true,
     snapshot: { activePlayerId: Number(gamedatas.gamestate.active_player) },
     gamedatas,
-    viewHtml: capture.replay.view_html,
+    viewHtml: replay.capture.replay.view_html,
+    flipPlayers: replay.viewerId !== replay.capture.replay.viewer_id ? gamedatas.players : null,
+    omniscient: replay.view === 'all',
     notifications: [],
   };
 }
 
-async function showReplayCursor(cursor) {
+async function showReplayCursor(cursor, view = activeReplay?.view) {
   if (!activeReplay || activeReplay.busy
       || cursor < 0 || cursor > activeReplay.frames.length) return;
   activeReplay.busy = true;
+  document.getElementById('local-open-history').disabled = true;
   openReplayButton.disabled = true;
   setupOpenReplayButton.disabled = true;
   newGameButton.disabled = true;
   updateReplayControls();
   try {
-    if (!activeReplay.game || cursor !== activeReplay.cursor + 1) {
-      const response = replayResponse(activeReplay.capture);
+    if (!activeReplay.game || view !== activeReplay.view || cursor !== activeReplay.cursor + 1) {
+      const projection = view === activeReplay.view ? activeReplay : replayView(activeReplay.capture, view);
+      const response = replayResponse({ ...projection, capture: activeReplay.capture, view });
       const displaySession = {
-        humanSeat: activeReplay.capture.replay.viewer_id - 1,
+        humanSeat: projection.viewerId - 1,
         sessionId: `bga-replay-${activeReplay.capture.source.table_id}`,
       };
-      activeReplay.game = await build(response, displaySession, { readOnly: true });
+      const game = await build(response, displaySession, { readOnly: true });
+      if (projection !== activeReplay) Object.assign(activeReplay, projection);
+      Object.assign(activeReplay, { view, game });
       activeReplay.cursor = 0;
       clearGameLog();
     }
-    while (activeReplay.cursor < cursor) {
-      try {
+    // Skip intermediate browser layouts when rebuilding the same move for a different seat.
+    const catchingUp = cursor - activeReplay.cursor > 1;
+    if (catchingUp) playArea.style.display = 'none';
+    try {
+      while (activeReplay.cursor < cursor) {
         await applyReplayFrame(
           activeReplay.game,
-          activeReplay.frames[activeReplay.cursor],
+          structuredClone(activeReplay.frames[activeReplay.cursor]),
         );
-      } catch (error) {
-        activeReplay.game = null;
-        throw error;
+        activeReplay.cursor += 1;
       }
-      activeReplay.cursor += 1;
+    } catch (error) {
+      activeReplay.game = null;
+      throw error;
+    } finally {
+      if (catchingUp) playArea.style.removeProperty('display');
     }
+    if (catchingUp) {
+      activeReplay.game.updateLayout();
+      activeReplay.game.autoUpdateScale();
+    }
+    if (view === 'all') markHiddenCards(activeReplay.game);
+    document.getElementById('local-active-player').textContent = view === 'all'
+      ? 'Omniscient' : activeReplay.names?.[view] ?? activeReplay.game.gamedatas.players[view].name;
     const moveId = activeReplay.cursor === 0
       ? activeReplay.capture.replay.initial_move_id
       : activeReplay.frames[activeReplay.cursor - 1].move_id;
@@ -822,6 +889,7 @@ async function showReplayCursor(cursor) {
     clearError();
   } finally {
     if (activeReplay) activeReplay.busy = false;
+    document.getElementById('local-open-history').disabled = false;
     openReplayButton.disabled = false;
     setupOpenReplayButton.disabled = false;
     newGameButton.disabled = false;
@@ -840,7 +908,12 @@ async function openReplayText(text) {
   const previousReplay = activeReplay;
   activeReplay = {
     capture,
-    frames: createReplayFrames(capture),
+    source: 'bga-' + capture.source.table_id,
+    view: String(capture.replay.viewer_id),
+    names: capture.replay.initial_states[1] && capture.replay.initial_states[2]
+      ? Object.fromEntries([1, 2].map(id => [id, capture.replay.initial_states[id].players[id].name]))
+      : null,
+    ...replayView(capture, capture.replay.viewer_id),
     cursor: 0,
     game: null,
     busy: false,
@@ -981,8 +1054,9 @@ newGameButton.addEventListener('click', () => {
   replacementBaseline = stored;
   openSetup();
 });
+const openLibrary = setupLibrary(replayFileInput);
 for (const button of [openReplayButton, setupOpenReplayButton]) {
-  button.addEventListener('click', () => replayFileInput.click());
+  button.addEventListener('click', () => openLibrary());
 }
 replayFileInput.addEventListener('change', () => {
   const [file] = replayFileInput.files;
@@ -994,13 +1068,13 @@ replayFileInput.addEventListener('change', () => {
   });
 });
 let replayStepQueue = Promise.resolve();
-function queueReplayStep(delta) {
+function queueReplayStep(delta, view) {
   const replay = activeReplay;
   if (!replay) return;
   replayStepQueue = replayStepQueue
     .then(() => {
       if (activeReplay !== replay) return undefined;
-      return showReplayCursor(activeReplay.cursor + delta);
+      return showReplayCursor(activeReplay.cursor + delta, view);
     })
     .catch(error => showError(error));
   window.localSevenWondersDuelReady = replayStepQueue;
@@ -1030,6 +1104,7 @@ function formatResult(terminal, aiLabel) {
 
 function clearArchiveReplay() {
   archiveReplay = null;
+  updateViewPicker();
   archiveControls.hidden = true;
   document.documentElement.dataset.localArchiveReady = 'false';
   delete window.localSevenWondersDuelArchiveReplay;
@@ -1040,6 +1115,7 @@ function updateArchiveControls() {
     clearArchiveReplay();
     return;
   }
+  updateViewPicker();
   const total = archiveReplay.data.frames.length - 1;
   archiveControls.hidden = false;
   archiveButtons.first.disabled = archiveReplay.busy || archiveReplay.cursor === 0;
@@ -1051,6 +1127,7 @@ function updateArchiveControls() {
   archiveExport.setAttribute('download', `seven-wonders-duel-${archiveReplay.matchId}.json`);
   window.localSevenWondersDuelArchiveReplay = {
     matchId: archiveReplay.matchId,
+    view: archiveReplay.view,
     cursor: archiveReplay.cursor,
     total,
     activePlayerId: archiveReplay.data.frames[archiveReplay.cursor].activePlayerId,
@@ -1059,7 +1136,7 @@ function updateArchiveControls() {
   document.documentElement.dataset.localArchiveReady = archiveReplay.busy ? 'false' : 'true';
 }
 
-async function showArchiveCursor(cursor) {
+async function showArchiveCursor(cursor, view = archiveReplay?.view) {
   const replay = archiveReplay;
   if (!replay || replay.busy) return;
   const total = replay.data.frames.length - 1;
@@ -1067,26 +1144,30 @@ async function showArchiveCursor(cursor) {
   replay.busy = true;
   updateArchiveControls();
   try {
-    const frame = replay.data.frames[cursor];
+    const data = view === replay.view ? replay.data : await fetchArchiveReplay(replay.matchId, view);
+    if (archiveReplay !== replay) return;
+    const frame = data.frames[cursor];
     const response = normalizeResponse({
       ok: true,
       snapshot: { activePlayerId: frame.activePlayerId },
       gamedatas: structuredClone(frame.gamedatas),
-      viewHtml: replay.data.viewHtml,
+      viewHtml: data.viewHtml,
+      omniscient: view === 'all',
       notifications: [],
     });
-    const humanSeat = replay.data.viewerId - 1;
-    const displaySession = { humanSeat, sessionId: `archive-${replay.matchId}`, ai: replay.data.match.ai };
+    const humanSeat = data.match.humanSeat;
+    const displaySession = { humanSeat: data.viewerId - 1, sessionId: `archive-${replay.matchId}`, ai: data.match.ai };
     const game = await build(response, displaySession, { readOnly: true });
     if (archiveReplay !== replay) return;
-    replay.cursor = cursor;
+    Object.assign(replay, { data, cursor, view });
+    if (view === 'all') markHiddenCards(game);
     const aiLabel = replay.data.match.ai.label ?? replay.data.match.ai.id;
     for (const playerId of [1, 2]) {
       const name = playerId === humanSeat + 1 ? 'You' : aiLabel;
       const nameNode = document.getElementById(`player_name_${playerId}`);
       const seatNode = document.getElementById(`local-seat-${playerId}`);
       if (nameNode) nameNode.textContent = name;
-      if (seatNode) seatNode.textContent = `${playerId === 1 ? 'South seat' : 'North seat'} · ${name}`;
+      if (seatNode) seatNode.textContent = `${playerId === data.viewerId ? 'South seat' : 'North seat'} · ${name}`;
     }
     clearGameLog();
     for (let index = 1; index <= cursor; index += 1) {
@@ -1109,7 +1190,8 @@ async function showArchiveCursor(cursor) {
     document.getElementById('pagemaintitletext').textContent =
       `Saved match · step ${cursor} / ${total} · ${actor}${ending}`;
     document.getElementById('local-active-player-label').textContent = 'Replay';
-    document.getElementById('local-active-player').textContent = `You · Player ${humanSeat + 1}`;
+    document.getElementById('local-active-player').textContent = view === 'all'
+      ? 'Omniscient' : `${replay.names?.[view] ?? 'You'} · Player ${view}`;
     clearError();
   } finally {
     replay.busy = false;
@@ -1117,15 +1199,23 @@ async function showArchiveCursor(cursor) {
   }
 }
 
-async function openArchiveReplay(matchId) {
-  const response = await fetch(`/local/matches/${matchId}/replay`);
+async function fetchArchiveReplay(matchId, view) {
+  const response = await fetch(`/local/matches/${matchId}/replay` + (view ? '?view=' + view : ''));
   const data = await response.json();
   if (!response.ok || !data.ok) throw new Error(data.error?.message ?? `Replay failed (HTTP ${response.status})`);
+  return data;
+}
+
+async function openArchiveReplay(matchId) {
+  const data = await fetchArchiveReplay(matchId);
   clearReplayMode();
   if (historyDialog.open) historyDialog.close();
   if (setupDialog.open) setupDialog.close();
   showAiPause(null, null);
-  archiveReplay = { matchId, data, cursor: 0, busy: false };
+  const names = { 1: 'You', 2: 'You' };
+  names[2 - data.match.humanSeat] = data.match.ai.label ?? data.match.ai.id;
+  archiveReplay = { matchId, data, cursor: 0, busy: false, source: matchId,
+    view: String(data.viewerId), names: data.match.status === 'finished' ? names : null };
   archiveStatusNode.dataset.state = 'idle';
   archiveStatusNode.textContent = 'Viewing saved match';
   await showArchiveCursor(0);
@@ -1133,14 +1223,18 @@ async function openArchiveReplay(matchId) {
 }
 
 let archiveStepQueue = Promise.resolve();
-function queueArchiveStep(target) {
+function queueArchiveStep(target, view) {
   const replay = archiveReplay;
   if (!replay) return;
   archiveStepQueue = archiveStepQueue
-    .then(() => archiveReplay === replay ? showArchiveCursor(target(replay)) : undefined)
+    .then(() => archiveReplay === replay ? showArchiveCursor(target(replay), view) : undefined)
     .catch(error => showError(error));
   window.localSevenWondersDuelReady = archiveStepQueue;
 }
+viewSelect.addEventListener('change', () => {
+  if (activeReplay) queueReplayStep(0, viewSelect.value);
+  else if (archiveReplay) queueArchiveStep(replay => replay.cursor, viewSelect.value);
+});
 archiveButtons.first.addEventListener('click', () => queueArchiveStep(() => 0));
 archiveButtons.previous.addEventListener('click', () => queueArchiveStep(replay => replay.cursor - 1));
 archiveButtons.next.addEventListener('click', () => queueArchiveStep(replay => replay.cursor + 1));
@@ -1150,7 +1244,7 @@ archiveButtons.exit.addEventListener('click', () => {
   window.localSevenWondersDuelReady = resumeStoredMatch();
 });
 document.addEventListener('keydown', event => {
-  if (!archiveReplay || event.target?.closest?.('input, textarea, dialog[open]')) return;
+  if (!archiveReplay || event.target?.closest?.('input, select, textarea, dialog[open]')) return;
   if (event.key === 'ArrowLeft') queueArchiveStep(replay => replay.cursor - 1);
   if (event.key === 'ArrowRight') queueArchiveStep(replay => replay.cursor + 1);
 });
@@ -1279,7 +1373,14 @@ clearArchiveReplay();
 archiveClient.flush();
 updateReplayControls();
 window.localSevenWondersDuelReady = openReplayFromQuery().then(tableId => {
-  if (tableId === null) return resumeStoredMatch();
+  if (tableId === null) {
+    const library = new URLSearchParams(location.search).get('library');
+    if (library) {
+      openSetup();
+      return openLibrary(library === 'top');
+    }
+    return resumeStoredMatch();
+  }
   return null;
 }).catch(error => {
   showError(error);

@@ -90,6 +90,52 @@ function summary(record) {
   };
 }
 
+function revealBoard({ gamedatas, hiddenDecks }) {
+  if (!hiddenDecks) {
+    throw new MatchArchiveError(422, 'replay_failed', 'Hidden decks are missing from the replay');
+  }
+  // The board first draws the full view and then applies the current state
+  // arguments. During wonder selection only the latter holds the draft.
+  for (const data of [gamedatas, gamedatas.gamestate.args]) {
+    if (!data) continue;
+    for (const card of data.draftpool?.cards ?? []) {
+      if (card.building != null) continue;
+      const location = `age${data.draftpool.age || 1}`;
+      const building = hiddenDecks.building.find(b =>
+        b.location === location && b.location_arg === card.location);
+      if (!building) continue;
+      card.building = building.id;
+      card.spriteXY = gamedatas.buildings[building.id].spriteXY;
+      card.available = false;
+      card.hidden = true;
+    }
+    for (const decree of data.decreesSituation ?? []) {
+      if (decree.id !== 17) continue;
+      const card = hiddenDecks.decree.find(d =>
+        d.location === 'board' && d.location_arg === decree.location_arg);
+      if (card) Object.assign(decree, { id: card.id, hidden: true });
+    }
+    for (const [space, god] of Object.entries(data.divinitiesSituation?.spaces ?? {})) {
+      if (god.id !== 0) continue;
+      const card = hiddenDecks.divinity.find(d => d.location === `space${space}`);
+      if (!card) continue;
+      Object.assign(god, { id: card.id, hidden: true });
+      if (card.id === 1) {
+        god.enkiProgressTokenIds = hiddenDecks.progress_token.filter(t => t.location === 'enki').map(t => t.id);
+      }
+    }
+    for (const id of [1, 2]) {
+      for (const row of data.conspiraciesSituation?.[id] ?? []) {
+        if (row.triggered) continue;
+        const card = hiddenDecks.conspiracy.find(c =>
+          Number(c.location) === id && c.location_arg === row.position);
+        if (card) Object.assign(row, { conspiracy: card.id, hidden: true });
+      }
+    }
+  }
+  return gamedatas;
+}
+
 export function createMatchArchive({
   directory,
   callRuntime,
@@ -426,20 +472,33 @@ export function createMatchArchive({
   }
 
   const frameCache = new Map();
-  async function frames(matchId) {
+  async function frames(matchId, view = null) {
     const record = await get(matchId);
-    const key = `${matchId}:${record.revision}`;
+    if (![null, '1', '2', 'all'].includes(view)) {
+      throw new MatchArchiveError(400, 'invalid_request', 'Replay view must be 1, 2 or all');
+    }
+    const omniscient = view === 'all';
+    const viewerId = view === null || omniscient ? record.humanSeat + 1 : Number(view);
+    const alternate = omniscient || viewerId !== record.humanSeat + 1;
+    if (alternate && record.status !== 'finished') {
+      throw new MatchArchiveError(403, 'match_in_progress', 'Alternate views require a finished match');
+    }
+    const key = `${matchId}:${record.revision}:${omniscient ? 'all' : viewerId}`;
     if (!frameCache.has(key)) {
       const pending = (async () => {
         const replay = await callRuntime({
           type: 'replay_frames',
           rootSeed: record.rootSeed,
           canonicalHistory: record.canonicalHistory,
-          viewerId: record.humanSeat + 1,
+          viewerId,
+          omniscient,
         });
         if (!replay?.ok || replay.frames.length !== record.steps.length + 1) {
           throw new MatchArchiveError(422, 'replay_failed',
             `Archived match could not be replayed: ${replay?.error ?? 'step count differs'}`);
+        }
+        if (alternate && replay.frames.at(-1).gamedatas.gamestate.name !== 'gameEnd') {
+          throw new MatchArchiveError(403, 'match_in_progress', 'Alternate views require a finished match');
         }
         // The frames must end at exactly the table that was saved; otherwise
         // the rules changed since the match was played and the replay would
@@ -466,7 +525,8 @@ export function createMatchArchive({
             archivedAt: index === 0 ? record.createdAt : record.steps[index - 1].archivedAt,
             activePlayerId: frame.activePlayerId,
             humanActions: frame.humanActions,
-            gamedatas: frame.gamedatas,
+            gamedatas: omniscient ? revealBoard(frame) : frame.gamedatas,
+            ...(omniscient ? { hiddenDecks: frame.hiddenDecks } : {}),
             notifications: frame.notifications,
           })),
         };

@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import { access, readdir, readFile, stat } from 'node:fs/promises';
@@ -370,7 +371,7 @@ function serveMatchArchive(request, response, route, archive) {
   const task = route.kind === 'list'
     ? archive.list().then(result => ({ ok: true, ...result }))
     : route.kind === 'replay'
-      ? archive.frames(route.matchId)
+      ? archive.frames(route.matchId, new URL(request.url, 'http://localhost').searchParams.get('view'))
       : archive.get(route.matchId);
   task.then(result => {
     if (route.kind === 'export') {
@@ -381,6 +382,17 @@ function serveMatchArchive(request, response, route, archive) {
     }
     sendJson(request, response, 200, route.kind === 'record' ? { ok: true, match: result } : result);
   }).catch(fail);
+}
+
+let catalogRequest;
+function replayCatalog() {
+  if (!catalogRequest) {
+    catalogRequest = promisify(execFile)('python3', ['local/replay_catalog.py', 'training-games/bga'],
+      { cwd: projectRoot, maxBuffer: 32 * 1024 * 1024, timeout: 60000 })
+      .then(({ stdout }) => JSON.parse(stdout))
+      .finally(() => { catalogRequest = null; });
+  }
+  return catalogRequest;
 }
 
 export function createServer({
@@ -785,6 +797,11 @@ export function createServer({
       return;
     }
 
+    if (requestPath(requestTarget) === '/local/replay-library.json') {
+      replayCatalog().then(games => sendJson(request, response, 200, games))
+        .catch(() => send(response, 500, 'Replay catalog unavailable'));
+      return;
+    }
     const replayId = replayTableId(requestTarget);
     if (replayId !== null) {
       readFile(resolve(projectRoot, 'training-games/bga', `${replayId}.json`)).then(content => {

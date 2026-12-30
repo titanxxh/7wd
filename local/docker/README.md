@@ -175,14 +175,26 @@ Details:
   archive first stored the step. Steps that waited during an outage share the
   time of the save that delivered them.
 - **History** lists matches. **Replay** steps read-only from step 0 to the end
-  (buttons or ←/→) from your seat's viewpoint at that time. No AI is called,
-  the live match is not touched, and the opponent's private information is
-  not sent. A record whose actions no longer reach its saved table (for
-  example after a rules change) is refused instead of shown differently.
+  (buttons or ←/→). The live match stays unchanged and the AI stays idle.
+  Unfinished matches allow only your own seat. The server rejects a replay
+  if its actions no longer reach the saved table.
+- **View** switches between the two players and **Omniscient** at the same
+  step in finished matches and two-seat BGA captures. Dashed outlines mark
+  revealed hidden cards. **Hidden cards** lists private choices and, for
+  local matches, the reconstructed decks. BGA captures omit the shuffle.
+  The viewer combines both seats and later reveals, leaving unrecorded
+  cards face down and listing them as **Unknown**.
 - **Export** downloads the full record, including the seed, so it reveals
   hidden cards.
 - **Continue** resumes an unfinished match, also from another browser.
-- **Open replay** still opens BGA replay files. `?replay=<table>` reads
+- **Open replay** lists local full-expansion BGA matches. Use **Open JSON file**
+  to import a file. `?library=all` opens the library and `?library=top` shows
+  up to ten recent picks. The server uses Python 3 to join replay headers
+  with the mounted Elo scans by table and player ID. Missing ratings and
+  finish times sort last. Picks use the latest global ranking snapshot,
+  one distinct normal finish per featured player in the preceding 30 days,
+  both pre-game ratings above 1800, strongest opponent first.
+- `?replay=<table>` reads
   `<table>.json` from `LOCAL_PLAY_BGA_REPLAYS`. BGA captures are personal data
   and not in the repository, so the default is an empty directory.
 

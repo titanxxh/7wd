@@ -170,9 +170,8 @@ final class BgaRuntime
 
     /**
      * Replays a recorded local match once and returns, for every committed
-     * step, the fixed viewer's table and the notifications that viewer
-     * received. Hidden state (snapshot, chance tape, referee data and the
-     * other player's private notifications) is never returned.
+     * step, the fixed viewer's table and notifications. Only an explicit
+     * omniscient replay of a completed game includes hidden decks.
      */
     private static function replayFrames(array $request): array
     {
@@ -194,7 +193,8 @@ final class BgaRuntime
                 'rulesOnly' => true,
             ]);
             $stepsOnly = ($request['stepsOnly'] ?? false) === true;
-            $frame = function (array $snapshot, ?int $actorId, array $actions, array $notifications) use ($viewerId, $stepsOnly): array {
+            $omniscient = ($request['omniscient'] ?? false) === true;
+            $frame = function (array $snapshot, ?int $actorId, array $actions, array $notifications) use ($viewerId, $stepsOnly, $omniscient): array {
                 if ($stepsOnly) {
                     return ['actorId' => $actorId, 'actionCount' => count($actions)];
                 }
@@ -207,12 +207,12 @@ final class BgaRuntime
                 if (!($view['ok'] ?? false)) {
                     throw new RuntimeException($view['error'] ?? 'PHP replay view failed');
                 }
-                $visible = array_values(array_filter(
+                $visible = $omniscient ? $notifications : array_values(array_filter(
                     $notifications,
                     fn ($notification) => !array_key_exists('player_id', $notification)
                         || (int) $notification['player_id'] === $viewerId,
                 ));
-                return [
+                $result = [
                     'actorId' => $actorId,
                     'actionCount' => count($actions),
                     'humanActions' => $actorId === $viewerId ? $actions : null,
@@ -220,6 +220,24 @@ final class BgaRuntime
                     'gamedatas' => $view['gamedatas'],
                     'notifications' => $visible,
                 ];
+                if ($omniscient) {
+                    $decks = $snapshot['decks'];
+                    unset($decks['influence_cube']);
+                    $result['hiddenDecks'] = $decks;
+                    // Keep the board oriented to the selected seat, even
+                    // while showing the other player's pending choices.
+                    if ($snapshot['activePlayerId'] !== $viewerId) {
+                        LocalStore::setCurrentPlayerId($snapshot['activePlayerId']);
+                        $choices = SevenWondersDuel::get()->gamestate->state()['args']['_private'] ?? [];
+                        LocalStore::setCurrentPlayerId($viewerId);
+                        unset($choices['myConspiracies']);
+                        if ($choices) {
+                            $args = &$result['gamedatas']['gamestate']['args'];
+                            $args['_private'] = $choices + ($args['_private'] ?? []);
+                        }
+                    }
+                }
+                return $result;
             };
             $frames = [$frame($result['snapshot'], null, [], [])];
             for ($index = 0; $index < count($history); $index++) {
@@ -263,6 +281,9 @@ final class BgaRuntime
             ]);
             if (!($last['ok'] ?? false)) {
                 throw new RuntimeException($last['error'] ?? 'PHP replay view failed');
+            }
+            if ($omniscient && $last['gamedatas']['gamestate']['name'] !== SevenWondersDuel::STATE_GAME_END_NAME) {
+                throw new InvalidArgumentException('Omniscient replay requires a finished match');
             }
             return [
                 'ok' => true,
