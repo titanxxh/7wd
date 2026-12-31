@@ -60,6 +60,9 @@ const path = require('node:path');
 const args = process.argv.slice(2);
 const option = name => args[args.indexOf(name) + 1];
 fs.writeFileSync(process.env.BGA_TEST_SCAN_ARGS, JSON.stringify(args));
+if (process.env.BGA_TEST_SCAN_CALLS) {
+  fs.appendFileSync(process.env.BGA_TEST_SCAN_CALLS, JSON.stringify(args) + '\n');
+}
 const rows = JSON.parse(fs.readFileSync(process.env.BGA_TEST_SCAN_FIXTURE, 'utf8'));
 const out = option('--out');
 const header = 'table_id,player_1_id,player_1_elo_before,player_2_id,player_2_elo_before,'
@@ -75,6 +78,7 @@ fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify({
   from: option('--from'),
   to: option('--to'),
   completed_at: new Date().toISOString(),
+  table_info_errors: Number(process.env.BGA_TEST_TABLE_ERRORS ?? 0),
 }));
 `, { mode: 0o700 });
 }
@@ -98,8 +102,8 @@ function scanEnvironment(directory, extra = {}) {
   return environment;
 }
 
-async function runCycle(environment) {
-  const child = spawn(process.execPath, [CYCLE], {
+async function runCycle(environment, ...args) {
+  const child = spawn(process.execPath, [CYCLE, ...args], {
     cwd: ROOT,
     env: environment,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -236,6 +240,81 @@ test('a run before the interval elapses launches no scan', async t => {
     fs.existsSync(path.join(environment.BGA_CAPTURE_OUTPUT_ROOT, 'queue-inbox')),
     false,
   );
+});
+
+test('each incremental run catches up, overlaps recent history, and stages only new tables', async t => {
+  const directory = temporaryRoot(t, 'duel-elo-scan-incremental-');
+  const environment = scanEnvironment(directory);
+  const snapshotRoot = environment.BGA_ELO_SNAPSHOT_ROOT;
+  const lastTo = Date.now() - 10 * DAY;
+  writeSnapshot(path.join(snapshotRoot, 'alltime-elo-top100-periodic'), {
+    from: new Date(lastTo - 28 * DAY).toISOString(),
+    to: new Date(lastTo).toISOString(),
+  });
+  const finished = new Date(Date.now() - DAY / 2).toISOString();
+  fs.writeFileSync(environment.BGA_TEST_SCAN_FIXTURE, JSON.stringify([
+    { table_id: '301', game_end_status: 'normal_end', finished_at: finished },
+    { table_id: '302', game_end_status: 'normal_end', finished_at: finished },
+    { table_id: '303', game_end_status: 'normal_end', finished_at: finished },
+    { table_id: '304', game_end_status: 'concession', finished_at: finished },
+    { table_id: '305', game_end_status: 'normal_end', finished_at: finished },
+  ]));
+  fs.writeFileSync(`${environment.BGA_CAPTURE_QUEUE}.review.json`, JSON.stringify({
+    305: { reason: 'retry', checked: '2026-12-29' },
+  }));
+  fs.writeFileSync(environment.BGA_CAPTURE_QUEUE, '302\n');
+  fs.writeFileSync(path.join(environment.BGA_CAPTURE_OUTPUT_ROOT, '303.json'), '{}');
+  const inbox = path.join(environment.BGA_CAPTURE_OUTPUT_ROOT, 'queue-inbox');
+  const first = await runCycle(environment, '--incremental');
+  assert.equal(first.code, 0, first.stderr);
+  const firstArgs = JSON.parse(fs.readFileSync(environment.BGA_TEST_SCAN_ARGS));
+  const afterFlag = (args, flag) => args[args.indexOf(flag) + 1];
+  assert.equal(afterFlag(firstArgs, '--from'), new Date(lastTo - 2 * DAY).toISOString());
+  const [file] = fs.readdirSync(inbox);
+  assert.equal(fs.readFileSync(path.join(inbox, file), 'utf8'), '301\n');
+  assert.equal(latestCompletedWindow(snapshotRoot).getTime(), lastTo);
+
+  const second = await runCycle({ ...environment, BGA_TEST_TABLE_ERRORS: '1' }, '--incremental');
+  assert.equal(second.code, 0, second.stderr);
+  assert.match(second.stderr, /metadata scan incomplete/);
+  const secondArgs = JSON.parse(fs.readFileSync(environment.BGA_TEST_SCAN_ARGS));
+  const overlap = new Date(Date.parse(afterFlag(firstArgs, '--to')) - 2 * DAY);
+  assert.equal(afterFlag(secondArgs, '--from'), overlap.toISOString());
+  assert.deepEqual(fs.readdirSync(inbox), [file]);
+
+  const third = await runCycle(environment, '--incremental');
+  assert.equal(third.code, 0, third.stderr);
+  const thirdArgs = JSON.parse(fs.readFileSync(environment.BGA_TEST_SCAN_ARGS));
+  assert.equal(afterFlag(thirdArgs, '--from'), overlap.toISOString());
+  assert(Date.parse(afterFlag(thirdArgs, '--to')) > Date.parse(afterFlag(secondArgs, '--to')));
+});
+
+test('a stopped incremental scan resumes before checking for newer tables', async t => {
+  const directory = temporaryRoot(t, 'duel-elo-scan-resume-incremental-');
+  const calls = path.join(directory, 'calls.jsonl');
+  const environment = scanEnvironment(directory, { BGA_TEST_SCAN_CALLS: calls });
+  fs.writeFileSync(environment.BGA_TEST_SCAN_FIXTURE, '[]');
+  const snapshotRoot = environment.BGA_ELO_SNAPSHOT_ROOT;
+  const lastTo = Date.now() - 4 * DAY;
+  writeSnapshot(path.join(snapshotRoot, 'alltime-elo-top100-periodic'), {
+    from: new Date(lastTo - 28 * DAY).toISOString(),
+    to: new Date(lastTo).toISOString(),
+  });
+  const stopped = path.join(snapshotRoot, 'incremental-elo-scans', 'alltime-elo-top100-stopped');
+  const from = new Date(lastTo - 2 * DAY).toISOString();
+  const stoppedTo = Date.now() - DAY;
+  const to = new Date(stoppedTo).toISOString();
+  writeSnapshot(stopped, { from, to, plan: true, complete: false });
+
+  const result = await runCycle(environment, '--incremental');
+  assert.equal(result.code, 0, result.stderr);
+  const [resumed, fresh] = fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse);
+  const afterFlag = (args, flag) => args[args.indexOf(flag) + 1];
+  assert.equal(afterFlag(resumed, '--out'), stopped);
+  assert.equal(afterFlag(resumed, '--to'), to);
+  assert.equal(afterFlag(resumed, '--state-root'), path.join(stopped, 'state'));
+  assert.equal(afterFlag(fresh, '--from'), new Date(stoppedTo - 2 * DAY).toISOString());
+  assert(Date.parse(afterFlag(fresh, '--to')) > stoppedTo);
 });
 
 test('a due run scans the next contiguous window and queues capturable targets oldest first', async t => {

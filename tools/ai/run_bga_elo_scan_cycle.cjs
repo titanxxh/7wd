@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
+const { readReviews } = require('./bga_replay_review.cjs');
+
 const root = path.resolve(__dirname, '../..');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SUMMARY_KIND = 'bga-sevenwondersduel-alltime-elo-top100-metadata';
@@ -11,6 +13,7 @@ const TARGETS_FILE = 'capture-targets-elo-gt-1800.txt';
 const SNAPSHOT_FILES = ['summary.json', 'games.csv', TARGETS_FILE];
 const PLAN_FILE = 'scan-plan.json';
 const REPORT_FILE = 'enqueue-report.json';
+const RECENT_OVERLAP_MS = 2 * DAY_MS;
 
 function startOfUtcDay(date) {
   return new Date(Date.UTC(
@@ -86,11 +89,14 @@ function completedSummary(directory) {
   return summary;
 }
 
-function latestCompletedWindow(snapshotRoot) {
+function latestCompletedWindow(snapshotRoot, { requireEnqueued = false } = {}) {
   let latest = null;
   for (const directory of snapshotDirectories(snapshotRoot)) {
     const summary = completedSummary(directory);
     if (summary === null) continue;
+    if (requireEnqueued && (
+      summary.table_info_errors !== 0 || !fs.existsSync(path.join(directory, REPORT_FILE))
+    )) continue;
     const to = new Date(summary.to);
     if (latest === null || to > latest) latest = to;
   }
@@ -170,6 +176,11 @@ const snapshotRoot = path.resolve(
   root,
   process.env.BGA_ELO_SNAPSHOT_ROOT ?? 'training-games/bga',
 );
+const incrementalRoot = path.join(snapshotRoot, 'incremental-elo-scans');
+const incremental = process.argv[2] === '--incremental';
+if (process.argv.length !== (incremental ? 3 : 2)) {
+  throw new Error('Usage: node tools/ai/run_bga_elo_scan_cycle.cjs [--incremental]');
+}
 const captureRoot = path.resolve(
   root,
   process.env.BGA_CAPTURE_OUTPUT_ROOT ?? 'training-games/bga',
@@ -242,7 +253,7 @@ function enqueueSnapshot(directory, now) {
       now,
       retentionDays,
       captured: capturedTables(),
-      queued: new Set([...readTableIds(queuePath), ...inboxTables(inboxName)]),
+      queued: new Set([...readTableIds(queuePath), ...Object.keys(readReviews(queuePath)), ...inboxTables(inboxName)]),
     },
   );
   const inboxFile = path.join(inboxRoot, inboxName);
@@ -286,10 +297,79 @@ function runScan(args) {
   });
 }
 
+async function scanAndEnqueue(directory, window, now, { resumed = false } = {}) {
+  if (window.to.getTime() <= window.from.getTime()) {
+    throw new Error('Planned scan window is empty');
+  }
+  if (completedSummary(directory) !== null) {
+    throw new Error(`${path.basename(directory)} already holds a completed snapshot`);
+  }
+  if (!resumed) {
+    writePrivate(path.join(directory, PLAN_FILE), `${JSON.stringify({
+      from: window.from.toISOString(),
+      to: window.to.toISOString(),
+      top,
+      planned_at: now.toISOString(),
+    }, null, 2)}\n`);
+  }
+  console.log(
+    `[elo-scan] ${resumed ? 'resuming' : 'scanning'} ${path.basename(directory)} `
+    + `window=${window.from.toISOString()}..${window.to.toISOString()} account=${accountSlot}`,
+  );
+  const result = await runScan([
+    '--from', window.from.toISOString(),
+    '--to', window.to.toISOString(),
+    '--top', String(top),
+    '--out', directory,
+    '--account', accountSlot,
+    ...(incremental ? ['--state-root', path.join(directory, 'state')] : []),
+  ]);
+  if (requestedStopSignal !== null) {
+    console.log(`[elo-scan] stopped by ${requestedStopSignal}`);
+    return null;
+  }
+  if (result.status !== 0) {
+    throw new Error(`Snapshot scan exited with ${result.status ?? result.signal}`);
+  }
+  const summary = completedSummary(directory);
+  if (summary === null
+      || summary.from !== window.from.toISOString()
+      || summary.to !== window.to.toISOString()) {
+    throw new Error('Snapshot scan did not complete the planned window');
+  }
+  const report = enqueueSnapshot(directory, now);
+  console.log(JSON.stringify({ due: true, snapshot: report.snapshot, counts: report.counts }));
+  if (incremental && summary.table_info_errors !== 0) {
+    console.warn('[elo-scan] metadata scan incomplete; kept the last fully scanned window');
+  }
+  return summary;
+}
+
 async function main() {
   const now = new Date();
-  for (const directory of unreportedSnapshots(snapshotRoot)) {
+  const outputRoot = incremental ? incrementalRoot : snapshotRoot;
+  for (const directory of unreportedSnapshots(outputRoot)) {
     enqueueSnapshot(directory, now);
+  }
+  if (incremental) {
+    const lastTo = latestCompletedWindow(incrementalRoot, { requireEnqueued: true })
+      ?? latestCompletedWindow(snapshotRoot)
+      ?? now;
+    const windowStart = lastEnd => new Date(Math.max(
+      now.getTime() - retentionDays * DAY_MS,
+      Math.min(lastEnd.getTime(), now.getTime()) - RECENT_OVERLAP_MS,
+    ));
+    let from = windowStart(lastTo);
+    const resumed = pendingPlan(incrementalRoot, from, top);
+    if (resumed !== null) {
+      const summary = await scanAndEnqueue(resumed.directory, resumed, now, { resumed: true });
+      if (summary === null || summary.table_info_errors !== 0) return;
+      from = windowStart(resumed.to);
+    }
+    const stamp = now.toISOString().replace(/[^\d]/g, '');
+    const directory = path.join(outputRoot, `alltime-elo-top${top}-incremental-${stamp}`);
+    await scanAndEnqueue(directory, { from, to: now }, now);
+    return;
   }
   const lastTo = latestCompletedWindow(snapshotRoot);
   const plan = planScan({ lastTo, now, intervalDays });
@@ -303,48 +383,9 @@ async function main() {
   }
   const resumed = pendingPlan(snapshotRoot, plan.from, top);
   const window = resumed ?? { from: plan.from, to: plan.to };
-  if (window.to.getTime() <= window.from.getTime()) {
-    throw new Error('Planned scan window is empty');
-  }
   const directory = resumed?.directory
     ?? path.join(snapshotRoot, snapshotSlug(window.from, window.to, top));
-  if (completedSummary(directory) !== null) {
-    throw new Error(`${path.basename(directory)} already holds a completed snapshot`);
-  }
-  if (resumed === null) {
-    writePrivate(path.join(directory, PLAN_FILE), `${JSON.stringify({
-      from: window.from.toISOString(),
-      to: window.to.toISOString(),
-      top,
-      planned_at: now.toISOString(),
-    }, null, 2)}\n`);
-  }
-  console.log(
-    `[elo-scan] ${resumed === null ? 'scanning' : 'resuming'} ${path.basename(directory)} `
-    + `window=${window.from.toISOString()}..${window.to.toISOString()} account=${accountSlot}`,
-  );
-  const result = await runScan([
-    '--from', window.from.toISOString(),
-    '--to', window.to.toISOString(),
-    '--top', String(top),
-    '--out', directory,
-    '--account', accountSlot,
-  ]);
-  if (requestedStopSignal !== null) {
-    console.log(`[elo-scan] stopped by ${requestedStopSignal}; the next run resumes this window`);
-    return;
-  }
-  if (result.status !== 0) {
-    throw new Error(`Snapshot scan exited with ${result.status ?? result.signal}`);
-  }
-  const summary = completedSummary(directory);
-  if (summary === null
-      || summary.from !== window.from.toISOString()
-      || summary.to !== window.to.toISOString()) {
-    throw new Error('Snapshot scan did not complete the planned window');
-  }
-  const report = enqueueSnapshot(directory, now);
-  console.log(JSON.stringify({ due: true, snapshot: report.snapshot, counts: report.counts }));
+  await scanAndEnqueue(directory, window, now, { resumed: resumed !== null });
 }
 
 main().catch(error => {

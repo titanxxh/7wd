@@ -6,6 +6,8 @@ const { readLocalCapture } = require('./bga_replay_file.cjs');
 const { pausedUntil, recordReplayLimit } = require('./bga_replay_limit.cjs');
 const { HISTORY_UNAVAILABLE_EXIT } = require('./bga_replay_network.cjs');
 
+const { readReviews, today } = require('./bga_replay_review.cjs');
+
 const root = path.resolve(__dirname, '../..');
 const captureRoot = path.resolve(
   root,
@@ -63,6 +65,16 @@ function sha256File(target) {
   return crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex');
 }
 
+const RETRY_THRESHOLD = 3;
+const reviewFile = `${queuePath}.review.json`;
+const reviewBatch = `${queuePath}.daily.txt`;
+const reviews = strictRecapture ? {} : readReviews(queuePath);
+
+function park(table, reason) {
+  reviews[table] = { reason, checked: today() };
+  console.log(`[cycle] daily review table=${displayId(table)} reason=${reason}`);
+}
+
 const initialQueueSha256 = sha256File(queuePath);
 
 function currentContract() {
@@ -112,13 +124,13 @@ function readQueue() {
   return tables;
 }
 
-function writeQueue(tables) {
-  const temporary = `${queuePath}.tmp`;
+function writeQueue(tables, target = queuePath) {
+  const temporary = `${target}.tmp`;
   fs.writeFileSync(temporary, tables.length === 0 ? '' : `${tables.join('\n')}\n`, {
     mode: 0o600,
   });
   fs.chmodSync(temporary, 0o600);
-  fs.renameSync(temporary, queuePath);
+  fs.renameSync(temporary, target);
 }
 
 function writePrivateJson(target, value) {
@@ -158,27 +170,27 @@ function appendAudit(accountSlot, manifest) {
   writePrivateJson(auditPath, audit);
 }
 
-function manifestPath() {
-  const name = path.basename(queuePath, path.extname(queuePath))
+function manifestPath(input = queuePath) {
+  const name = path.basename(input, path.extname(input))
     .replaceAll(/[^A-Za-z0-9_-]/g, '-');
   return path.join(captureRoot, `manifest-${name}.json`);
 }
 
-function readManifest() {
-  const target = manifestPath();
+function readManifest(input = queuePath) {
+  const target = manifestPath(input);
   if (!fs.existsSync(target)) return null;
   const manifest = JSON.parse(fs.readFileSync(target, 'utf8'));
   if (manifest.kind !== 'seven-wonders-duel-bga-capture-manifest'
       || manifest.schema_version !== 1
       || !['1', '2', '3'].includes(String(manifest.account_slot))
-      || path.resolve(root, manifest.input) !== queuePath
+      || path.resolve(root, manifest.input) !== input
       || !Array.isArray(manifest.games)) {
     throw new Error('Capture manifest contract is invalid');
   }
   return manifest;
 }
 
-function commitManifestPrefix(queue, manifest, { interrupted = false } = {}) {
+function commitManifestPrefix(queue, manifest, { interrupted = false, daily = false } = {}) {
   if (manifest.games.length === 0) {
     return { consumed: 0, remaining: queue.length, stop: interrupted ? 'interrupted' : null };
   }
@@ -198,7 +210,9 @@ function commitManifestPrefix(queue, manifest, { interrupted = false } = {}) {
       // A previous run may have stopped between saving its manifest and
       // settling the queue. Use the original timestamp during recovery.
       if (manifest.stopped_at || !interrupted) {
-        recordReplayLimit(captureRoot, manifest.stopped_at ?? new Date().toISOString());
+        recordReplayLimit(
+          captureRoot, manifest.stopped_at ?? new Date().toISOString(), manifest.account_slot,
+        );
       }
       stop = 'limit';
       break;
@@ -208,6 +222,7 @@ function commitManifestPrefix(queue, manifest, { interrupted = false } = {}) {
         stop = 'interrupted';
       } else if (/Replay returned HTTP 5\d\d/.test(game.error ?? '')) {
         stop = 'server_error';
+        failureError = game.error;
       } else {
         stop = 'unknown_error';
         failureError = game.error;
@@ -245,35 +260,43 @@ function commitManifestPrefix(queue, manifest, { interrupted = false } = {}) {
   }
   const consumed = processed - deferred.length;
   const nextQueue = queue.slice(processed);
-  if (stop === 'server_error') {
-    console.log(
-      `[cycle] account=${manifest.account_slot} rotating table `
-      + `${displayId(nextQueue[0])} to queue tail after replay server error`,
-    );
-    deferred.push(nextQueue.shift());
+  const separate = !strictRecapture && !reconcileOnly;
+  if (separate) {
+    for (const game of manifest.games.slice(0, processed)) {
+      const id = String(game.table_id);
+      if (game.status === 'captured' || game.status === 'existing') {
+        delete reviews[id];
+      } else if (game.status === 'skipped_replay_unavailable') {
+        park(id, 'unavailable');
+      } else if (daily || game.status === 'skipped_ruleset') {
+        park(id, 'retry');
+      } else if (!interrupted) {
+        const network = NETWORK_ERROR.test(game.error ?? '');
+        const attempts = recordTableFailure(id, game.error ?? game.status, { network });
+        if (!network && attempts >= RETRY_THRESHOLD) park(id, 'retry');
+      }
+    }
   }
-  if (stop === 'unknown_error') {
+  if (stop === 'server_error' || stop === 'unknown_error') {
     const tableId = nextQueue.shift();
     const network = NETWORK_ERROR.test(failureError ?? '');
     const attempts = recordTableFailure(tableId, failureError, { network });
-    if (network) {
-      console.log(
-        `[cycle] account=${manifest.account_slot} rotating table `
-        + `${displayId(tableId)} to queue tail after network error `
-        + `(not counted): ${failureError}`,
-      );
+    if (separate && !network && attempts >= RETRY_THRESHOLD) {
+      park(tableId, 'retry');
     } else {
+      const reason = network ? 'network error (not counted)' : `${stop} ${attempts}`;
       console.log(
         `[cycle] account=${manifest.account_slot} rotating table `
-        + `${displayId(tableId)} to queue tail after unknown error `
-        + `${attempts}: ${failureError}`,
+        + `${displayId(tableId)} to queue tail after ${reason}: ${failureError}`,
       );
+      deferred.push(tableId);
     }
-    deferred.push(tableId);
   }
-  nextQueue.push(...deferred);
-  if (stop === null && deferred.length > 0) stop = 'deferred';
-  writeQueue(nextQueue);
+  // Persist the review copy first so interruption cannot lose a table.
+  if (separate && (daily || Object.keys(reviews).length)) writePrivateJson(reviewFile, reviews);
+  nextQueue.push(...deferred.filter(id => !separate || !reviews[id]));
+  if (stop === null && nextQueue.length > 0) stop = 'deferred';
+  if (!daily) writeQueue(nextQueue);
   console.log(
     `[cycle] account=${manifest.account_slot} consumed=${consumed} `
     + `remaining=${nextQueue.length} stop=${stop ?? 'complete'}`,
@@ -303,23 +326,27 @@ function reconcilePendingManifest() {
   return result.consumed;
 }
 
-async function runAccount(accountSlot) {
-  const queue = readQueue();
+async function runAccount(accountSlot, daily = false) {
+  const input = daily ? reviewBatch : queuePath;
+  const queue = daily
+    ? Object.keys(reviews).filter(id => reviews[id].checked < today())
+    : readQueue();
+  if (daily && queue.length) writeQueue(queue, input);
   if (queue.length === 0) return 'complete';
   console.log(`[cycle] account=${accountSlot} remaining=${queue.length}`);
-  const previousManifestSha256 = fs.existsSync(manifestPath())
-    ? sha256File(manifestPath())
+  const previousManifestSha256 = fs.existsSync(manifestPath(input))
+    ? sha256File(manifestPath(input))
     : null;
   const result = await new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
-      [captureTool, '--tables-file', queuePath],
+      [captureTool, '--tables-file', input],
       {
         cwd: root,
         env: {
           ...process.env,
           BGA_ACCOUNT_SLOT: accountSlot,
-          BGA_STOP_ON_UNKNOWN_ERROR: '1',
+          BGA_STOP_ON_UNKNOWN_ERROR: daily ? '0' : '1',
         },
         stdio: 'inherit',
       },
@@ -334,25 +361,25 @@ async function runAccount(accountSlot) {
   const interrupted = requestedStopSignal !== null
     || result.signal === 'SIGINT'
     || result.signal === 'SIGTERM';
-  const currentManifestSha256 = fs.existsSync(manifestPath())
-    ? sha256File(manifestPath())
+  const currentManifestSha256 = fs.existsSync(manifestPath(input))
+    ? sha256File(manifestPath(input))
     : null;
   if (currentManifestSha256 === null
       || currentManifestSha256 === previousManifestSha256) {
     if (interrupted) return 'interrupted';
-    if (result.status === 0 && pausedUntil(captureRoot)) return 'limit';
+    if (result.status === 0 && pausedUntil(captureRoot, accountSlot)) return 'limit';
     if (result.status === HISTORY_UNAVAILABLE_EXIT && !strictRecapture) {
       console.warn(`[cycle] account=${accountSlot} history unavailable, queue unchanged`);
       return 'history_unavailable';
     }
     throw new Error(`Account ${accountSlot} capture produced no new manifest`);
   }
-  const manifest = readManifest();
+  const manifest = readManifest(input);
   if (manifest.account_slot !== Number(accountSlot)) {
     throw new Error(`Account ${accountSlot} manifest is invalid`);
   }
   appendAudit(accountSlot, manifest);
-  const committed = commitManifestPrefix(queue, manifest, { interrupted });
+  const committed = commitManifestPrefix(queue, manifest, { interrupted, daily });
   if (result.status !== 0 && !interrupted) {
     throw new Error(
       `Account ${accountSlot} capture exited with ${result.status ?? result.signal}`,
@@ -368,8 +395,9 @@ function mergeQueueInbox() {
     .sort();
   if (files.length === 0) return 0;
   const queue = readQueue();
-  const known = new Set(queue);
+  const known = new Set([...queue, ...Object.keys(reviews)]);
   const additions = [];
+  const counts = new Map();
   for (const name of files) {
     const tables = fs.readFileSync(path.join(queueInboxRoot, name), 'utf8')
       .split(/\r?\n/)
@@ -377,13 +405,16 @@ function mergeQueueInbox() {
     if (tables.some(table => !/^\d+$/.test(table))) {
       throw new Error(`Queue inbox ${name} is invalid`);
     }
+    const before = additions.length;
     for (const table of tables) {
       if (known.has(table)) continue;
       known.add(table);
       additions.push(table);
     }
+    counts.set(name, additions.length - before);
   }
   if (additions.length > 0) writeQueue([...queue, ...additions]);
+  console.log(`[cycle] inbox additions: ${JSON.stringify(Object.fromEntries(counts))}`);
   for (const name of files) fs.rmSync(path.join(queueInboxRoot, name));
   console.log(
     `[cycle] merged ${additions.length} tables from ${files.length} inbox files`,
@@ -393,13 +424,29 @@ function mergeQueueInbox() {
 
 async function main() {
   reconcilePendingManifest();
-  if (!reconcileOnly) mergeQueueInbox();
+  if (!reconcileOnly) {
+    if (Object.keys(reviews).length) {
+      const queue = readQueue();
+      const active = queue.filter(id => !reviews[id]);
+      if (active.length !== queue.length) writeQueue(active);
+      for (const id of Object.keys(reviews)) {
+        if (readLocalCapture(path.join(captureRoot, `${id}.json`), id)) delete reviews[id];
+      }
+      writePrivateJson(reviewFile, reviews);
+    }
+    mergeQueueInbox();
+  }
   let interrupted = false;
-  if (!reconcileOnly && !pausedUntil(captureRoot)) {
+  if (!reconcileOnly) {
     for (const account of accounts) {
       if (requestedStopSignal !== null) {
         interrupted = true;
         break;
+      }
+      const paused = pausedUntil(captureRoot, account);
+      if (paused) {
+        console.log(`[cycle] account=${account} paused until ${paused}`);
+        continue;
       }
       let recovered = 0;
       let result = await runAccount(account);
@@ -414,16 +461,26 @@ async function main() {
         interrupted = true;
         break;
       }
-      if (result === 'limit' || result === 'complete' || result === 'deferred') break;
+      if (result === 'complete' || result === 'deferred') break;
     }
   }
   const remaining = readQueue().length;
-  const resumeOn = pausedUntil(captureRoot);
+  if (!reconcileOnly && !interrupted && !strictRecapture) {
+    for (const account of accounts) {
+      if (requestedStopSignal || pausedUntil(captureRoot, account)) continue;
+      const result = await runAccount(account, true);
+      if (result === 'interrupted') interrupted = true;
+      if (result !== 'limit' && result !== 'history_unavailable') break;
+    }
+  }
+  const pauses = accounts.map(account => pausedUntil(captureRoot, account));
+  const resumeOn = pauses.every(Boolean) ? pauses.sort()[0] : null;
   console.log(JSON.stringify({
     completed_at: new Date().toISOString(),
     remaining,
     interrupted,
     reconcile_only: reconcileOnly,
+    review: Object.keys(reviews).length,
     ...(resumeOn ? { stop: 'replay_limit', resume_on: resumeOn, time_zone: 'Asia/Singapore' } : {}),
   }));
   if (remaining > 0 && !interrupted && !reconcileOnly && !resumeOn) process.exitCode = 2;

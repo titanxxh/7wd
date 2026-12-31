@@ -285,9 +285,10 @@ fs.writeFileSync(path.join(process.env.BGA_CAPTURE_OUTPUT_ROOT, 'manifest-schedu
 }));
 `);
   const { code, stderr } = await runCycle(env);
-  assert.equal(code, 2, stderr);
+  assert.equal(code, 0, stderr);
   assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '12');
-  assert.equal(fs.readFileSync(queue, 'utf8'), '1002\n');
+  assert.equal(fs.readFileSync(queue, 'utf8'), '');
+  assert.equal(JSON.parse(fs.readFileSync(`${queue}.review.json`))['1002'].reason, 'unavailable');
   assert.equal(fs.existsSync(env.BGA_CAPTURE_UNKNOWN_ERRORS), false);
 });
 
@@ -343,7 +344,7 @@ test('incomplete files or missing player views are not reusable captures', t => 
   assert.equal(readLocalCapture(file, 1001), null);
 });
 
-test('repeated replay timeouts stay queued even past the former drop limit', async t => {
+test('three timeouts move a table to daily retry without dropping or rescanning it', async t => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'duel-capture-unknown-'));
   t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
   const captureRoot = path.join(temporary, 'captures');
@@ -360,12 +361,22 @@ test('repeated replay timeouts stay queued even past the former drop limit', asy
   const env = cycleEnvironment(temporary, captureRoot, queue, fakeCapture, {
     BGA_UNKNOWN_ERROR_LIMIT: '2',
   });
+  installTestClock(temporary, env);
+  env.BGA_TEST_NOW = '2026-12-29T02:00:00Z';
   for (let cycle = 0; cycle < 2; cycle += 1) {
     const { code, stdout, stderr } = await runCycle(env);
-    assert.equal(fs.readFileSync(queue, 'utf8'), '1001\n');
-    assert.equal(code, 2, `cycle exited ${code}; stdout=${stdout}; stderr=${stderr}`);
-    assert.match(stdout, /consumed=0 remaining=1 stop=unknown_error/);
+    assert.equal(fs.readFileSync(queue, 'utf8'), '');
+    assert.equal(code, 0, stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(`${queue}.review.json`)), {
+      1001: { reason: 'retry', checked: '2026-12-29' },
+    });
+    assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '3');
     assert.doesNotMatch(stdout, /dropping table/);
+    if (cycle === 0) {
+      const inbox = path.join(temporary, 'queue-inbox');
+      fs.mkdirSync(inbox);
+      fs.writeFileSync(path.join(inbox, 'scan.txt'), '1001\n');
+    }
   }
   const log = JSON.parse(
     fs.readFileSync(path.join(temporary, 'unknown-error-tables.json'), 'utf8'),
@@ -408,10 +419,30 @@ test('a complete pass of unavailable replays leaves work pending without looping
   writeUnknownErrorCapture(fakeCapture, 'skipped_replay_unavailable', 'unavailable');
   const env = cycleEnvironment(temporary, temporary, queue, fakeCapture);
 
+  installTestClock(temporary, env);
+  env.BGA_TEST_NOW = '2026-12-29T15:59:59Z';
   const { code, stdout, stderr } = await runCycle(env);
-  assert.equal(fs.readFileSync(queue, 'utf8'), '1001\n');
-  assert.equal(code, 2, stderr);
-  assert.match(stdout, /consumed=0 remaining=1 stop=deferred/);
+  assert.equal(fs.readFileSync(queue, 'utf8'), '');
+  assert.equal(code, 0, stderr);
+  assert.match(stdout, /"review":1/);
+  assert.equal(JSON.parse(fs.readFileSync(`${queue}.review.json`))['1001'].reason, 'unavailable');
+  env.BGA_TEST_NOW = '2026-12-29T16:00:00Z';
+  fs.writeFileSync(env.BGA_CAPTURE_TOOL, String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const input = process.argv[3];
+if (fs.readFileSync(input, 'utf8') !== '1001\n' || process.env.BGA_STOP_ON_UNKNOWN_ERROR !== '0') process.exit(1);
+fs.copyFileSync(input + '.fixture', path.join(process.env.BGA_CAPTURE_OUTPUT_ROOT, '1001.json'));
+fs.writeFileSync(path.join(process.env.BGA_CAPTURE_OUTPUT_ROOT, 'manifest-scheduled-replay-queue-txt-daily.json'), JSON.stringify({
+  kind: 'seven-wonders-duel-bga-capture-manifest', schema_version: 1, account_slot: 1,
+  input, games: [{ table_id: 1001, status: 'captured' }],
+}));
+`);
+  writeCapture(temporary, 1001);
+  fs.renameSync(path.join(temporary, '1001.json'), `${queue}.daily.txt.fixture`);
+  const resumed = await runCycle(env);
+  assert.equal(resumed.code, 0, resumed.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(`${queue}.review.json`)), {});
   assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '1');
 });
 
@@ -515,7 +546,35 @@ function installTestClock(temporary, env) {
   env.NODE_OPTIONS = `--require="${clock}"`;
 }
 
-test('a replay limit stops all accounts and resumes at the same table next Singapore day', async t => {
+test('a limited first account leaves the same table for the next account', async t => {
+  const { temporary, queue, env } = reconciliationFixture(t, [1001]);
+  writeCapture(temporary, 1001);
+  fs.writeFileSync(env.BGA_CAPTURE_TOOL, String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const slot = Number(process.env.BGA_ACCOUNT_SLOT);
+const queue = process.argv[3];
+fs.appendFileSync(process.env.BGA_TEST_COUNTER, String(slot));
+fs.writeFileSync(path.join(process.env.BGA_CAPTURE_OUTPUT_ROOT, 'manifest-scheduled-replay-queue.json'), JSON.stringify({
+  kind: 'seven-wonders-duel-bga-capture-manifest',
+  schema_version: 1,
+  account_slot: slot,
+  input: queue,
+  stopped_at: new Date().toISOString(),
+  games: [{ table_id: 1001, status: slot === 1 ? 'stopped_replay_limit' : 'captured' }],
+}));
+`);
+  const { code, stdout, stderr } = await runCycle(env);
+  assert.equal(code, 0, stderr);
+  assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '12');
+  assert.equal(fs.readFileSync(queue, 'utf8'), '');
+  assert.doesNotMatch(stdout, /"stop":"replay_limit"/);
+  const { pausedUntil } = require('./bga_replay_limit.cjs');
+  assert.ok(pausedUntil(temporary));
+  assert.equal(pausedUntil(temporary, 2), null);
+});
+
+test('each account tries the blocked table and resumes next Singapore day', async t => {
   const { temporary, queue, env } = reconciliationFixture(t, [1001, 1002, 1003]);
   installTestClock(temporary, env);
   for (const id of [1001, 1002, 1003]) writeCapture(temporary, id);
@@ -526,7 +585,7 @@ const queue = process.argv[3];
 const slot = Number(process.env.BGA_ACCOUNT_SLOT);
 const tables = fs.readFileSync(queue, 'utf8').trim().split('\n').map(Number);
 fs.appendFileSync(process.env.BGA_TEST_COUNTER, slot + '/' + tables[0] + '\n');
-const stopped = tables[0] === 1001;
+const stopped = Date.now() < Date.parse('2026-12-31T16:00:00Z');
 fs.writeFileSync(path.join(process.env.BGA_CAPTURE_OUTPUT_ROOT, 'manifest-scheduled-replay-queue.json'), JSON.stringify({
   kind: 'seven-wonders-duel-bga-capture-manifest',
   schema_version: 1,
@@ -534,13 +593,14 @@ fs.writeFileSync(path.join(process.env.BGA_CAPTURE_OUTPUT_ROOT, 'manifest-schedu
   input: queue,
   stopped_at: stopped ? new Date().toISOString() : null,
   games: stopped
-    ? [{ table_id: 1001, status: 'captured' }, { table_id: 1002, status: 'stopped_replay_limit' }]
+    ? [...(slot === 1 ? [{ table_id: 1001, status: 'captured' }] : []),
+       { table_id: 1002, status: 'stopped_replay_limit' }]
     : tables.map(table_id => ({ table_id, status: 'existing' })),
 }));
 `);
   env.BGA_TEST_NOW = '2026-12-31T01:00:00Z';
   const first = await runCycle(env);
-  assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '1/1001\n');
+  assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '1/1001\n2/1002\n3/1002\n');
   assert.equal(first.code, 0, first.stderr);
   assert.match(first.stdout, /2027-01-01/);
   assert.equal(fs.readFileSync(queue, 'utf8'), '1002\n1003\n');
@@ -550,13 +610,13 @@ fs.writeFileSync(path.join(process.env.BGA_CAPTURE_OUTPUT_ROOT, 'manifest-schedu
   const paused = await runCycle(env);
   assert.equal(paused.code, 0, paused.stderr);
   assert.match(paused.stdout, /2027-01-01/);
-  assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '1/1001\n');
+  assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '1/1001\n2/1002\n3/1002\n');
   assert.equal(fs.readFileSync(queue, 'utf8'), '1002\n1003\n');
 
   env.BGA_TEST_NOW = '2026-12-31T16:00:00Z';
   const resumed = await runCycle(env);
   assert.equal(resumed.code, 0, resumed.stderr);
-  assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '1/1001\n1/1002\n');
+  assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '1/1001\n2/1002\n3/1002\n1/1002\n');
   assert.equal(fs.readFileSync(queue, 'utf8'), '');
 });
 
@@ -568,14 +628,15 @@ test('recovering a limit manifest respects its original day without extending th
   env.BGA_TEST_NOW = '2026-12-16T15:59:59Z';
   const paused = await runCycle(env);
   assert.equal(paused.code, 0, paused.stderr);
-  assert.equal(fs.existsSync(env.BGA_TEST_COUNTER), false);
+  assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '2');
+  assert.doesNotMatch(paused.stdout, /account=1 remaining=/);
   assert.match(paused.stdout, /"resume_on":"2026-12-17"/);
-  assert.equal(fs.statSync(path.join(temporary, 'replay-limit.json')).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.join(temporary, 'replay-limit-1.json')).mode & 0o777, 0o600);
 
   env.BGA_TEST_NOW = '2026-12-16T16:00:00Z';
   const resumed = await runCycle(env);
   assert.equal(resumed.code, 0, resumed.stderr);
-  assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '1');
+  assert.equal(fs.readFileSync(env.BGA_TEST_COUNTER, 'utf8'), '5');
   assert.match(resumed.stdout, /"resume_on":"2026-12-18"/);
   assert.equal(fs.readFileSync(queue, 'utf8'), '1001\n');
   assert.equal(fs.existsSync(env.BGA_CAPTURE_UNKNOWN_ERRORS), false);
@@ -592,7 +653,8 @@ test('queue inbox files are merged onto the queue tail before capturing', async 
   fs.mkdirSync(inbox, { mode: 0o700 });
   fs.writeFileSync(queue, '1001\n', { mode: 0o600 });
   fs.writeFileSync(path.join(inbox, 'a.txt'), '1002\n1001\n');
-  fs.writeFileSync(path.join(inbox, 'b.txt'), '1003\n1002\n');
+  const incremental = 'alltime-elo-top100-incremental-20261221021319253.txt';
+  fs.writeFileSync(path.join(inbox, incremental), '1003\n1002\n');
   fs.writeFileSync(path.join(inbox, 'c.txt.tmp'), '1004\n');
   writeUnknownErrorCapture(
     fakeCapture,
@@ -605,10 +667,12 @@ test('queue inbox files are merged onto the queue tail before capturing', async 
   );
 
   assert.equal(code, 0, `cycle exited ${code}; stdout=${stdout}; stderr=${stderr}`);
-  assert.equal(fs.readFileSync(path.join(temporary, 'attempts.txt'), 'utf8'), '1');
+  assert.equal(fs.readFileSync(path.join(temporary, 'attempts.txt'), 'utf8'), '3');
   assert.equal(fs.readFileSync(queue, 'utf8'), '1001\n1002\n1003\n');
   assert.deepEqual(fs.readdirSync(inbox), ['c.txt.tmp']);
   assert.match(stdout, /merged 2 tables from 2 inbox files/);
+  const counts = JSON.parse(stdout.match(/^\[cycle\] inbox additions: (.*)$/m)[1]);
+  assert.deepEqual(counts, { 'a.txt': 1, [incremental]: 1 });
 });
 
 test('an invalid queue inbox is refused before the queue changes', async t => {
@@ -622,7 +686,7 @@ test('an invalid queue inbox is refused before the queue changes', async t => {
   fs.writeFileSync(queue, '1001\n', { mode: 0o600 });
   fs.writeFileSync(path.join(inbox, 'bad.txt'), '1002\nnot-a-table\n');
 
-  const { code, stderr } = await runCycle(cycleEnvironment(
+  const { code, stdout, stderr } = await runCycle(cycleEnvironment(
     temporary,
     captureRoot,
     queue,
@@ -631,6 +695,7 @@ test('an invalid queue inbox is refused before the queue changes', async t => {
 
   assert.equal(code, 1);
   assert.match(stderr, /Queue inbox bad\.txt is invalid/);
+  assert.doesNotMatch(stdout, /inbox additions/);
   assert.equal(fs.readFileSync(queue, 'utf8'), '1001\n');
   assert.deepEqual(fs.readdirSync(inbox), ['bad.txt']);
 });

@@ -9,4 +9,5 @@ WorkingDirectory=/home/xxh/7wd
 UMask=0077
 TimeoutStartSec=infinity
 TimeoutStopSec=30s
+ExecStartPre=-/usr/bin/timeout --kill-after=10s 40m /usr/bin/node /home/xxh/7wd/tools/ai/run_bga_elo_scan_cycle.cjs --incremental
 ExecStart=/usr/bin/node /home/xxh/7wd/tools/ai/run_bga_capture_cycle.cjs

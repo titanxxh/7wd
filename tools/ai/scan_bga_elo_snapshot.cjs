@@ -518,14 +518,16 @@ async function pool(items, size, worker) {
   await Promise.all(runners);
 }
 
-function readTableState() {
+function readTableState(candidates) {
   const statefile = path.join(options.stateRoot, 'tables.jsonl');
   const state = new Map();
   if (options.fresh || !fs.existsSync(statefile)) return { statefile, state };
   for (const line of fs.readFileSync(statefile, 'utf8').split('\n')) {
     if (!line) continue;
     const entry = JSON.parse(line);
-    state.set(entry.table_id, entry);
+    if (entry.error === undefined && candidates.has(entry.table_id)) {
+      state.set(entry.table_id, entry);
+    }
   }
   return { statefile, state };
 }
@@ -566,7 +568,7 @@ async function main() {
       if (requestedStopSignal !== null) throw new Error('Stopped during history scan');
     }
 
-    const { statefile, state } = readTableState();
+    const { statefile, state } = readTableState(candidates);
     const pending = [...candidates.keys()].filter(tableId => !state.has(tableId));
     console.log(`[tables] candidates=${candidates.size} cached=${state.size} pending=${pending.length}`);
     let done = 0;

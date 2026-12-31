@@ -497,7 +497,7 @@ function existingCapture(tableId) {
 }
 
 async function main() {
-  const resumeOn = pausedUntil(captureRoot);
+  const resumeOn = pausedUntil(captureRoot, accountSlot);
   if (resumeOn) {
     console.log(`[stop] replay limit, resume on ${resumeOn} (Asia/Singapore)`);
     return;
@@ -673,7 +673,7 @@ async function main() {
             error: error.message,
           });
           manifest.stopped_at = new Date().toISOString();
-          recordReplayLimit(captureRoot, manifest.stopped_at);
+          recordReplayLimit(captureRoot, manifest.stopped_at, accountSlot);
           writePrivate(manifestPath, { ...manifest, updated_at: new Date().toISOString() });
           console.log(`[stop] table=${displayId(tableId)} ${error.message}`);
           break;
