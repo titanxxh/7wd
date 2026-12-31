@@ -49,6 +49,7 @@ ENV HOST=0.0.0.0 \
     S2_602_ACTOR=/models/s2-602/actor-00602.ts \
     S2_704_ACTOR=/models/s2-704/actor-00704.ts \
     V2_U81_CHECKPOINT=/models/v2-u81/state.pt \
+    V2_J4_U20_CHECKPOINT=/models/v2-j4-u20/state.pt \
     PYTHONPATH=/app \
     PYTHONDONTWRITEBYTECODE=1 \
     OMP_NUM_THREADS=1 \

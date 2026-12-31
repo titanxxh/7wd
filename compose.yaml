@@ -76,8 +76,8 @@ services:
     restart: "no"
 
   # One-shot, idempotent: checks the pinned V2 u81 checkpoint by SHA-256 and
-  # copies it unchanged into the models directory for both V2 opponents. It
-  # always exits 0; a problem only disables V2 u81.
+  # copies it unchanged into the models directory for all three V2 u81
+  # opponents. It always exits 0; a problem only disables V2 u81.
   v2-u81-install:
     <<: *image
     network_mode: none
@@ -107,6 +107,36 @@ services:
           create_host_path: false
     restart: "no"
 
+  # One-shot, idempotent: checks the promoted V2 J4 u20 checkpoint by SHA-256
+  # and copies it unchanged into the models directory for all three V2 J4 u20
+  # opponents. It always exits 0; a problem only disables V2 J4 u20.
+  v2-j4-u20-install:
+    <<: *image
+    network_mode: none
+    command:
+      - python
+      - -B
+      - local/docker/install_v2_j4_u20.py
+      - --source
+      - /source/${V2_J4_U20_SOURCE:-artifacts/restart-s3/arch-v2/phase3-search/3b-5-fix9/runs/j404/u0020/state.pt}
+      - --output
+      - /models/v2-j4-u20/state.pt
+    environment:
+      HOME: /tmp
+    volumes:
+      - type: bind
+        source: ${V2_J4_U20_SOURCE_ROOT:-.}
+        target: /source
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LOCAL_PLAY_MODELS:-./artifacts/local-play/models}
+        target: /models
+        bind:
+          create_host_path: false
+    restart: "no"
+
   table:
     <<: *image
     depends_on:
@@ -115,6 +145,8 @@ services:
       s2-704-install:
         condition: service_completed_successfully
       v2-u81-install:
+        condition: service_completed_successfully
+      v2-j4-u20-install:
         condition: service_completed_successfully
     ports:
       - "${LOCAL_PLAY_BIND:-127.0.0.1}:${LOCAL_PLAY_PORT:-5101}:5101"

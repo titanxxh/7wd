@@ -14,6 +14,10 @@ import {
   s2Update602SourceSha256,
   s2Update704ActorSha256,
   s2Update704Policy,
+  v2J4U20BarePolicy,
+  v2J4U20CheckpointSha256,
+  v2J4U20G32Policy,
+  v2J4U20G64Policy,
   v2U81BarePolicy,
   v2U81CheckpointSha256,
   v2U81G32Policy,
@@ -231,6 +235,73 @@ process.stdin.resume();
         bare: null,
       }[policy.search]);
       assert.equal(Object.hasOwn(status, 'runnerToken'), false);
+    }
+  });
+});
+
+test('V2 J4 u20 is unavailable, with the reason, when its checkpoint is missing, differs or failed to install', async t => {
+  const allUnavailable = async (v2J4U20CheckpointPath, reason) => {
+    await withServer({ v2J4U20CheckpointPath }, async baseUrl => {
+      const statuses = await policies(baseUrl);
+      for (const id of ['v2-j4-u20-g64', 'v2-j4-u20-g32', 'v2-j4-u20-bare']) {
+        assert.equal(statuses[id].available, false);
+        assert.match(statuses[id].reason, reason);
+      }
+      assert.equal(statuses['v2-j4-u20-g64'].label, 'V2 J4 u20 (G64)');
+      assert.equal(statuses['v2-j4-u20-g32'].label, 'V2 J4 u20 (G32)');
+      assert.equal(statuses['v2-j4-u20-bare'].label, 'V2 J4 u20 (Bare)');
+      assert.equal(statuses['greedy:v1'].available, true);
+    });
+  };
+  await allUnavailable('/tmp/swd-missing/j4-state.pt', /not installed/);
+  const directory = await temporaryDirectory(t, 'swd-v2-j4-u20-');
+  await writeFile(join(directory, 'state.pt'), 'not the pinned J4 u20 checkpoint');
+  await allUnavailable(join(directory, 'state.pt'), /differs from the pinned 192dcf39/);
+  const failed = await temporaryDirectory(t, 'swd-v2-j4-u20-failed-');
+  await writeFile(join(failed, 'state.status.json'), JSON.stringify({
+    ok: false, reason: 'V2 J4 u20 checkpoint not found at /source/missing.pt',
+  }));
+  await allUnavailable(join(failed, 'state.pt'), /install failed: V2 J4 u20 checkpoint not found/);
+});
+
+test('the pinned V2 J4 u20 checkpoint starts one V2 worker per mode and stays isolated from V2 u81', async t => {
+  const directory = await temporaryDirectory(t, 'swd-v2-j4-u20-ok-');
+  const checkpoint = join(directory, 'state.pt');
+  await writeFile(checkpoint, 'stand-in for the pinned J4 u20 checkpoint');
+  const runner = join(directory, 'runner.mjs');
+  await writeFile(runner, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const value = name => args[args.indexOf(name) + 1];
+const id = { g32: '2026123032', g64: '2026123064', bare: '2026123000' }[value('--search')];
+console.log(JSON.stringify({ ok: id === value('--policy-id') && value('--policy-hash') === '${v2J4U20CheckpointSha256}',
+  type: 'ready', policy_id: id, policy_hash: value('--policy-hash'), policy_token: value('--policy') }));
+process.stdin.resume();
+`, { mode: 0o755 });
+  await withServer({
+    v2U81CheckpointPath: '/tmp/swd-missing/u81-state.pt',
+    v2J4U20CheckpointPath: checkpoint,
+    v2RunnerPath: runner,
+    aiRunnerPath: '/tmp/swd-missing-runner',
+    hashPolicyFile: async path => (path === checkpoint ? v2J4U20CheckpointSha256 : 'other'),
+  }, async baseUrl => {
+    for (const policy of [v2J4U20G64Policy, v2J4U20G32Policy, v2J4U20BarePolicy]) {
+      const statuses = await policies(baseUrl, `?verify=${policy.id}`);
+      const status = statuses[policy.id];
+      assert.equal(status.available, true, status.reason);
+      assert.equal(status.verified, true);
+      assert.equal(status.policyId, policy.policyId);
+      assert.equal(status.policyHash, v2J4U20CheckpointSha256);
+      assert.equal(status.checkpointSha256, v2J4U20CheckpointSha256);
+      assert.equal(status.update, 20);
+      assert.equal(status.arm, 'J4');
+      assert.equal(status.gateT, 4);
+      assert.deepEqual(status.search, {
+        g32: { budget: 32, kmax: 8, depth: 7, reply: 'on', cScale: 0.45 },
+        g64: { budget: 64, kmax: 8, depth: 9, reply: 'on', cScale: 0.45 },
+        bare: null,
+      }[policy.search]);
+      assert.equal(Object.hasOwn(status, 'runnerToken'), false);
+      assert.equal(statuses['v2-u81-g64'].available, false);
     }
   });
 });

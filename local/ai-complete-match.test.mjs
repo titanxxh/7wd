@@ -19,7 +19,12 @@ import {
   strategistPolicy,
   tunedGreedyS1Policy,
   uniformPolicy,
+  v2J4U20BarePolicy,
+  v2J4U20CheckpointSha256,
+  v2J4U20G32Policy,
+  v2J4U20G64Policy,
   v2U81BarePolicy,
+  v2U81CheckpointSha256,
   v2U81G32Policy,
   v2U81G64Policy,
 } from './ai-session.mjs';
@@ -30,6 +35,10 @@ import { atomicPaymentHistory } from './fixtures/atomic-payment-history.mjs';
 
 const runnerPath = process.env.DUEL_AI_RUNNER;
 const dinoEnabled = Boolean(process.env.DUEL_DINO_RUNNER && process.env.DINO_MODEL_DIR);
+const v2Enabled = Boolean(
+  process.env.DUEL_V2_RUNNER
+  && (process.env.V2_U81_CHECKPOINT || process.env.V2_J4_U20_CHECKPOINT),
+);
 
 async function runMatch(worker, policy, { humanSeat, rootSeed }) {
   const bootstrap = await callRuntime({
@@ -202,11 +211,21 @@ async function runMatch(worker, policy, { humanSeat, rootSeed }) {
 }
 
 test('real PHP and all AI workers complete fixed-view matches from both human seats', {
-  skip: runnerPath || dinoEnabled ? false : 'Set DUEL_AI_RUNNER or both DUEL_DINO_RUNNER and DINO_MODEL_DIR',
+  skip: runnerPath || dinoEnabled || v2Enabled
+    ? false
+    : 'Set DUEL_AI_RUNNER, DinoBoard paths, or V2 runner and checkpoint paths',
 }, async () => {
   const results = [];
   const selected = process.env.LOCAL_AI_MATCH_POLICIES?.split(';')
-    ?? (runnerPath ? undefined : [dinoBoardExpertPolicy.id]);
+    ?? (runnerPath ? undefined : [
+      ...(dinoEnabled ? [dinoBoardExpertPolicy.id] : []),
+      ...(process.env.DUEL_V2_RUNNER && process.env.V2_U81_CHECKPOINT
+        ? [v2U81G64Policy.id, v2U81G32Policy.id, v2U81BarePolicy.id]
+        : []),
+      ...(process.env.DUEL_V2_RUNNER && process.env.V2_J4_U20_CHECKPOINT
+        ? [v2J4U20G64Policy.id, v2J4U20G32Policy.id, v2J4U20BarePolicy.id]
+        : []),
+    ]);
   // DinoBoard needs both paths explicitly set. The legacy PPO needs its checkpoint.
   const policies = aiPolicies
     .filter(policy => policy.id !== dinoBoardExpertPolicy.id || dinoEnabled)
@@ -220,8 +239,11 @@ test('real PHP and all AI workers complete fixed-view matches from both human se
     .map(policy => (policy.id === s2Update704Policy.id && process.env.S2_704_ACTOR
       ? { ...policy, runnerToken: process.env.S2_704_ACTOR }
       : policy))
-    .map(policy => (policy.search && process.env.V2_U81_CHECKPOINT
+    .map(policy => (policy.search && policy.policyHash === v2U81CheckpointSha256 && process.env.V2_U81_CHECKPOINT
       ? { ...policy, runnerToken: process.env.V2_U81_CHECKPOINT }
+      : policy))
+    .map(policy => (policy.search && policy.policyHash === v2J4U20CheckpointSha256 && process.env.V2_J4_U20_CHECKPOINT
+      ? { ...policy, runnerToken: process.env.V2_J4_U20_CHECKPOINT }
       : policy))
     // Optional semicolon-separated subset, so separate processes can share the gate.
     .filter(policy => !selected || selected.includes(policy.id));
@@ -272,6 +294,7 @@ test('real PHP and all AI workers complete fixed-view matches from both human se
     uniformPolicy, greedyPolicy, tunedGreedyS1Policy, oneStepPolicy,
     strategistPolicy, s2Update602Policy, s2Update704Policy,
     v2U81G64Policy, v2U81G32Policy, v2U81BarePolicy,
+    v2J4U20G64Policy, v2J4U20G32Policy, v2J4U20BarePolicy,
     ...(dinoEnabled ? [dinoBoardExpertPolicy] : []),
   ].filter(policy => !selected || selected.includes(policy.id))) {
     const matches = results.filter(result => result.policy === policy.id);

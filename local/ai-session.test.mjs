@@ -22,6 +22,10 @@ import {
   ppo50mPolicy,
   s2Update602Policy,
   s2Update704Policy,
+  v2J4U20BarePolicy,
+  v2J4U20CheckpointSha256,
+  v2J4U20G32Policy,
+  v2J4U20G64Policy,
   v2U81BarePolicy,
   v2U81CheckpointSha256,
   v2U81G32Policy,
@@ -95,6 +99,9 @@ test('AI catalog exposes every local opponent contract in menu order', () => {
     'v2-u81-g64',
     'v2-u81-g32',
     'v2-u81-bare',
+    'v2-j4-u20-g64',
+    'v2-j4-u20-g32',
+    'v2-j4-u20-bare',
     'dinoboard-expert',
     'ppo-50m',
   ]);
@@ -148,6 +155,18 @@ test('AI catalog exposes every local opponent contract in menu order', () => {
     ['v2-u81-bare', '2026121600', 'bare'],
   ]);
   for (const policy of v2Policies) assert.equal(policy.policyHash, v2U81CheckpointSha256);
+  // V2 J4 u20 is the promoted GatedResV (T=4) champion; each mode is paired
+  // with its own policy ID and pinned checkpoint SHA-256.
+  assert.equal(v2J4U20CheckpointSha256,
+    '192dcf39fd532b5ccf0a74f63575b2f5cf317c7d20c6f6eb296962507f34352d');
+  assert.notEqual(v2J4U20CheckpointSha256, v2U81CheckpointSha256);
+  const v2J4Policies = [v2J4U20G64Policy, v2J4U20G32Policy, v2J4U20BarePolicy];
+  assert.deepEqual(v2J4Policies.map(({ id, policyId, search }) => [id, policyId, search]), [
+    ['v2-j4-u20-g64', '2026123064', 'g64'],
+    ['v2-j4-u20-g32', '2026123032', 'g32'],
+    ['v2-j4-u20-bare', '2026123000', 'bare'],
+  ]);
+  for (const policy of v2J4Policies) assert.equal(policy.policyHash, v2J4U20CheckpointSha256);
   assert.deepEqual(policyContract(dinoBoardExpertPolicy), {
     id: 'dinoboard-expert',
     policyId: '2026122801',
@@ -415,12 +434,30 @@ test('stored AI sessions reject impossible decision counts and unrecognized poli
     session.ai = policyContract(policy);
     assert.equal(parseAiSession(JSON.stringify(session)).ai.policyHash, policy.policyHash);
   }
-  // The V2 modes share the checkpoint hash, so a mixed ID is refused too.
-  for (const [policy, other] of [[v2U81G32Policy, v2U81G64Policy], [v2U81G64Policy, v2U81BarePolicy], [v2U81BarePolicy, v2U81G32Policy]]) {
+  // The V2 modes share a checkpoint hash, so mixed mode IDs or cross-checkpoint
+  // hashes are refused too.
+  for (const [policy, other] of [
+    [v2U81G32Policy, v2U81G64Policy],
+    [v2U81G64Policy, v2U81BarePolicy],
+    [v2U81BarePolicy, v2U81G32Policy],
+    [v2J4U20G32Policy, v2J4U20G64Policy],
+    [v2J4U20G64Policy, v2J4U20BarePolicy],
+    [v2J4U20BarePolicy, v2J4U20G32Policy],
+  ]) {
     session.ai = { ...policyContract(policy), policyId: other.policyId };
     assert.throws(() => parseAiSession(JSON.stringify(session)), /stored AI session/i);
     session.ai = policyContract(policy);
     assert.equal(parseAiSession(JSON.stringify(session)).ai.id, policy.id);
+  }
+  for (const [policy, other] of [
+    [v2U81G64Policy, v2J4U20G64Policy],
+    [v2J4U20G64Policy, v2U81G64Policy],
+    [v2J4U20BarePolicy, v2U81BarePolicy],
+  ]) {
+    session.ai = { ...policyContract(policy), policyHash: other.policyHash };
+    assert.throws(() => parseAiSession(JSON.stringify(session)), /stored AI session/i);
+    session.ai = { ...policyContract(policy), policyId: other.policyId };
+    assert.throws(() => parseAiSession(JSON.stringify(session)), /stored AI session/i);
   }
 });
 

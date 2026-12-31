@@ -119,6 +119,38 @@ export const v2U81BarePolicy = Object.freeze({
   search: 'bare',
 });
 
+// V2 J4 u20, the Phase 3b-5-fix9 / 3b-5-eval9 promoted official champion
+// (V2-96-Aux-GatedResV, T=4): one pinned checkpoint, three opponents served
+// on CPU by local/v2/serve.py alongside V2 u81.
+export const v2J4U20CheckpointSha256 =
+  '192dcf39fd532b5ccf0a74f63575b2f5cf317c7d20c6f6eb296962507f34352d';
+export const defaultV2J4U20CheckpointPath =
+  'artifacts/local-play/models/v2-j4-u20/state.pt';
+
+export const v2J4U20G64Policy = Object.freeze({
+  id: 'v2-j4-u20-g64',
+  policyId: '2026123064',
+  policyHash: v2J4U20CheckpointSha256,
+  runnerToken: defaultV2J4U20CheckpointPath,
+  search: 'g64',
+});
+
+export const v2J4U20G32Policy = Object.freeze({
+  id: 'v2-j4-u20-g32',
+  policyId: '2026123032',
+  policyHash: v2J4U20CheckpointSha256,
+  runnerToken: defaultV2J4U20CheckpointPath,
+  search: 'g32',
+});
+
+export const v2J4U20BarePolicy = Object.freeze({
+  id: 'v2-j4-u20-bare',
+  policyId: '2026123000',
+  policyHash: v2J4U20CheckpointSha256,
+  runnerToken: defaultV2J4U20CheckpointPath,
+  search: 'bare',
+});
+
 export const defaultDinoSimulations = 100;
 export const defaultDinoWorldCap = 32;
 export const maxDinoSimulations = 1000;
@@ -142,6 +174,9 @@ export const aiPolicies = Object.freeze([
   v2U81G64Policy,
   v2U81G32Policy,
   v2U81BarePolicy,
+  v2J4U20G64Policy,
+  v2J4U20G32Policy,
+  v2J4U20BarePolicy,
   dinoBoardExpertPolicy,
   ppo50mPolicy,
 ]);
@@ -161,6 +196,9 @@ export const policyCatalog = Object.freeze({
   'v2-u81-g64': { label: 'V2 u81 (G64)', timeoutMs: fastTimeoutMs },
   'v2-u81-g32': { label: 'V2 u81 (G32)', timeoutMs: fastTimeoutMs },
   'v2-u81-bare': { label: 'V2 u81 (Bare)', timeoutMs: fastTimeoutMs },
+  'v2-j4-u20-g64': { label: 'V2 J4 u20 (G64)', timeoutMs: fastTimeoutMs },
+  'v2-j4-u20-g32': { label: 'V2 J4 u20 (G32)', timeoutMs: fastTimeoutMs },
+  'v2-j4-u20-bare': { label: 'V2 J4 u20 (Bare)', timeoutMs: fastTimeoutMs },
   'dinoboard-expert': { label: 'DinoBoard 专家', timeoutMs: 60_000 },
   'ppo-50m': { label: '50M PPO (legacy)', timeoutMs: fastTimeoutMs },
 });

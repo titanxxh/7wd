@@ -50,6 +50,9 @@ const opponentIds = [
   'v2-u81-g64',
   'v2-u81-g32',
   'v2-u81-bare',
+  'v2-j4-u20-g64',
+  'v2-j4-u20-g32',
+  'v2-j4-u20-bare',
 ];
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

@@ -16,6 +16,7 @@ import {
   defaultPpoPolicyPath,
   defaultS2Update602ActorPath,
   defaultS2Update704ActorPath,
+  defaultV2J4U20CheckpointPath,
   defaultV2U81CheckpointPath,
   dinoBoardExpertPolicy,
   matchesPolicyResponse,
@@ -28,6 +29,7 @@ import {
   s2Update602SourceSha256,
   s2Update704ActorSha256,
   s2Update704Policy,
+  v2J4U20CheckpointSha256,
   v2U81CheckpointSha256,
 } from './ai-session.mjs';
 import { AiWorker, AiWorkerError } from './ai-worker.mjs';
@@ -40,6 +42,24 @@ const defaultRuntimeTimeoutMs = 15000;
 const v2Searches = {
   g32: { budget: 32, kmax: 8, depth: 7, reply: 'on', cScale: 0.45 },
   g64: { budget: 64, kmax: 8, depth: 9, reply: 'on', cScale: 0.45 },
+};
+const v2Checkpoints = {
+  [v2U81CheckpointSha256]: {
+    name: 'V2 u81',
+    service: 'v2-u81-install',
+    installer: 'local/docker/install_v2_u81.py',
+    envPath: 'V2_U81_CHECKPOINT',
+    sourceEnv: 'V2_U81_SOURCE_ROOT, V2_U81_SOURCE',
+    identity: { update: 81 },
+  },
+  [v2J4U20CheckpointSha256]: {
+    name: 'V2 J4 u20',
+    service: 'v2-j4-u20-install',
+    installer: 'local/docker/install_v2_j4_u20.py',
+    envPath: 'V2_J4_U20_CHECKPOINT',
+    sourceEnv: 'V2_J4_U20_SOURCE_ROOT, V2_J4_U20_SOURCE',
+    identity: { update: 20, arm: 'J4', gateT: 4 },
+  },
 };
 const dinoModelSha256 = '60372b9aa570ec64185eae490e19f6e9106186f9f4c7ab619c3aa77de60a2b50';
 const dinoBeliefSha256 = '52fee9a324c0e6c7540f9218300a7830e8ee9b0c276cf2d189f72c3083ea381d';
@@ -406,6 +426,7 @@ export function createServer({
   s2ActorPath = process.env.S2_602_ACTOR || defaultS2Update602ActorPath,
   s2Update704ActorPath = process.env.S2_704_ACTOR || defaultS2Update704ActorPath,
   v2U81CheckpointPath = process.env.V2_U81_CHECKPOINT || defaultV2U81CheckpointPath,
+  v2J4U20CheckpointPath = process.env.V2_J4_U20_CHECKPOINT || defaultV2J4U20CheckpointPath,
   archiveDirectory = process.env.LOCAL_PLAY_DATA || resolve(projectRoot, 'artifacts/local-play/data'),
   hashPolicyFile = sha256File,
   readTextFile = path => readFile(path, 'utf8'),
@@ -427,7 +448,14 @@ export function createServer({
     if (policy.id === ppo50mPolicy.id) return { ...policy, runnerToken: ppoPolicyPath };
     if (policy.id === s2Update602Policy.id) return { ...policy, runnerToken: s2ActorPath };
     if (policy.id === s2Update704Policy.id) return { ...policy, runnerToken: s2Update704ActorPath };
-    if (policy.search) return { ...policy, runnerToken: v2U81CheckpointPath };
+    if (policy.search) {
+      return {
+        ...policy,
+        runnerToken: policy.policyHash === v2J4U20CheckpointSha256
+          ? v2J4U20CheckpointPath
+          : v2U81CheckpointPath,
+      };
+    }
     if (policy.id === dinoBoardExpertPolicy.id) return { ...policy, runnerToken: dinoModelDir };
     return policy;
   });
@@ -597,6 +625,7 @@ export function createServer({
     }
     if (policy.search) {
       // As for 704, the pinned SHA-256 decides; the status explains a failure.
+      const meta = v2Checkpoints[policy.policyHash];
       let checkpointSha256 = null;
       let hashError = null;
       try {
@@ -604,7 +633,7 @@ export function createServer({
       } catch (error) {
         hashError = error;
       }
-      if (checkpointSha256 !== v2U81CheckpointSha256) {
+      if (!meta || checkpointSha256 !== policy.policyHash) {
         let installStatus = null;
         try {
           installStatus = JSON.parse(await readTextFile(actorSidecarPath(policy.runnerToken, '.status.json')));
@@ -613,19 +642,19 @@ export function createServer({
         if (installStatus?.ok === false) {
           throw new AiWorkerError(
             'policy_unavailable',
-            `V2 u81 install failed: ${installStatus.reason}. Check V2_U81_SOURCE_ROOT, V2_U81_SOURCE and docker compose logs v2-u81-install.`,
+            `${meta.name} install failed: ${installStatus.reason}. Check ${meta.sourceEnv} and docker compose logs ${meta.service}.`,
           );
         }
         throw new AiWorkerError(
           'policy_unavailable',
           hashError
-            ? `V2 u81 checkpoint is not installed at ${policy.runnerToken}: ${hashError.message}. Run docker compose up (v2-u81-install) or local/docker/install_v2_u81.py, or set V2_U81_CHECKPOINT.`
-            : `V2 u81 checkpoint SHA256 ${checkpointSha256} differs from the pinned ${v2U81CheckpointSha256}`,
+            ? `${meta.name} checkpoint is not installed at ${policy.runnerToken}: ${hashError.message}. Run docker compose up (${meta.service}) or ${meta.installer}, or set ${meta.envPath}.`
+            : `${meta.name} checkpoint SHA256 ${checkpointSha256} differs from the pinned ${policy.policyHash}`,
         );
       }
       identities.set(policy.id, {
         kind: v2Searches[policy.search] ? 'v2_gumbel_search' : 'v2_logits_stochastic',
-        update: 81,
+        ...meta.identity,
         checkpointSha256,
         search: v2Searches[policy.search] ?? null,
         sampling: 'PolicyWord(KnowledgeHash, seat, 20261216, 0)',
