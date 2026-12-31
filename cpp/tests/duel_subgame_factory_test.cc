@@ -51,7 +51,7 @@ int main() {
   };
   constexpr std::array<Fixture, 4> fixtures{{
       {"age_three_hidden_building", 4, 2509},
-      {"private_conspiracy", 11, 14719},
+      {"private_conspiracy", 11, 14686},
       {"pantheon_private_selection", 2, 2675},
       {"agora_senate_endgame", 11, 683},
   }};

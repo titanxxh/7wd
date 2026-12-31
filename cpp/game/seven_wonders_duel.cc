@@ -6985,6 +6985,7 @@ std::vector<Action> DuelState::ComputeLegalActions() const {
   if (data_.current.kind == NodeKind::kPlaceMinervaToken) {
     std::vector<Action> actions;
     for (std::int16_t position = -9; position <= 9; ++position) {
+      if (position == data_.tracks.conflict_position) continue;
       actions.push_back(EncodePlayerAction(
           generated::ActionKind::kPlaceMinervaToken, {position}));
     }

@@ -389,8 +389,8 @@ $machinestates = [
 
     SevenWondersDuel::STATE_PLACE_MINERVA_TOKEN_ID => [
         "name" => SevenWondersDuel::STATE_PLACE_MINERVA_TOKEN_NAME,
-        "description" => clienttranslate('${actplayer} must place the Minerva pawn on any space of the Military Track'),
-        "descriptionmyturn" => clienttranslate('${you} must place the Minerva pawn on any space of the Military Track'),
+        "description" => clienttranslate('${actplayer} must place the Minerva pawn on an unoccupied space of the Military Track'),
+        "descriptionmyturn" => clienttranslate('${you} must place the Minerva pawn on an unoccupied space of the Military Track'),
         "type" => "activeplayer",
         "action" => "enterStatePlaceMinervaToken",
         "args" => "argPlaceMinervaToken",

@@ -331,6 +331,19 @@ class W16EvidenceDiffTest(unittest.TestCase):
                     self.apply_synced(php, cpp, action)
                     after = php.canonical_state()
                     self.assertEqual(after["phase"], expected_phases[divinity_id - 1])
+                    if divinity_id == 14:
+                        conflict = after["tracks"]["conflict_position"]
+                        self.assertEqual(
+                            php.legal_actions(),
+                            {
+                                f"place_minerva_token(position={position})"
+                                for position in range(-9, 10)
+                                if position != conflict
+                            },
+                        )
+                        self.assert_rejected_atomically(
+                            php, cpp, f"place_minerva_token(position={conflict})"
+                        )
                     selected = next(
                         material for material in after["materials"]
                         if material["kind"] == "divinity"

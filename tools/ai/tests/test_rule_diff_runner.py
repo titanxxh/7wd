@@ -95,13 +95,17 @@ class RuleDiffRunnerTest(unittest.TestCase):
 
         self.assertEqual((result["seed"], result["policy_seat"]), (10006, 1))
 
-    def _play_prefix(self, seed, seat, steps):
+    def _play_prefix(self, seed, seat, steps, *, fixed_actions=None):
         php = PhpAdapter(ROOT).start_recording(seed=seed)
         self.addCleanup(php.close)
         cpp = CppAdapter().start(php.chance_tape)
         policy = SeededPolicy(seed + 100000, seat)
-        for _ in range(steps):
-            action = policy.choose(php.canonical_state()["actor"], php.legal_actions())
+        for step in range(steps):
+            if fixed_actions and step in fixed_actions:
+                action = fixed_actions[step]
+                self.assertIn(action, php.legal_actions())
+            else:
+                action = policy.choose(php.canonical_state()["actor"], php.legal_actions())
             cpp.apply_action(action, php.apply_action(action))
         self.assertEqual(php.canonical_state(), cpp.canonical_state())
         return php, cpp, policy
@@ -147,7 +151,11 @@ class RuleDiffRunnerTest(unittest.TestCase):
                         )
 
     def test_forced_placement_preserves_both_remaining_politician_actions(self):
-        php, cpp, _ = self._play_prefix(10207, 0, 112)
+        # Pin the capital choice so Minerva's legal set does not shift the
+        # seeded continuation that reaches the two pending Senate actions.
+        php, cpp, _ = self._play_prefix(
+            10207, 0, 112, fixed_actions={80: "place_minerva_token(position=9)"}
+        )
 
         center = "senate_actions_center"
         for phase, pending, action in (

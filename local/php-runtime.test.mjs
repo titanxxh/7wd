@@ -143,6 +143,36 @@ test('PHP enumerates the complete canonical legal set when candidates are omitte
   assert.deepEqual(result.snapshot, start.snapshot);
 });
 
+test('automatic action validation uses the acting seat for private conspiracies', async () => {
+  const start = await completeWonderDraft(7);
+  const available = start.gamedatas.gamestate.args.draftpool.cards.filter(card => card.available);
+  assert.ok(available.length > 0);
+  for (const actor of [1, 2]) {
+    const snapshot = structuredClone(start.snapshot);
+    const opponent = actor === 1 ? 2 : 1;
+    snapshot.activePlayerId = actor;
+    snapshot.currentPlayerId = opponent;
+    for (const [id, owner] of [[15, actor], [16, opponent]]) {
+      const card = snapshot.decks.conspiracy.find(card => card.id === id);
+      card.location = owner;
+      card.location_arg = 1;
+    }
+
+    const result = await callRuntime({ type: 'validate_actions', snapshot, viewerId: actor });
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(
+      result.legal.filter(action => action.startsWith('prepare_conspiracy(')).sort(),
+      available.map(card => `prepare_conspiracy(buildingId=${card.building},conspiracyId=15)`).sort(),
+    );
+    assert.deepEqual(result.snapshot, snapshot);
+
+    const denied = await callRuntime({ type: 'validate_actions', snapshot, viewerId: opponent });
+    assert.equal(denied.ok, true, denied.error);
+    assert.deepEqual(denied.legal, []);
+    assert.deepEqual(denied.snapshot, snapshot);
+  }
+});
+
 test('PHP action responses identify the committed canonical action', async () => {
   const start = await callRuntime({
     type: 'bootstrap',
@@ -981,22 +1011,39 @@ test('forced military influence placement rejects skipping', async () => {
   assert.deepEqual(result.notifications, []);
 });
 
-test('Minerva may share the Conflict pawn current Military Track space', async () => {
+test('Minerva rejects occupied and off-track spaces but can protect either capital', async () => {
   const boot = await callRuntime({ type: 'bootstrap', seed: 10000 });
   const snapshot = structuredClone(boot.snapshot);
-  const position = snapshot.globals.conflict_pawn_position;
   snapshot.stateId = 56;
 
-  const result = await callRuntime({
-    type: 'action',
-    snapshot,
-    viewerId: snapshot.activePlayerId,
-    action: 'actionPlaceMinervaToken',
-    data: { position },
-  });
+  for (const conflict of [-3, 0, 4]) {
+    snapshot.globals.conflict_pawn_position = conflict;
+    const choices = await callRuntime({
+      type: 'validate_actions',
+      snapshot,
+      viewerId: snapshot.activePlayerId,
+    });
+    assert.equal(choices.ok, true, choices.error);
+    const positions = Array.from({ length: 19 }, (_, index) => index - 9);
+    assert.deepEqual(
+      choices.legal.sort(),
+      positions.filter(p => p !== conflict).map(p => `place_minerva_token(position=${p})`).sort(),
+    );
+    assert.deepEqual(choices.snapshot, snapshot);
 
-  assert.equal(result.ok, true, result.error);
-  assert.equal(result.snapshot.globals.minerva_pawn_position, position);
+    for (const position of [conflict, -10, 10]) {
+      const result = await takeAction({ snapshot }, 'actionPlaceMinervaToken', { position });
+      assert.equal(result.ok, false, `position ${position} with conflict at ${conflict}`);
+      assert.deepEqual(result.snapshot, snapshot);
+      assert.deepEqual(result.notifications, []);
+    }
+    for (const position of [-9, 9]) {
+      const result = await takeAction({ snapshot }, 'actionPlaceMinervaToken', { position });
+      assert.equal(result.ok, true, result.error);
+      assert.equal(result.snapshot.globals.minerva_pawn_position, position);
+      assert.equal(result.snapshot.globals.conflict_pawn_position, conflict);
+    }
+  }
 });
 
 async function militaryTokenInterruptionFixture(actor = 1, reserve = 12, start = 2) {

@@ -28,6 +28,13 @@ trait PlaceMinervaTokenTrait {
     public function actionPlaceMinervaToken($position) {
         $this->checkAction("actionPlaceMinervaToken");
 
+        if ($position < -9 || $position > 9) {
+            throw new \BgaUserException( clienttranslate("Choose a space on the Military Track.") );
+        }
+        if ($position == $this->getGameStateValue(self::VALUE_CONFLICT_PAWN_POSITION)) {
+            throw new \BgaUserException( clienttranslate("You can't place the Minerva pawn on the same space as the Conflict pawn.") );
+        }
+
         $this->setGameStateValue(self::VALUE_MINERVA_PAWN_POSITION, $position);
 
         $this->notifyAllPlayers(

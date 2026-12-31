@@ -156,7 +156,7 @@ async function resolveNestedEffect(result, divinityId) {
     return takeAction(result, 'actionTakeUnconstructedWonder', { wonderId: wonder.wonder });
   }
   if (divinityId === 14) {
-    return takeAction(result, 'actionPlaceMinervaToken', { position: 0 });
+    return takeAction(result, 'actionPlaceMinervaToken', { position: -9 });
   }
   if (divinityId === 15) {
     const discarded = await takeAction(result, 'actionDiscardMilitaryToken', { token: 1 });

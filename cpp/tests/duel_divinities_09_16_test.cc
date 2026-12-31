@@ -759,27 +759,40 @@ void SmallMilitaryTokenAllowsZeroRemainingStepsAndRoundTrips() {
   Check(!resolved.pending_turn.has_value());
 }
 
-void MinervaAllowsEveryTrackSpaceIncludingCurrentAndCapitals() {
+void MinervaExcludesOnlyTheConflictPawnSpace() {
   auto game = open_spiel::LoadGame("seven_wonders_duel");
-  auto builder = TurnBuilder(game, 2, 0, 4);
-  PlacePantheonDivinity(builder, 14);
-  auto state = builder.BuildWithChanceLedger();
+  for (open_spiel::Player actor : {0, 1}) {
+    for (std::int16_t conflict = -8; conflict <= 8; ++conflict) {
+      auto builder = TurnBuilder(game, 2, actor, conflict);
+      PlacePantheonDivinity(builder, 14);
+      auto state = builder.BuildWithChanceLedger();
+      state->ApplyAction(Action(generated::ActionKind::kActivateDivinity, {14}));
 
-  state->ApplyAction(Action(generated::ActionKind::kActivateDivinity, {14}));
-  std::vector<open_spiel::Action> expected;
-  for (std::int16_t position = -9; position <= 9; ++position) {
-    expected.push_back(
-        Action(generated::ActionKind::kPlaceMinervaToken, {position}));
+      const auto mask = state->LegalActionsMask();
+      std::vector<open_spiel::Action> expected;
+      for (std::int16_t position = -9; position <= 9; ++position) {
+        const auto action =
+            Action(generated::ActionKind::kPlaceMinervaToken, {position});
+        Check(mask[action] == (position != conflict));
+        if (position != conflict) expected.push_back(action);
+      }
+      Check(state->LegalActions() == expected);
+      CheckRejectedAtomically(
+          *state, Action(generated::ActionKind::kPlaceMinervaToken, {conflict}));
+      CheckRoundTrip(game, *state);
+      CheckLegalActionsExecutable(*state);
+
+      const std::int16_t capital = actor == 0 ? -9 : 9;
+      state->ApplyAction(
+          Action(generated::ActionKind::kPlaceMinervaToken, {capital}));
+      const auto &data = testing::DuelFixtureBuilder::Data(*state);
+      Check(data.tracks.minerva_position == capital);
+      Check(data.tracks.conflict_position == conflict);
+      Check(data.current ==
+            duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1 - actor});
+      CheckRoundTrip(game, *state);
+    }
   }
-  std::sort(expected.begin(), expected.end());
-  Check(state->LegalActions() == expected);
-  CheckRoundTrip(game, *state);
-  CheckLegalActionsExecutable(*state);
-  state->ApplyAction(Action(generated::ActionKind::kPlaceMinervaToken, {4}));
-  const auto &data = testing::DuelFixtureBuilder::Data(*state);
-  Check(data.tracks.minerva_position == 4);
-  Check(data.current == duel::NodeFrame{duel::NodeKind::kPlayerTurn, 1});
-  CheckRoundTrip(game, *state);
 }
 
 void MinervaStopsBeforeItsTargetAndCanBlockTheCapital() {
@@ -2030,7 +2043,7 @@ int main() {
   MarsPausesAtSmallMilitaryTokenAndForcesInfluencePlacement();
   SmallMilitaryTokenAllowsZeroRemainingStepsAndRoundTrips();
   MarsMovesTwoStepsWithPoliorceticsButWithoutStrategyEnhancement();
-  MinervaAllowsEveryTrackSpaceIncludingCurrentAndCapitals();
+  MinervaExcludesOnlyTheConflictPawnSpace();
   MinervaStopsBeforeItsTargetAndCanBlockTheCapital();
   ZeusTargetsFaceUpFaceDownAndCoveredCardsByLocation();
   ZeusTakesAnAttachedMythologyTokenBeforeDraftReveal();
