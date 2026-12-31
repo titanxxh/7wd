@@ -211,7 +211,7 @@ const std::array<OfferingTokenData, 3> kOfferingTokens{{
 
 const std::array<InputFileHash, 20> kMaterialInputFiles{{
     InputFileHash{"local/php/BgaFramework.php", "e097f5b5a7e93b35a6fab217e941fb24fbcb9a8a3b85aa304c61a9b8e8916fe7"},
-    InputFileHash{"local/php/BgaRuntime.php", "b3eecc80dcbbbecdf5b0a807db714c4a953c5cbe19fc6c1a5ef02023ceff44e3"},
+    InputFileHash{"local/php/BgaRuntime.php", "e7f691b5d056f9081d366be268c43d71cea249d4728cf60dc34c387aeecebe52"},
     InputFileHash{"material.inc.php", "45aec6de201a9e3b83265523c365a2efb7908996339acced87f251954a8d20ae"},
     InputFileHash{"modules/php/Building.php", "fc1d4021d3a7d0f62b4b095b17a47aea0b75bea0fa14ef5b1e763247412ea716"},
     InputFileHash{"modules/php/Collection.php", "ec4e07d9015f8618790bcaba5fbdcba03fde7b30fa1736cd467af65438955dfd"},

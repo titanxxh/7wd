@@ -24,7 +24,7 @@
   },
   "input_files": {
     "local/php/BgaFramework.php": "e097f5b5a7e93b35a6fab217e941fb24fbcb9a8a3b85aa304c61a9b8e8916fe7",
-    "local/php/BgaRuntime.php": "b3eecc80dcbbbecdf5b0a807db714c4a953c5cbe19fc6c1a5ef02023ceff44e3",
+    "local/php/BgaRuntime.php": "e7f691b5d056f9081d366be268c43d71cea249d4728cf60dc34c387aeecebe52",
     "material.inc.php": "45aec6de201a9e3b83265523c365a2efb7908996339acced87f251954a8d20ae",
     "modules/php/Building.php": "fc1d4021d3a7d0f62b4b095b17a47aea0b75bea0fa14ef5b1e763247412ea716",
     "modules/php/Collection.php": "ec4e07d9015f8618790bcaba5fbdcba03fde7b30fa1736cd467af65438955dfd",
@@ -44,7 +44,7 @@
     "tools/ai/generate.py": "bfb2f0a1a11a3894ef0fabfc54e67f157e87610aa9bf840aa6412fb988fa45fa",
     "tools/ai/wonder_contracts.json": "593e72c504a08ea859e1a9a83f6bff838d7fb20d6f3a196b19c65dd74739cb7b"
   },
-  "input_sha256": "afd3bba2a457fc8af00d30796177d1dec731dc1480ffc0300fdd91c57ec3bd4e",
+  "input_sha256": "bf11c7c5b93ee376996399b56dd587ccfa54a9fd76186d83ed1844f8ca94a800",
   "material_count": 183,
   "material_sha256": "dd15a1e9076ee6dac3e33b43138774c3d7d8117fa551ce3be8a7f1fe61496a1d",
   "schema_version": 1,
